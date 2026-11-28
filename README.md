@@ -3,10 +3,12 @@
 Your personal whiteboard and PDF annotator, tuned for the XP-Pen Deco Mini 7.
 
 ## Start it
-Double-click `Start Inkboard.command`. It opens at http://127.0.0.1:8777 in Chrome.
+Open **https://ritvikbansal30.github.io/inkboard/** in Chrome. That's the only address you need, on the Mac, the tablet, or a student's laptop.
 
 **Make it a real app (once):** on the dashboard, click **Install as app** (or Chrome menu → Cast, save and share → Install page as app).
-Inkboard then gets its own Dock icon and window, and works offline even when the start script isn't running.
+Inkboard then gets its own Dock icon and window and works offline.
+
+**Updates are automatic.** When a new version is published, a green bar appears: "A new version of Inkboard is ready — Refresh now". Or just refresh (Cmd+R).
 
 ## Your notes
 - **Dashboard** (opens at launch, or Cmd+O): every notebook as a card, with search, filters and sorting.

@@ -337,3 +337,6 @@ html,body,#stage{-webkit-touch-callout:none;overscroll-behavior:none}
 #dock .lockbtn.on{background:none;color:#c3c8d2}
 body.present.dock-free #dock{opacity:0;pointer-events:none}
 body.present.dock-free.peek #dock{opacity:1;pointer-events:auto}
+#updBar{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:90;display:flex;align-items:center;gap:10px;padding:8px 8px 8px 16px;background:#0f3d2e;border:1px solid #08bd80;border-radius:12px;color:#d9fff0;font-size:13px;box-shadow:var(--shadow)}
+#updBar button{background:#08bd80;color:#06281c;font-weight:600;padding:6px 12px;border-radius:8px}
+#updBar button.x{background:none;color:#9fdcc6;padding:6px 8px;font-weight:400}

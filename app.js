@@ -2611,6 +2611,22 @@ function toggleCalc(show = calcEl.hidden) { if (show) openCalc(); else { calcEl.
 window.addEventListener('resize', () => { if (!calcEl.hidden) placeCalc(); });
 $('#btnCalc').onclick = () => toggleCalc();
 
+/* ================= new-version banner: a refresh is all it takes ================= */
+function watchForNewVersion(reg) {
+  if (!navigator.serviceWorker.controller) return;          // first visit: already the newest
+  const show = () => {
+    if (document.getElementById('updBar')) return;
+    const b = document.createElement('div'); b.id = 'updBar';
+    b.innerHTML = `<span>A new version of Inkboard is ready.</span><button>Refresh now</button><button class="x" title="Later">✕</button>`;
+    b.querySelector('button').onclick = () => { saveNow(); setTimeout(() => location.reload(), 300); };
+    b.querySelector('.x').onclick = () => b.remove();
+    document.body.appendChild(b);
+  };
+  reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'activated' || w.state === 'installed') show(); }); });
+  setInterval(() => reg.update().catch(() => {}), 5 * 60 * 1000);   // look for updates every 5 minutes
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+}
+
 /* ================= self-update (Mac app's local server pulls from GitHub) ================= */
 function checkForUpdate(manual) {
   if (!/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) { if (manual) location.reload(); return; }
@@ -2688,7 +2704,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveN
   if (!nb) nb = newNotebook('Untitled board');
   await openNotebook(nb);
   openHome();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').then(watchForNewVersion).catch(() => {});
   checkForUpdate();
   resizeCanvases(); fitPage();
   if (navigator.storage?.persist) navigator.storage.persist();
