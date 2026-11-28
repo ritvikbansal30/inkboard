@@ -160,8 +160,6 @@ body.present #sidebar{display:none}
 body.present #zoomCtl{opacity:0}
 body.present #zoomCtl:hover{opacity:1}
 #dock{transition:opacity .2s,transform .2s}
-body.present #dock{opacity:0;pointer-events:none;transform:translate(-50%,24px)}
-body.present.peek #dock{opacity:1;pointer-events:auto;transform:translateX(-50%)}
 body.present #stage{background:#000}
 
 /* dashboard */

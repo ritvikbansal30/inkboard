@@ -614,7 +614,7 @@ function drawLive() {
 function fitPage() {
   const p = curPage(); if (!p) return;
   const W = stage.clientWidth, H = stage.clientHeight;
-  const pad = S.present ? 0 : 28, bottom = S.present ? 0 : 76;
+  const pad = S.present ? 8 : 28, bottom = 76;
   const availW = W - pad * 2, availH = H - pad - bottom;
   let s = Math.min(availW / p.w, availH / p.h);
   if (p.h / p.w > 1.25 && p.kind !== 'pdf') s = availW / p.w; // tall boards: fit width
@@ -2564,6 +2564,7 @@ function openCalc() {
 }
 function toggleCalc(show = calcEl.hidden) { if (show) openCalc(); else { calcEl.hidden = true; renderDock(); } }
 window.addEventListener('resize', () => { if (!calcEl.hidden) placeCalc(); });
+$('#btnCalc').onclick = () => toggleCalc();
 
 /* ================= keyboard ================= */
 window.addEventListener('keydown', e => {
