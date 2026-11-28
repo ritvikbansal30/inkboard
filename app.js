@@ -997,17 +997,17 @@ function recognize(pts) {
   const sq = r => { const w2 = r.x2 - r.x1, h2 = r.y2 - r.y1, m = Math.max(w2, h2); if (Math.abs(w2 - h2) < 0.15 * m) { const cx = (r.x1 + r.x2) / 2, cy = (r.y1 + r.y2) / 2; Object.assign(r, { x1: cx - m / 2, x2: cx + m / 2, y1: cy - m / 2, y2: cy + m / 2 }); } return r; };
   if (!closed) {
     // only a genuinely straight stroke becomes a line: path length close to the chord and no point far from it
-    const straight = (P, p0, p1) => {   // is polyline P a straight run from p0 to p1?
+    const straight = (P, p0, p1, loose) => {   // is polyline P a (roughly) straight run from p0 to p1?
       const c = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]); if (c < 10 / S.view.scale) return false;
-      let L = 0, dv = 0; P.forEach(([x, y], i) => { if (i) L += Math.hypot(x - P[i - 1][0], y - P[i - 1][1]); dv = Math.max(dv, Math.abs((p1[0] - p0[0]) * (p0[1] - y) - (p0[0] - x) * (p1[1] - p0[1])) / c); });
-      return L <= c * 1.08 && dv <= Math.max(c * 0.045, 5 / S.view.scale);
+      let L = 0, dv = 0; P.forEach(([x, y], i) => { if (i) L += Math.hypot(x - P[i - 1][0], y - P[i - 1][1]); if (!loose || i < P.length * 0.9) dv = Math.max(dv, Math.abs((p1[0] - p0[0]) * (p0[1] - y) - (p0[0] - x) * (p1[1] - p0[1])) / c); });
+      return loose ? L <= c * 1.18 && dv <= Math.max(c * 0.09, 7 / S.view.scale) : L <= c * 1.08 && dv <= Math.max(c * 0.045, 5 / S.view.scale);
     };
     // hand-drawn arrow: a straight shaft out to the farthest point, then a small head drawn around the tip
     let ti = 0, far = 0; pts.forEach((p, i) => { const d = Math.hypot(p[0] - a[0], p[1] - a[1]); if (d > far) { far = d; ti = i; } });
     if (ti < pts.length - 3 && far > 24 / S.view.scale) {
       const tip = pts[ti], tail = pts.slice(ti); let tl = 0, near = true;
-      tail.forEach(([x, y], i) => { if (i) tl += Math.hypot(x - tail[i - 1][0], y - tail[i - 1][1]); if (Math.hypot(x - tip[0], y - tip[1]) > far * 0.45) near = false; });
-      if (near && tl > far * 0.12 && straight(pts.slice(0, ti + 1), a, tip)) { const ar = { kind: 'arrow', x1: a[0], y1: a[1], x2: tip[0], y2: tip[1] }; setShapeEnd(ar, tip[0], tip[1], false); return ar; }
+      tail.forEach(([x, y], i) => { if (i) tl += Math.hypot(x - tail[i - 1][0], y - tail[i - 1][1]); if (Math.hypot(x - tip[0], y - tip[1]) > far * 0.65) near = false; });
+      if (near && tl > Math.max(far * 0.05, 8 / S.view.scale) && straight(pts.slice(0, ti + 1), a, tip, true)) { const ar = { kind: 'arrow', x1: a[0], y1: a[1], x2: tip[0], y2: tip[1] }; setShapeEnd(ar, tip[0], tip[1], false); return ar; }
     }
     const cl = Math.hypot(b[0] - a[0], b[1] - a[1]); if (cl < 10 / S.view.scale) return null;
     let dev = 0; for (const [x, y] of pts) dev = Math.max(dev, Math.abs((b[0] - a[0]) * (a[1] - y) - (a[0] - x) * (b[1] - a[1])) / cl);
