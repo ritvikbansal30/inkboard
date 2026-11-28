@@ -976,7 +976,8 @@ function holdSnap() {
   const it = drag.item, L = it.pts[it.pts.length - 1];
   drag = { mode: 'shape', follow: rec.kind === 'line', s: { t: 'shape', ...rec, color: it.color, size: it.size, opacity: it.opacity, dash: false, fill: false, hl: it.hl } };
   // keep holding and move to resize: the corner nearest the pen follows it
-  if (rec.kind !== 'line') { const s = drag.s, c = [['x1', 'y1'], ['x2', 'y1'], ['x1', 'y2'], ['x2', 'y2']].map(([fx, fy]) => [fx, fy, Math.hypot(s[fx] - L[0], s[fy] - L[1])]).sort((a, b) => a[2] - b[2])[0]; drag.resize = { fx: c[0], fy: c[1], ox: L[0] - s[c[0]], oy: L[1] - s[c[1]] }; }
+  if (rec.kind === 'arrow') drag.resize = { fx: 'x2', fy: 'y2', ox: L[0] - rec.x2, oy: L[1] - rec.y2 };   // the tip keeps following the pen
+  else if (rec.kind !== 'line') { const s = drag.s, c = [['x1', 'y1'], ['x2', 'y1'], ['x1', 'y2'], ['x2', 'y2']].map(([fx, fy]) => [fx, fy, Math.hypot(s[fx] - L[0], s[fy] - L[1])]).sort((a, b) => a[2] - b[2])[0]; drag.resize = { fx: c[0], fy: c[1], ox: L[0] - s[c[0]], oy: L[1] - s[c[1]] }; }
   drag.snapped = true; drag.lastP = { x: L[0], y: L[1] }; drag.anc = null;
   navigator.vibrate?.(15); invalidate('live');
 }
@@ -994,7 +995,25 @@ function recognize(pts) {
   const a = pts[0], b = pts[pts.length - 1];
   const closed = Math.hypot(a[0] - b[0], a[1] - b[1]) < Math.max(18 / S.view.scale, diag * 0.22) && len > diag * 1.6;
   const sq = r => { const w2 = r.x2 - r.x1, h2 = r.y2 - r.y1, m = Math.max(w2, h2); if (Math.abs(w2 - h2) < 0.15 * m) { const cx = (r.x1 + r.x2) / 2, cy = (r.y1 + r.y2) / 2; Object.assign(r, { x1: cx - m / 2, x2: cx + m / 2, y1: cy - m / 2, y2: cy + m / 2 }); } return r; };
-  if (!closed) { const ln = { kind: 'line', x1: a[0], y1: a[1], x2: b[0], y2: b[1] }; setShapeEnd(ln, b[0], b[1], false); return ln; }
+  if (!closed) {
+    // only a genuinely straight stroke becomes a line: path length close to the chord and no point far from it
+    const straight = (P, p0, p1) => {   // is polyline P a straight run from p0 to p1?
+      const c = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]); if (c < 10 / S.view.scale) return false;
+      let L = 0, dv = 0; P.forEach(([x, y], i) => { if (i) L += Math.hypot(x - P[i - 1][0], y - P[i - 1][1]); dv = Math.max(dv, Math.abs((p1[0] - p0[0]) * (p0[1] - y) - (p0[0] - x) * (p1[1] - p0[1])) / c); });
+      return L <= c * 1.08 && dv <= Math.max(c * 0.045, 5 / S.view.scale);
+    };
+    // hand-drawn arrow: a straight shaft out to the farthest point, then a small head drawn around the tip
+    let ti = 0, far = 0; pts.forEach((p, i) => { const d = Math.hypot(p[0] - a[0], p[1] - a[1]); if (d > far) { far = d; ti = i; } });
+    if (ti < pts.length - 3 && far > 24 / S.view.scale) {
+      const tip = pts[ti], tail = pts.slice(ti); let tl = 0, near = true;
+      tail.forEach(([x, y], i) => { if (i) tl += Math.hypot(x - tail[i - 1][0], y - tail[i - 1][1]); if (Math.hypot(x - tip[0], y - tip[1]) > far * 0.45) near = false; });
+      if (near && tl > far * 0.12 && straight(pts.slice(0, ti + 1), a, tip)) { const ar = { kind: 'arrow', x1: a[0], y1: a[1], x2: tip[0], y2: tip[1] }; setShapeEnd(ar, tip[0], tip[1], false); return ar; }
+    }
+    const cl = Math.hypot(b[0] - a[0], b[1] - a[1]); if (cl < 10 / S.view.scale) return null;
+    let dev = 0; for (const [x, y] of pts) dev = Math.max(dev, Math.abs((b[0] - a[0]) * (a[1] - y) - (a[0] - x) * (b[1] - a[1])) / cl);
+    if (len > cl * 1.08 || dev > Math.max(cl * 0.045, 5 / S.view.scale)) return null;   // a curve: leave it as drawn
+    const ln = { kind: 'line', x1: a[0], y1: a[1], x2: b[0], y2: b[1] }; setShapeEnd(ln, b[0], b[1], false); return ln;
+  }
   let area = 0; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) area += (pts[j][0] + pts[i][0]) * (pts[j][1] - pts[i][1]);
   const ratio = Math.abs(area / 2) / (w * h || 1);
   if (ratio > 0.86) return sq({ kind: 'rect', x1: x0, y1: y0, x2: x1, y2: y1 });
@@ -2583,27 +2602,71 @@ function drawInkIncrement(ctx, d) {
 /* ================= scribble to erase ================= */
 function toggleScribble() { S.tablet.scribble = !S.tablet.scribble; savePrefs(); toast('Scribble to erase: ' + (S.tablet.scribble ? 'on' : 'off'), 1200); }
 function scribblePoints(pts) {
-  const step = 6 / S.view.scale, rs = [pts[0]];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  // sample finely enough that even a tiny scribble (over the dot of an i) keeps its zig-zags
+  const step = Math.max(1.5 / S.view.scale, Math.min(6 / S.view.scale, Math.min(x1 - x0, y1 - y0, Math.hypot(x1 - x0, y1 - y0) / 4) / 3)), rs = [pts[0]];
   for (const p of pts) { const q = rs[rs.length - 1]; if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= step) rs.push(p); }
   return rs;
 }
+// A scribble is a fast back-and-forth over a small area: several sharp reversals and a path many times longer than
+// the area it covers. Handwriting (even cursive like "hello") moves on across the page, so it fails the density test.
 function isScribble(rs) {
-  if (rs.length < 10) return false;
+  if (rs.length < 8) return false;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, len = 0, rev = 0;
   rs.forEach(([x, y], i) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); if (i) len += Math.hypot(x - rs[i - 1][0], y - rs[i - 1][1]); });
-  for (let i = 2; i < rs.length - 2; i++) {
-    const ax = rs[i][0] - rs[i - 2][0], ay = rs[i][1] - rs[i - 2][1], bx = rs[i + 2][0] - rs[i][0], by = rs[i + 2][1] - rs[i][1];
+  const major = Math.max(x1 - x0, y1 - y0, 1e-6);
+  for (let i = 1; i < rs.length - 1; i++) {
+    const ax = rs[i][0] - rs[i - 1][0], ay = rs[i][1] - rs[i - 1][1], bx = rs[i + 1][0] - rs[i][0], by = rs[i + 1][1] - rs[i][1];
     const c = (ax * bx + ay * by) / ((Math.hypot(ax, ay) * Math.hypot(bx, by)) || 1);
-    if (c < -0.6) { rev++; i += 2; }
+    if (c < -0.5) { rev++; i++; }
   }
-  return rev >= 4 && len > Math.hypot(x1 - x0, y1 - y0) * 2.8;
+  return rev >= 4 && len >= major * 3.6;
+}
+// how many times the polyline A crosses the polyline B
+function crossCount(A, B) {
+  let n = 0;
+  for (let i = 1; i < A.length; i++) {
+    const [ax, ay] = A[i - 1], [bx, by] = A[i];
+    for (let k = 1; k < B.length; k++) {
+      const [cx, cy] = B[k - 1], [dx, dy] = B[k];
+      const d = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx); if (!d) continue;
+      const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / d, u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / d;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) n++;
+    }
+  }
+  return n;
+}
+function zigzags(rs) {
+  let rev = 0;
+  for (let i = 1; i < rs.length - 1; i++) {
+    const ax = rs[i][0] - rs[i - 1][0], ay = rs[i][1] - rs[i - 1][1], bx = rs[i + 1][0] - rs[i][0], by = rs[i + 1][1] - rs[i][1];
+    if ((ax * bx + ay * by) / ((Math.hypot(ax, ay) * Math.hypot(bx, by)) || 1) < -0.5) { rev++; i++; }
+  }
+  return rev;
 }
 // Returns true (and erases) when the stroke is a scribble drawn over existing marks.
+// Two ways to count as a scribble:
+//  - dense: a tight back-and-forth (≥ 4 sharp turns, path ≥ 3.6× the area it covers) — e.g. over the dot of an i
+//  - crossing: a looser zig-zag (≥ 2 sharp turns) that cuts back and forth across existing ink (≥ 3 crossings)
+// Plain handwriting has no zig-zag over other ink, so it is left alone.
 function scribbleErase(page, it) {
-  const rs = scribblePoints(it.pts); if (!isScribble(rs)) return false;
-  const r = Math.max(it.size, 8 / S.view.scale), hit = new Set();
-  for (const o of page.items) { if (o.t === 'img' || o.t === 'table') continue; for (const p of rs) if (itemHit(o, p[0], p[1], r)) { hit.add(o.id); break; } }
-  if (!hit.size) return false;
+  const rs = scribblePoints(it.pts); if (rs.length < 5) return false;
+  const dense = isScribble(rs), rev = zigzags(rs);
+  if (!dense && rev < 2) return false;
+  const r = Math.max(it.size, 6 / S.view.scale);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of rs) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const bx0 = x0 - r, by0 = y0 - r, bx1 = x1 + r, by1 = y1 + r;
+  const hit = new Set(); let crosses = 0;
+  for (const o of page.items) {
+    if (o.t === 'img' || o.t === 'table' || o.id === it.id) continue;
+    const b = itemBBox(o); if (b.x > bx1 || b.y > by1 || b.x + b.w < bx0 || b.y + b.h < by0) continue;
+    const polys = itemPolys(o), c = polys.reduce((n, P) => n + crossCount(rs, P), 0);
+    const touched = c > 0 || rs.some(p => itemHit(o, p[0], p[1], r)); if (!touched) continue;
+    const P = polys.flat(), inside = P.filter(([x, y]) => x >= bx0 && x <= bx1 && y >= by0 && y <= by1).length / (P.length || 1);
+    if (c >= 2 || inside >= 0.4) { hit.add(o.id); crosses += c; }
+  }
+  if (!hit.size || (!dense && crosses < 3)) return false;
   const before = page.items; page.items = before.filter(o => !hit.has(o.id)); commit(page, before);
   navigator.vibrate?.(12); toast(`Scribble erased ${hit.size} item${hit.size > 1 ? 's' : ''} · Cmd/Ctrl Z to undo`, 1600);
   return true;
