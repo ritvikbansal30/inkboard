@@ -29,7 +29,7 @@ PORT=8777
 # always serve THIS folder: stop any older Inkboard server (possibly from another copy) first
 OLD=\$(/usr/sbin/lsof -ti tcp:\$PORT -sTCP:LISTEN 2>/dev/null)
 [ -n "\$OLD" ] && kill \$OLD 2>/dev/null && sleep 0.4
-nohup /usr/bin/python3 -m http.server \$PORT --bind 127.0.0.1 >/dev/null 2>&1 &
+nohup /usr/bin/python3 "$DIR/serve.py" \$PORT >/dev/null 2>&1 &
 sleep 0.8
 URL="http://127.0.0.1:\$PORT/index.html"
 for B in "Google Chrome" "Microsoft Edge" "Brave Browser" "Chromium"; do

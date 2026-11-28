@@ -1730,11 +1730,13 @@ function openHelp() {
   card.insertAdjacentHTML('beforeend', `<h2 style="margin-top:26px">Pen tablet lines up wrong?</h2>
     <div class="sub">A Deco tablet maps its whole surface to the whole screen, so the board only matches when the board fills the screen.</div>
     <ol class="tablet-steps">
-      <li>Press <b>F</b> for focus mode. The page fills the screen and the toolbar hides until you move to the bottom edge.</li>
+      <li>Press <b>F</b> for focus mode. The page fills the screen with the dock below it.</li>
       <li>XP-Pen driver → <b>Work Area</b>: choose your Mac's built-in display only, not "All displays".</li>
       <li>Turn on <b>Proportional</b> (or "Force proportions") so circles stay round.</li>
       <li>Rotation 0°, then quit and reopen the browser.</li>
-    </ol>`);
+    </ol>
+    <div class="btnrow" style="margin-top:18px"><button class="pbtn primary" data-upd>${icon('download')}Check for updates</button></div>`);
+  card.querySelector('[data-upd]').onclick = () => { closeModal(); checkForUpdate(true); };
   modal.hidden = false;
 }
 
@@ -2603,6 +2605,15 @@ function toggleCalc(show = calcEl.hidden) { if (show) openCalc(); else { calcEl.
 window.addEventListener('resize', () => { if (!calcEl.hidden) placeCalc(); });
 $('#btnCalc').onclick = () => toggleCalc();
 
+/* ================= self-update (Mac app's local server pulls from GitHub) ================= */
+function checkForUpdate(manual) {
+  if (!/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) { if (manual) location.reload(); return; }
+  fetch('/__update?' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => {
+    if (j?.updated) { toast('Inkboard updated — reloading…', 1500); saveNow(); setTimeout(() => location.reload(), 1200); }
+    else if (manual) toast(j ? 'You have the newest version' : 'Rebuild the app once (Make Inkboard App.command) to enable updates', 2500);
+  }).catch(() => { if (manual) toast('Could not check for updates', 2000); });
+}
+
 /* ================= keyboard ================= */
 window.addEventListener('keydown', e => {
   if (e.target.matches?.('input, textarea, select')) return;
@@ -2672,6 +2683,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveN
   await openNotebook(nb);
   openHome();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  checkForUpdate();
   resizeCanvases(); fitPage();
   if (navigator.storage?.persist) navigator.storage.persist();
 })();
