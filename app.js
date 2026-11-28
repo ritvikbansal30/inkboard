@@ -64,6 +64,12 @@ const IC = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
   selrect: '<rect x="4" y="5" width="16" height="13" rx="1.5" stroke-dasharray="3 2.5"/><path d="M15 15l5 5"/>',
+  m_dot: '<circle cx="12" cy="12" r="3.2" fill="currentColor"/><circle cx="12" cy="12" r="7" opacity=".35"/>',
+  m_trail: '<path d="M3 17c4-1 5-9 9-9s4 5 7 4"/><circle cx="19.5" cy="12" r="1.8" fill="currentColor"/>',
+  m_ink: '<path d="M4 16c3-6 6 2 9-4s4-2 7-3" stroke-dasharray="2.5 2.5"/><path d="M15 19l5-5"/>',
+  m_spot: '<rect x="3" y="4" width="18" height="16" rx="2" opacity=".45"/><circle cx="12" cy="12" r="4.5"/>',
+  m_tap: '<path d="M9 11V6.5a1.5 1.5 0 0 1 3 0V11m0-1.5a1.5 1.5 0 0 1 3 0V12m0-1a1.5 1.5 0 0 1 3 0v3.5A5.5 5.5 0 0 1 12.5 20H12a5 5 0 0 1-4-2l-2.6-3.5a1.4 1.4 0 0 1 2.2-1.8L9 14"/>',
+  m_hl: '<path d="M14 4l6 6-8 8H6v-6z"/><path d="M4 21h9" opacity=".6"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
   play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>', pause: '<path d="M7 5v14M17 5v14" stroke-width="3"/>',
   eraserp: '<path d="M7 18l-4.3-4.3a2.4 2.4 0 0 1 0-3.4l6.6-6.6a2.4 2.4 0 0 1 3.4 0l5.6 5.6a2.4 2.4 0 0 1 0 3.4L13 18"/><path d="M3 22h2.5M8.5 22H11M14 22h2.5M19.5 22H21"/>',
@@ -1382,6 +1388,8 @@ function openPopover(anchor, html, mount, place = 'auto') {
   let top = (place === 'below' || r.top < innerHeight / 2) ? r.bottom + 8 : r.top - pr.height - 10;
   pop.style.left = left + 'px'; pop.style.top = clamp(top, 8, innerHeight - pr.height - 8) + 'px';
   mount && mount(pop);
+  const fill = r => r.style.setProperty('--p', ((r.value - r.min) / ((r.max - r.min) || 1) * 100) + '%');
+  pop.querySelectorAll('input[type=range]').forEach(r => { fill(r); r.addEventListener('input', () => fill(r)); });
 }
 function closePopover() { if (!pop.hidden) { pop.hidden = true; pop.innerHTML = ''; popAnchor = null; } }
 document.addEventListener('pointerdown', e => { if (!pop.hidden && !pop.contains(e.target) && !(popAnchor && popAnchor.contains(e.target))) closePopover(); }, true);
@@ -1389,7 +1397,7 @@ const paletteHTML = cur => `<div class="palette">${PALETTE.map(c => `<button cla
   `<div class="pal-row">${S.recent.length ? `<span class="pal-lab">Recent</span><div class="palette recent">${S.recent.slice(0, 7).map(c => `<button class="sw" data-c="${c}" style="background:${c}"></button>`).join('')}</div>` : '<span class="pal-lab">Custom colour</span><span style="flex:1"></span>'}
     <label class="sw custom" title="Pick any colour"><input type="color" data-custom value="${cur || '#000000'}"></label></div>`;
 function openColorPopover(anchor) {
-  openPopover(anchor, `<h4>Colour</h4>${paletteHTML(currentColor())}`, el => {
+  openPopover(anchor, `<div class="penpop">${ppHead('Colour', currentColor())}${paletteHTML(currentColor())}</div>`, el => {
     el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { applyColor(b.dataset.c); closePopover(); });
     el.querySelector('[data-custom]').oninput = e => applyColor(e.target.value);
   });
@@ -1400,11 +1408,11 @@ function openBulkSize(anchor) {
   const sel = new Set(list.filter(p => p.kind === 'pen').map(p => p.id));
   let size = activePreset().kind === 'pen' ? activePreset().size : 4;
   const row = p => `<label class="bulkrow"><input type="checkbox" data-id="${p.id}" ${sel.has(p.id) ? 'checked' : ''}><i style="background:${p.color}${p.kind === 'highlighter' ? ';border-radius:3px;opacity:.7' : ''}"></i><span>${p.kind === 'highlighter' ? 'Highlighter' : (STYLES[p.style]?.label || 'Pen')}</span><b data-s="${p.id}">${p.size}</b></label>`;
-  openPopover(anchor, `<h4>Pen sizes</h4>
+  openPopover(anchor, `<div class="penpop">${ppHead('Pen sizes')}
     <div class="row"><div class="seg"><button data-q="pens">All pens</button><button data-q="hl">Highlighters</button><button data-q="all">Everything</button><button data-q="none">None</button></div></div>
     <div class="bulklist">${list.map(row).join('')}</div>
     <div class="row"><label>Size</label><input type="range" min="0.5" max="40" step="0.5" value="${size}" data-r><span class="val" data-v>${size}</span></div>
-    <div class="btnrow"><button class="pbtn primary" data-go>Apply to ticked pens</button></div>`, el => {
+    <div class="btnrow"><button class="pbtn primary" data-go>Apply to ticked pens</button></div></div>`, el => {
     const sync = () => el.querySelectorAll('[data-id]').forEach(c => c.checked = sel.has(c.dataset.id));
     el.querySelectorAll('[data-id]').forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.id) : sel.delete(c.dataset.id); });
     el.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { sel.clear(); list.forEach(p => { if (b.dataset.q === 'all' || (b.dataset.q === 'pens' && p.kind === 'pen') || (b.dataset.q === 'hl' && p.kind === 'highlighter')) sel.add(p.id); }); sync(); });
@@ -1477,65 +1485,82 @@ function openPenPopover(anchor) {
     };
   });
 }
+/* popover building blocks (same look as the pen panel) */
+const ppHead = (title, dot, extra = '') => `<div class="pp-head">${dot ? `<span class="pp-dot" style="background:${dot}"></span>` : ''}<b>${title}</b>${extra}</div>`;
+const ppSlider = (k, label, min, max, step, val, txt) => `<div class="pp-slider" data-wrap="${k}"><div class="pp-sl-top"><span>${label}</span><b data-v="${k}">${txt}</b></div><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${val}"></div>`;
+const ppSwitch = (k, label, sub, on, kbd) => `<label class="pp-switch"><span><b>${label}${kbd ? ` <kbd>${kbd}</kbd>` : ''}</b>${sub ? `<small>${sub}</small>` : ''}</span><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}><i></i></label>`;
+const ppModes = (opts, cur) => `<div class="pp-modes" style="--n:${opts.length}">${opts.map(([v, l, ic]) => `<button data-m="${v}" class="${cur === v ? 'on' : ''}">${icon(ic)}<span>${l}</span></button>`).join('')}</div>`;
+const ppPick = (el, sel, fn) => el.querySelectorAll(sel).forEach(b => b.onclick = () => { el.querySelectorAll(sel).forEach(x => x.classList.toggle('on', x === b)); fn(b); });
 function openToolPopover(tool, anchor) {
   if (tool === 'select') {
-    openPopover(anchor, `<h4>Select</h4>
-      <div class="row"><div class="seg">${[['lasso', 'Lasso'], ['rect', 'Rectangle'], ['tap', 'Tap only']].map(([v, l]) => `<button data-m="${v}" class="${S.selMode === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-      <div class="row"><label class="toggle"><input type="checkbox" data-t ${S.selTouch ? 'checked' : ''}> Select anything the lasso touches</label></div>
-      <div class="note">Tap an item to select it · Shift-tap to add or remove · drag the round handle on top to rotate (Shift = 15° steps) · corner handle to resize · Cmd+A selects all.</div>`, el => {
-      el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { S.selMode = b.dataset.m; LS.set('selMode', S.selMode); el.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b)); });
-      el.querySelector('[data-t]').onchange = e => { S.selTouch = e.target.checked; LS.set('selTouch', S.selTouch); };
+    openPopover(anchor, `<div class="penpop">${ppHead('Select')}
+      ${ppModes([['lasso', 'Lasso', 'lasso'], ['rect', 'Rectangle', 'selrect'], ['tap', 'Tap only', 'm_tap']], S.selMode)}
+      ${ppSwitch('touch', 'Grab anything touched', 'Otherwise items must be mostly inside', S.selTouch)}
+      <div class="pp-tips"><span><kbd>Shift</kbd> tap to add / remove</span><span><kbd>⟳</kbd> top handle rotates</span><span><kbd>↘</kbd> corner resizes</span><span><kbd>⌘A</kbd> select all</span></div></div>`, el => {
+      ppPick(el, '[data-m]', b => { S.selMode = b.dataset.m; LS.set('selMode', S.selMode); renderDock(); popAnchor = dock.querySelector('[data-tool=select]'); });
+      el.querySelector('[data-k=touch]').onchange = e => { S.selTouch = e.target.checked; LS.set('selTouch', S.selTouch); };
     });
     return;
   }
   if (tool === 'shape') {
-    openPopover(anchor, `<h4>Shapes & arrows</h4>
+    const fo = S.shape.fo ?? 0.22;
+    openPopover(anchor, `<div class="penpop">${ppHead('Shapes & arrows', S.shape.color)}
       <div class="shapegrid">${SHAPES.map(k => `<button data-k="${k}" class="${S.shape.kind === k ? 'on' : ''}" title="${SHAPE_NAMES[k]}">${icon('s_' + k)}</button>`).join('')}</div>
-      <div class="row" style="margin-top:12px"><label>Width</label><input type="range" min="1" max="24" step="0.5" value="${S.shape.size}" data-r><span class="val">${S.shape.size}</span></div>
-      <div class="row"><label class="toggle"><input type="checkbox" data-dash ${S.shape.dash ? 'checked' : ''}> Dashed</label><label class="toggle" style="margin-left:18px"><input type="checkbox" data-fill ${S.shape.fill ? 'checked' : ''}> Filled</label></div>
-      <div class="row" data-forow ${S.shape.fill ? '' : 'hidden'}><label>Fill opacity</label><input type="range" min="0.05" max="1" step="0.05" value="${S.shape.fo ?? 0.22}" data-fo><span class="val">${Math.round((S.shape.fo ?? 0.22) * 100)}%</span></div>
+      ${ppSlider('w', 'Line width', 1, 24, 0.5, S.shape.size, S.shape.size)}
+      <div class="pp-chips"><label class="pp-chip"><input type="checkbox" data-k="dash" ${S.shape.dash ? 'checked' : ''}><span>┄ Dashed</span></label><label class="pp-chip"><input type="checkbox" data-k="fill" ${S.shape.fill ? 'checked' : ''}><span>■ Filled</span></label></div>
+      <div data-forow ${S.shape.fill ? '' : 'hidden'}>${ppSlider('fo', 'Fill opacity', 0.05, 1, 0.05, fo, Math.round(fo * 100) + '%')}</div>
+      <div class="pp-sec">Colour</div>
       ${paletteHTML(S.shape.color)}
-      <div class="note">Tip: hold Shift for perfect squares/circles & 15° angles. While using any pen, hold still at the end of a stroke to snap it into a straight line, rectangle, ellipse or triangle.</div>`, el => {
-      el.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { S.shape.kind = b.dataset.k; el.querySelectorAll('[data-k]').forEach(x => x.classList.toggle('on', x === b)); savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-tool=shape]'); });
-      el.querySelector('[data-r]').oninput = e => { S.shape.size = +e.target.value; e.target.nextElementSibling.textContent = e.target.value; savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-tool=shape]'); };
-      el.querySelector('[data-dash]').onchange = e => { S.shape.dash = e.target.checked; savePrefs(); };
-      el.querySelector('[data-fill]').onchange = e => { S.shape.fill = e.target.checked; el.querySelector('[data-forow]').hidden = !S.shape.fill; savePrefs(); };
-      el.querySelector('[data-fo]').oninput = e => { S.shape.fo = +e.target.value; e.target.nextElementSibling.textContent = Math.round(S.shape.fo * 100) + '%'; savePrefs(); };
-      el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { S.shape.color = b.dataset.c; el.querySelectorAll('.palette .sw').forEach(x => x.classList.toggle('on', x === b)); savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-tool=shape]'); });
-      el.querySelector('[data-custom]').oninput = e => { S.shape.color = e.target.value; savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-tool=shape]'); };
+      <div class="pp-tips"><span><kbd>Shift</kbd> perfect squares, circles, 15° angles</span><span><kbd>Space</kbd> move while drawing</span></div></div>`, el => {
+      const back = () => { savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-tool=shape]'); el.querySelector('.pp-dot').style.background = S.shape.color; };
+      el.querySelectorAll('[data-k]').forEach(b => { if (b.tagName === 'BUTTON') b.onclick = () => { S.shape.kind = b.dataset.k; el.querySelectorAll('.shapegrid [data-k]').forEach(x => x.classList.toggle('on', x === b)); back(); }; });
+      el.querySelector('[data-k=w]').oninput = e => { S.shape.size = +e.target.value; el.querySelector('[data-v=w]').textContent = e.target.value; back(); };
+      el.querySelector('[data-k=dash]').onchange = e => { S.shape.dash = e.target.checked; savePrefs(); };
+      el.querySelector('[data-k=fill]').onchange = e => { S.shape.fill = e.target.checked; el.querySelector('[data-forow]').hidden = !S.shape.fill; savePrefs(); };
+      el.querySelector('[data-k=fo]').oninput = e => { S.shape.fo = +e.target.value; el.querySelector('[data-v=fo]').textContent = Math.round(S.shape.fo * 100) + '%'; if (!S.shape.fill) { S.shape.fill = true; el.querySelector('[data-k=fill]').checked = true; } savePrefs(); };
+      el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { S.shape.color = b.dataset.c; el.querySelectorAll('.palette .sw').forEach(x => x.classList.toggle('on', x === b)); back(); });
+      el.querySelector('[data-custom]').oninput = e => { S.shape.color = e.target.value; back(); };
     });
   } else if (tool === 'eraser') {
-    openPopover(anchor, `<h4>Eraser</h4>
-      <div class="row"><div class="seg"><button data-m="stroke" class="${S.eraser.mode === 'stroke' ? 'on' : ''}">Whole stroke</button><button data-m="partial" class="${S.eraser.mode === 'partial' ? 'on' : ''}">Precise</button><button data-m="hl" class="${S.eraser.mode === 'hl' ? 'on' : ''}">Highlights only</button></div></div>
-      <div class="row"><label>Size</label><input type="range" min="6" max="120" value="${S.eraser.size}" data-r><span class="val">${S.eraser.size}</span></div>
-      <div class="row"><label class="toggle"><input type="checkbox" data-scrib ${S.tablet.scribble ? 'checked' : ''}> Scribble over ink with a pen to erase it <span class="val">W</span></label></div>
-      <div class="note">Tip: the side button on your pen erases too.</div>
-      <div class="btnrow"><button class="pbtn danger" data-clear>${icon('trash')}Clear this page</button></div>`, el => {
-      el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { S.eraser.mode = b.dataset.m; el.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b)); savePrefs(); });
-      el.querySelector('[data-r]').oninput = e => { S.eraser.size = +e.target.value; e.target.nextElementSibling.textContent = e.target.value; savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-tool=eraser]'); };
+    openPopover(anchor, `<div class="penpop">${ppHead('Eraser')}
+      ${ppModes([['stroke', 'Whole stroke', 'eraser'], ['partial', 'Precise', 'eraserp'], ['hl', 'Highlights', 'm_hl']], S.eraser.mode)}
+      <div class="pp-erow">${ppSlider('size', 'Size', 6, 120, 1, S.eraser.size, S.eraser.size)}<span class="pp-ering"><i style="width:${Math.min(44, S.eraser.size / 2.4)}px;height:${Math.min(44, S.eraser.size / 2.4)}px"></i></span></div>
+      ${ppSwitch('scrib', 'Scribble to erase', 'Scribble over ink with a pen to remove it', S.tablet.scribble, 'W')}
+      <div class="pp-tips"><span>The side button on your pen erases too.</span></div>
+      <button class="pp-danger" data-clear>${icon('trash')}Clear this page</button></div>`, el => {
+      ppPick(el, '[data-m]', b => { S.eraser.mode = b.dataset.m; savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-tool=eraser]'); });
+      el.querySelector('[data-k=size]').oninput = e => { S.eraser.size = +e.target.value; el.querySelector('[data-v=size]').textContent = e.target.value; const d = Math.min(44, S.eraser.size / 2.4) + 'px', r = el.querySelector('.pp-ering i'); r.style.width = r.style.height = d; savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-tool=eraser]'); };
       el.querySelector('[data-clear]').onclick = () => { clearPage(); closePopover(); };
-      el.querySelector('[data-scrib]').onchange = e => { S.tablet.scribble = e.target.checked; savePrefs(); };
+      el.querySelector('[data-k=scrib]').onchange = e => { S.tablet.scribble = e.target.checked; savePrefs(); };
     });
   } else if (tool === 'laser') {
     const L = S.laserCfg;
-    openPopover(anchor, `<h4>Laser pointer</h4>
-      <div class="row"><div class="seg">${[['dot', 'Dot'], ['trail', 'Trail'], ['ink', 'Fading ink'], ['spot', 'Spotlight']].map(([v, l]) => `<button data-m="${v}" class="${L.mode === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-      <div class="palette">${LASER_COLORS.map(c => `<button class="sw${L.color === c ? ' on' : ''}" data-c="${c}" style="background:${c}"></button>`).join('')}</div>
-      <div class="row"><label>Size</label><input type="range" min="0.6" max="2.5" step="0.1" value="${L.size}" data-r><span class="val">${L.size}×</span></div>
-      <div class="row"><label>Fade after</label><input type="range" min="1" max="10" step="0.5" value="${L.fade}" data-fd><span class="val">${L.fade}s</span></div>
-      <div class="note">Dot: a glowing pointer. Trail: a short tail behind it. Fading ink: write on the page and it disappears after the fade time. Spotlight: dims everything except around your pen.</div>`, el => {
-      el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { L.mode = b.dataset.m; el.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b)); S.laser = []; savePrefs(); invalidate('live'); });
-      el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { L.color = b.dataset.c; el.querySelectorAll('.palette .sw').forEach(x => x.classList.toggle('on', x === b)); savePrefs(); });
-      el.querySelector('[data-r]').oninput = e => { L.size = +e.target.value; e.target.nextElementSibling.textContent = L.size + '×'; savePrefs(); };
-      el.querySelector('[data-fd]').oninput = e => { L.fade = +e.target.value; e.target.nextElementSibling.textContent = L.fade + 's'; savePrefs(); };
+    openPopover(anchor, `<div class="penpop">${ppHead('Laser pointer', L.color)}
+      ${ppModes([['dot', 'Dot', 'm_dot'], ['trail', 'Trail', 'm_trail'], ['ink', 'Fading ink', 'm_ink'], ['spot', 'Spotlight', 'm_spot']], L.mode)}
+      <div class="pp-mdesc"></div>
+      <div class="pp-sec">Colour</div>
+      <div class="pp-lasers">${LASER_COLORS.map(c => `<button class="lz${L.color === c ? ' on' : ''}" data-c="${c}" style="--c:${c}"></button>`).join('')}</div>
+      ${ppSlider('size', 'Size', 0.6, 2.5, 0.1, L.size, L.size + '×')}
+      ${ppSlider('fade', 'Ink fades after', 1, 10, 0.5, L.fade, L.fade + ' s')}</div>`, el => {
+      const desc = { dot: 'A glowing pointer that follows your pen.', trail: 'A smooth comet tail follows the pointer.', ink: 'Write on the page; it fades away by itself.', spot: 'Dims the board except around your pen.' };
+      const sync = () => { el.querySelector('.pp-mdesc').textContent = desc[L.mode]; el.querySelector('[data-wrap=fade]').classList.toggle('dim', L.mode !== 'ink'); };
+      sync();
+      ppPick(el, '[data-m]', b => { L.mode = b.dataset.m; S.laser = []; savePrefs(); invalidate('live'); sync(); });
+      ppPick(el, '.lz', b => { L.color = b.dataset.c; el.querySelector('.pp-dot').style.background = L.color; const lp = S.presets.find(q => q.kind === 'laser'); if (lp) lp.color = L.color; savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-preset].on') || popAnchor; });
+      el.querySelector('[data-k=size]').oninput = e => { L.size = +e.target.value; el.querySelector('[data-v=size]').textContent = L.size + '×'; savePrefs(); };
+      el.querySelector('[data-k=fade]').oninput = e => { L.fade = +e.target.value; el.querySelector('[data-v=fade]').textContent = L.fade + ' s'; savePrefs(); };
     });
   } else if (tool === 'text') {
-    openPopover(anchor, `<h4>Text</h4>
-      <div class="row"><label>Size</label><input type="range" min="10" max="160" value="${S.text.fs}" data-r><span class="val">${S.text.fs}</span></div>
-      ${paletteHTML(S.text.color)}`, el => {
-      el.querySelector('[data-r]').oninput = e => { S.text.fs = +e.target.value; e.target.nextElementSibling.textContent = e.target.value; savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-tool=text]'); };
-      el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { S.text.color = b.dataset.c; el.querySelectorAll('.palette .sw').forEach(x => x.classList.toggle('on', x === b)); savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-tool=text]'); });
-      el.querySelector('[data-custom]').oninput = e => { S.text.color = e.target.value; savePrefs(); };
+    openPopover(anchor, `<div class="penpop">${ppHead('Text', S.text.color)}
+      <div class="pp-textprev" style="color:${S.text.color}">Aa</div>
+      ${ppSlider('fs', 'Size', 10, 160, 1, S.text.fs, S.text.fs)}
+      <div class="pp-sec">Colour</div>
+      ${paletteHTML(S.text.color)}</div>`, el => {
+      const back = () => { savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-tool=text]'); el.querySelector('.pp-dot').style.background = el.querySelector('.pp-textprev').style.color = S.text.color; el.querySelector('.pp-textprev').style.fontSize = Math.min(64, S.text.fs * 0.6 + 10) + 'px'; };
+      el.querySelector('[data-k=fs]').oninput = e => { S.text.fs = +e.target.value; el.querySelector('[data-v=fs]').textContent = e.target.value; back(); };
+      el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { S.text.color = b.dataset.c; el.querySelectorAll('.palette .sw').forEach(x => x.classList.toggle('on', x === b)); back(); });
+      el.querySelector('[data-custom]').oninput = e => { S.text.color = e.target.value; back(); };
+      back();
     });
   }
 }
