@@ -2,6 +2,7 @@
 import { getStroke } from './vendor/perfect-freehand.mjs';
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { SYMS, CHAPTERS, symOps } from './physics.js';
+import { evaluate as calcEval, pretty as calcPretty, plain as calcPlain, CONSTS } from './calc.js';
 pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 const PDF_OPTS = { cMapUrl: './vendor/cmaps/', cMapPacked: true, standardFontDataUrl: './vendor/standard_fonts/' };
 
@@ -58,6 +59,7 @@ const IC = {
   rowplus: '<rect x="3" y="3" width="18" height="11" rx="2"/><path d="M12 16.5v5M9.5 19h5"/>', rowminus: '<rect x="3" y="3" width="18" height="11" rx="2"/><path d="M9.5 19h5"/>',
   colplus: '<rect x="3" y="3" width="11" height="18" rx="2"/><path d="M16.5 12h5M19 9.5v5"/>', colminus: '<rect x="3" y="3" width="11" height="18" rx="2"/><path d="M16.5 12h5"/>',
   header: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18" stroke-width="3"/>',
+  calc: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8 7h8M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 15.5h.01M12 15.5h.01M15.5 15.5h.01M8.5 18.5h.01M12 18.5h.01M15.5 18.5h.01"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
   play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>', pause: '<path d="M7 5v14M17 5v14" stroke-width="3"/>',
   eraserp: '<path d="M7 18l-4.3-4.3a2.4 2.4 0 0 1 0-3.4l6.6-6.6a2.4 2.4 0 0 1 3.4 0l5.6 5.6a2.4 2.4 0 0 1 0 3.4L13 18"/><path d="M3 22h2.5M8.5 22H11M14 22h2.5M19.5 22H21"/>',
@@ -151,7 +153,7 @@ const S = {
   recent: LS.get('recent', []),
   defaultBg: LS.get('defaultBg', { color: '#ffffff', pattern: 'none', gap: 40, image: null }),
   pageSize: LS.get('pageSize', 'wide'),
-  tablet: Object.assign({ curve: 'normal', min: 0.12, btn2: 'eraser', btn1: 'pan', snap: true, ring: true, fingerDraw: false, scribble: true }, LS.get('tablet', {})),
+  tablet: Object.assign({ curve: 'normal', min: 0.12, btn2: 'eraser', btn1: 'pan', snap: true, sizeRing: false, fingerDraw: false, scribble: true }, LS.get('tablet', {})),
   laserCfg: Object.assign({ mode: 'trail', color: '#ff2d2d', size: 1, fade: 3 }, LS.get('laser', {})),
   penBar: LS.get('penBar', 'pens'),
   tabletKeys: LS.get('tabletKeys', null) || DEFAULT_TKEYS.map(r => ({ ...r })),
@@ -1142,6 +1144,7 @@ function renderDock() {
     b('text', 'text', 'Text (T)') +
     `<button class="tool${S.guide ? ' on' : ''}" data-act="guide" title="Ruler & protractor (G)">${icon('ruler')}<span class="caret"></span></button>` +
     `<button class="tool${typeof timerEl !== 'undefined' && !timerEl.hidden ? ' on' : ''}" data-act="timer" title="Class timer">${icon('timer')}</button>` +
+    `<button class="tool${typeof calcEl !== 'undefined' && !calcEl.hidden ? ' on' : ''}" data-act="calc" title="Scientific calculator (C)">${icon('calc')}</button>` +
     '<div class="sep"></div>' +
     S.quick.map(c => `<button class="sw${cc && cc.toLowerCase() === c ? ' on' : ''}" data-color="${c}" style="background:${c}" title="${c}"></button>`).join('') +
     `<button class="sw more" data-act="colors" title="More colours"></button>` +
@@ -1197,6 +1200,7 @@ dock.addEventListener('click', e => {
   else if (el.dataset.act === 'guide') openGuideMenu(el);
   else if (el.dataset.act === 'phys') toggleLib();
   else if (el.dataset.act === 'timer') toggleTimer();
+  else if (el.dataset.act === 'calc') toggleCalc();
   else if (el.dataset.act === 'undo') undo(); else if (el.dataset.act === 'redo') redo();
 });
 dock.addEventListener('dblclick', e => { const el = e.target.closest('[data-preset]'); if (el) openPenPopover(el); });
@@ -1684,7 +1688,7 @@ function openHelp() {
   const K = [['Pen presets', '1 – 9'], ['Last pen / highlighter', 'P / H'], ['Eraser', 'E'], ['Select / lasso', 'V'], ['Text', 'T'], ['Laser pointer', 'L'],
     ['Arrow / Rectangle', 'A / R'], ['Ellipse / Line', 'O / I'], ['Pan', 'Space + drag'], ['Zoom', 'Cmd +/− · pinch'], ['Fit page', 'Cmd 0'], ['Next / previous page', '→ ← · PgDn PgUp'],
     ['New blank page', 'B'], ['Undo / Redo', 'Cmd Z / Cmd ⇧ Z'], ['Copy / Paste / Duplicate', 'Cmd C / V / D'], ['Delete selection', 'Delete'],
-    ['Select all', 'Cmd A'], ['Pen size − / +', '[ / ]'], ['Present (full screen)', 'F'], ['Ruler on/off', 'G'], ['Scribble-to-erase on/off', 'W'], ['Shapes & physics library', 'K'], ['Radial menu', 'Q'], ['Bookmark page', 'M'], ['Notebooks', 'Cmd O'], ['Snap to shape', 'Hold pen still'], ['Straight / square', 'Shift']];
+    ['Select all', 'Cmd A'], ['Pen size − / +', '[ / ]'], ['Present (full screen)', 'F'], ['Ruler on/off', 'G'], ['Scribble-to-erase on/off', 'W'], ['Calculator', 'C'], ['Shapes & physics library', 'K'], ['Radial menu', 'Q'], ['Bookmark page', 'M'], ['Notebooks', 'Cmd O'], ['Snap to shape', 'Hold pen still'], ['Straight / square', 'Shift']];
   card.innerHTML = `<h2>Shortcuts</h2><div class="sub">Pen side button = eraser. Click the active pen again to edit it, right-click a pen to edit any pen.</div><div class="keys">${K.map(([a, b]) => `<div><span>${a}</span><span>${b.split(' · ').map(x => `<kbd>${x}</kbd>`).join(' ')}</span></div>`).join('')}</div>`;
   card.insertAdjacentHTML('beforeend', `<h2 style="margin-top:26px">Pen tablet lines up wrong?</h2>
     <div class="sub">A Deco tablet maps its whole surface to the whole screen, so the board only matches when the board fills the screen.</div>
@@ -1968,7 +1972,7 @@ function openTablet() {
         <div class="row"><label>Lower button</label>${sel('btn2')}</div>
         <div class="row"><label>Upper button</label>${sel('btn1')}</div>
         <label class="toggle"><input type="checkbox" data-snap ${T.snap ? 'checked' : ''}> Hold still to snap a stroke into a shape</label>
-        <label class="toggle"><input type="checkbox" data-ring ${T.ring ? 'checked' : ''}> Show a pen-size ring under the cursor</label>
+        <label class="toggle"><input type="checkbox" data-ring ${T.sizeRing ? 'checked' : ''}> Show a pen-size ring instead of the normal pointer</label>
         <label class="toggle"><input type="checkbox" data-scrib ${T.scribble ? 'checked' : ''}> Scribble over ink to erase it</label>
         <label class="toggle"><input type="checkbox" data-finger ${T.fingerDraw ? 'checked' : ''}> Draw with finger (off: fingers pan and pinch-zoom, palm ignored)</label>
         <div class="note">Soft gives thick lines with light pressure; Firm needs more force. Pressure only affects pens with "Use pen pressure" on.</div>
@@ -2020,7 +2024,7 @@ function openTablet() {
   const mi = card.querySelector('[data-min]'); mi.oninput = () => { T.min = +mi.value; mi.nextElementSibling.textContent = Math.round(T.min * 100) + '%'; savePrefs(); };
   card.querySelectorAll('select[data-k]').forEach(s => s.onchange = () => { T[s.dataset.k] = s.value; savePrefs(); });
   card.querySelector('[data-snap]').onchange = e => { T.snap = e.target.checked; savePrefs(); };
-  card.querySelector('[data-ring]').onchange = e => { T.ring = e.target.checked; savePrefs(); updateCursor(); };
+  card.querySelector('[data-ring]').onchange = e => { T.sizeRing = e.target.checked; savePrefs(); updateCursor(); };
   card.querySelector('[data-scrib]').onchange = e => { T.scribble = e.target.checked; savePrefs(); };
   card.querySelector('[data-finger]').onchange = e => { T.fingerDraw = e.target.checked; savePrefs(); };
 }
@@ -2158,7 +2162,7 @@ const ACTIONS = {
   eraser: ['Eraser', () => setTool('eraser')], select: ['Select / lasso', () => setTool('select')], text: ['Text', () => setTool('text')],
   laser: ['Laser pointer', () => setTool('laser')], shape: ['Shapes', () => setTool('shape')], hand: ['Hand tool', () => setTool('hand')],
   panHold: ['Pan while held', () => {}], radial: ['Radial menu', () => openRadial(lastClient.x, lastClient.y)],
-  undo: ['Undo', undo], redo: ['Redo', redo], ruler: ['Ruler on/off', () => toggleGuide('ruler')], scribble: ['Scribble-to-erase on/off', toggleScribble], protractor: ['Protractor on/off', () => toggleGuide('protractor')],
+  undo: ['Undo', undo], redo: ['Redo', redo], ruler: ['Ruler on/off', () => toggleGuide('ruler')], scribble: ['Scribble-to-erase on/off', toggleScribble], calc: ['Calculator on/off', () => toggleCalc()], protractor: ['Protractor on/off', () => toggleGuide('protractor')],
   nextPage: ['Next page', () => gotoPage(S.pageIdx + 1)], prevPage: ['Previous page', () => gotoPage(S.pageIdx - 1)], newPage: ['New page', () => addBlankPage()],
   focus: ['Focus mode', togglePresent], fit: ['Fit page', fitPage], zoomIn: ['Zoom in', () => zoomAt(1.25, stage.clientWidth / 2, stage.clientHeight / 2)], zoomOut: ['Zoom out', () => zoomAt(0.8, stage.clientWidth / 2, stage.clientHeight / 2)],
   sizeUp: ['Pen size +', () => resizeTool(1.25)], sizeDown: ['Pen size −', () => resizeTool(0.8)], bookmark: ['Bookmark page', toggleMark],
@@ -2332,7 +2336,7 @@ $('#selBar').addEventListener('click', e => {
 let baseCursor = '';
 function updateCursor() {
   baseCursor = '';
-  if (S.tool === 'ink' && S.tablet.ring && S.nb) {
+  if (S.tool === 'ink' && S.tablet.sizeRing && S.nb) {
     const p = activePreset(), d = clamp(Math.round((p?.size || 3) * S.view.scale), 5, 110), W = d + 6, c = W / 2;
     const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${W}' height='${W}'><circle cx='${c}' cy='${c}' r='${d / 2}' fill='none' stroke='white' stroke-width='2.6'/><circle cx='${c}' cy='${c}' r='${d / 2}' fill='none' stroke='%23111' stroke-width='1.1'/><circle cx='${c}' cy='${c}' r='1.3' fill='%23111'/></svg>`;
     baseCursor = `url("data:image/svg+xml,${svg.replace(/</g, '%3C').replace(/>/g, '%3E').replace(/"/g, "'")}") ${c} ${c}, crosshair`;
@@ -2493,6 +2497,74 @@ function toggleTimer() { if (timerEl.hidden) openTimer(); else { timerReset(); t
 $('#btnTimer').onclick = toggleTimer;
 window.addEventListener('resize', () => { if (!timerEl.hidden) placeTimer(); });
 
+/* ================= scientific calculator ================= */
+const calcEl = document.createElement('div'); calcEl.id = 'calc'; calcEl.hidden = true; document.body.appendChild(calcEl);
+const CALC = Object.assign({ deg: true, x: null, y: 80, hist: [] }, LS.get('calc', {}), { ans: 0 });
+CALC.ans = CALC.hist[0]?.v ?? 0;
+const saveCalc = () => LS.set('calc', { deg: CALC.deg, x: CALC.x, y: CALC.y, hist: CALC.hist.slice(0, 8) });
+const CALC_CONSTS = [['c', 'c'], ['h', 'h'], ['ħ', 'ħ'], ['qe', 'e⁻'], ['me', 'mₑ'], ['mp', 'mₚ'], ['NA', 'Nₐ'], ['kB', 'k_B'], ['G', 'G'], ['g', 'g'], ['ε0', 'ε₀'], ['μ0', 'μ₀'], ['k', 'k'], ['R', 'R'], ['eV', 'eV'], ['u', 'u']];
+const CALC_KEYS = [
+  ['sin', 'sin('], ['cos', 'cos('], ['tan', 'tan('], ['ln', 'ln('], ['log', 'log('], ['√', '√('],
+  ['sin⁻¹', 'asin('], ['cos⁻¹', 'acos('], ['tan⁻¹', 'atan('], ['eˣ', 'exp('], ['x²', '^2'], ['xʸ', '^'],
+  ['(', '('], [')', ')'], ['π', 'π'], ['e', 'e'], ['×10ˣ', 'E'], ['x!', '!'],
+  ['7', '7'], ['8', '8'], ['9', '9'], ['÷', '÷'], ['⌫', 'back', 'fn'], ['AC', 'clear', 'fn'],
+  ['4', '4'], ['5', '5'], ['6', '6'], ['×', '×'], ['1/x', '^-1'], ['%', '%'],
+  ['1', '1'], ['2', '2'], ['3', '3'], ['−', '−'], ['Ans', 'Ans'], ['=', 'eq', 'eq'],
+  ['0', '0'], ['.', '.'], ['+/−', 'neg', 'fn'], ['+', '+'],
+];
+function placeCalc() { const w = calcEl.offsetWidth || 340; calcEl.style.left = (CALC.x == null ? innerWidth - w - 24 : clamp(CALC.x, 4, innerWidth - w - 4)) + 'px'; calcEl.style.top = clamp(CALC.y, 4, Math.max(4, innerHeight - 120)) + 'px'; }
+function openCalc() {
+  calcEl.innerHTML = `<div class="cl-head"><span class="cl-grip" title="Drag to move">${icon('calc')}<b>Calculator</b></span>
+      <button class="cl-mode" title="Angle unit">${CALC.deg ? 'DEG' : 'RAD'}</button><button data-c="board" title="Write the last answer on the board">${icon('text')}</button><button data-c="close" title="Close (C)">${icon('x')}</button></div>
+    <div class="cl-screen"><div class="cl-hist"></div><input class="cl-in" spellcheck="false" autocomplete="off" placeholder="0"><div class="cl-out"></div></div>
+    <div class="cl-consts" title="Physical constants (SI units)">${CALC_CONSTS.map(([n, l]) => `<button data-k="${n}" title="${esc(CONSTS[n][1])} = ${calcPretty(CONSTS[n][0], 11)}">${l}</button>`).join('')}</div>
+    <div class="cl-keys">${CALC_KEYS.map(([l, v, cls]) => `<button data-v="${esc(v)}" class="${cls || (/^[0-9.]$/.test(l) ? 'num' : /^[÷×−+]$/.test(l) ? 'op' : '')}">${l}</button>`).join('')}</div>`;
+  calcEl.hidden = false; placeCalc(); renderDock();
+  const inp = calcEl.querySelector('.cl-in'), out = calcEl.querySelector('.cl-out');
+  const preview = () => { const s = inp.value.trim(); if (!s) { out.textContent = ''; out.className = 'cl-out'; return; }
+    try { out.textContent = '= ' + calcPretty(calcEval(s, { deg: CALC.deg, ans: CALC.ans })); out.className = 'cl-out'; } catch (e) { out.textContent = e.message; out.className = 'cl-out err'; } };
+  const renderHist = () => { calcEl.querySelector('.cl-hist').innerHTML = CALC.hist.slice(0, 3).reverse().map((h, i) => `<div data-h="${CALC.hist.length > 2 ? 2 - i : Math.min(CALC.hist.length, 3) - 1 - i}" title="Click to reuse"><span>${esc(h.e)}</span> = <b>${esc(calcPretty(h.v))}</b></div>`).join('');
+    calcEl.querySelectorAll('[data-h]').forEach(d => d.onclick = () => { const h = CALC.hist[+d.dataset.h]; if (h) { inp.value = h.e; preview(); inp.focus(); } }); };
+  const insert = t => { const a = inp.selectionStart ?? inp.value.length, b = inp.selectionEnd ?? a; inp.value = inp.value.slice(0, a) + t + inp.value.slice(b); const c = a + t.length; inp.setSelectionRange(c, c); preview(); };
+  const equals = () => {
+    const s = inp.value.trim(); if (!s) return;
+    try { const v = calcEval(s, { deg: CALC.deg, ans: CALC.ans }); CALC.ans = v; CALC.hist.unshift({ e: s, v }); CALC.hist = CALC.hist.slice(0, 8); saveCalc();
+      inp.value = calcPlain(v); out.textContent = ''; renderHist(); inp.setSelectionRange(inp.value.length, inp.value.length); inp.dataset.fresh = '1';
+    } catch (e) { out.textContent = e.message; out.className = 'cl-out err'; }
+  };
+  inp.oninput = () => { delete inp.dataset.fresh; preview(); };
+  inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' || e.key === '=') { e.preventDefault(); equals(); } else if (e.key === 'Escape') { inp.blur(); }
+    else if (inp.dataset.fresh && e.key.length === 1) { delete inp.dataset.fresh; if (/[0-9.(a-zπ√]/i.test(e.key) && !/[eE]/.test(e.key)) inp.value = ''; else if (/[+\-*/^!%×÷]/.test(e.key)) { inp.value = 'Ans'; inp.setSelectionRange(3, 3); } } };
+  calcEl.querySelectorAll('.cl-keys button, .cl-consts button').forEach(btn => btn.onpointerdown = e => {
+    e.preventDefault(); const v = btn.dataset.v ?? btn.dataset.k;
+    const fresh = inp.dataset.fresh; delete inp.dataset.fresh;
+    if (v === 'eq') return equals();
+    if (v === 'clear') { inp.value = ''; return preview(); }
+    if (v === 'back') { const a = inp.selectionStart ?? inp.value.length, b = inp.selectionEnd ?? a; if (a !== b) { inp.value = inp.value.slice(0, a) + inp.value.slice(b); inp.setSelectionRange(a, a); } else if (a > 0) { inp.value = inp.value.slice(0, a - 1) + inp.value.slice(a); inp.setSelectionRange(a - 1, a - 1); } return preview(); }
+    if (v === 'neg') { inp.value = inp.value ? `−(${inp.value})` : '−'; inp.setSelectionRange(inp.value.length, inp.value.length); return preview(); }
+    if (fresh) { if (/^[\^!%÷×−+E]/.test(v) && v !== 'E') inp.value = 'Ans'; else inp.value = ''; inp.setSelectionRange(inp.value.length, inp.value.length); }
+    insert(v);
+  });
+  calcEl.querySelector('.cl-mode').onclick = e => { CALC.deg = !CALC.deg; e.currentTarget.textContent = CALC.deg ? 'DEG' : 'RAD'; saveCalc(); preview(); };
+  calcEl.querySelector('[data-c=close]').onclick = () => toggleCalc(false);
+  calcEl.querySelector('[data-c=board]').onclick = () => {
+    const h = CALC.hist[0]; if (!h) return toast('Press = first', 1200);
+    const text = `${h.e.replace(/\*/g, '×')} = ${calcPretty(h.v)}`, fs = S.text.fs, m = measureText(text, fs), page = curPage(), before = page.items, v = S.view;
+    const x = clamp((stage.clientWidth / 2 - v.x) / v.scale - m.w / 2, 0, Math.max(0, page.w - m.w)), y = clamp((stage.clientHeight / 2 - v.y) / v.scale - m.h / 2, 0, Math.max(0, page.h - m.h));
+    const it = { id: uid(), t: 'text', x, y, text, color: S.text.color, fs, w: m.w, h: m.h };
+    page.items = [...before, it]; commit(page, before); invalidate('ink'); setTool('select'); S.sel = new Set([it.id]); updateSelBar(); invalidate('live'); toast('Answer placed on the board', 1200);
+  };
+  const grip = calcEl.querySelector('.cl-grip');
+  grip.onpointerdown = e => {
+    e.preventDefault(); grip.setPointerCapture(e.pointerId); const rr = calcEl.getBoundingClientRect(), ox = e.clientX - rr.left, oy = e.clientY - rr.top;
+    grip.onpointermove = ev => { CALC.x = ev.clientX - ox; CALC.y = ev.clientY - oy; placeCalc(); };
+    grip.onpointerup = () => { grip.onpointermove = null; saveCalc(); };
+  };
+  renderHist(); if (!matchMedia('(pointer: coarse)').matches) inp.focus();
+}
+function toggleCalc(show = calcEl.hidden) { if (show) openCalc(); else { calcEl.hidden = true; renderDock(); } }
+window.addEventListener('resize', () => { if (!calcEl.hidden) placeCalc(); });
+
 /* ================= keyboard ================= */
 window.addEventListener('keydown', e => {
   if (e.target.matches?.('input, textarea, select')) return;
@@ -2535,6 +2607,7 @@ window.addEventListener('keydown', e => {
     case 'b': addBlankPage(S.pageIdx, { bg: curPage().kind === 'blank' && curPage().bg ? curPage().bg : S.defaultBg }); break;
     case 'f': togglePresent(); break;
     case 'w': toggleScribble(); break;
+    case 'c': e.preventDefault(); toggleCalc(); break;
     case '?': case '/': openHelp(); break;
     case '[': case ']': { const sc = sizeChoices(), f = k === ']' ? 1.25 : 0.8; applySize(r2(clamp(sc.cur * f, 0.5, 160))); toast('Size ' + sizeChoices().cur, 700); break; }
     case 'delete': case 'backspace': if (S.sel.size) { e.preventDefault(); deleteSel(); } break;
