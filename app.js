@@ -1385,9 +1385,9 @@ function openPopover(anchor, html, mount, place = 'auto') {
 }
 function closePopover() { if (!pop.hidden) { pop.hidden = true; pop.innerHTML = ''; popAnchor = null; } }
 document.addEventListener('pointerdown', e => { if (!pop.hidden && !pop.contains(e.target) && !(popAnchor && popAnchor.contains(e.target))) closePopover(); }, true);
-const paletteHTML = cur => `<div class="palette">${PALETTE.map(c => `<button class="sw${cur && cur.toLowerCase() === c ? ' on' : ''}" data-c="${c}" style="background:${c}"></button>`).join('')}</div>` +
-  (S.recent.length ? `<div class="note" style="margin-top:10px">Recent</div><div class="palette">${S.recent.map(c => `<button class="sw" data-c="${c}" style="background:${c}"></button>`).join('')}</div>` : '') +
-  `<div class="row" style="margin-top:12px"><label>Custom</label><input type="color" data-custom value="${cur || '#000000'}" style="width:48px;height:28px;border:0;background:none;padding:0"></div>`;
+const paletteHTML = cur => `<div class="palette">${PALETTE.map(c => `<button class="sw${cur && cur.toLowerCase() === c ? ' on' : ''}" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}</div>` +
+  `<div class="pal-row">${S.recent.length ? `<span class="pal-lab">Recent</span><div class="palette recent">${S.recent.slice(0, 7).map(c => `<button class="sw" data-c="${c}" style="background:${c}"></button>`).join('')}</div>` : '<span class="pal-lab">Custom colour</span><span style="flex:1"></span>'}
+    <label class="sw custom" title="Pick any colour"><input type="color" data-custom value="${cur || '#000000'}"></label></div>`;
 function openColorPopover(anchor) {
   openPopover(anchor, `<h4>Colour</h4>${paletteHTML(currentColor())}`, el => {
     el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { applyColor(b.dataset.c); closePopover(); });
@@ -1417,19 +1417,25 @@ function openBulkSize(anchor) {
 }
 function openPenPopover(anchor) {
   const p = activePreset(), isHl = p.kind === 'highlighter';
-  const styles = isHl ? '' : `<div class="row"><div class="seg">${['ballpoint', 'fountain', 'brush', 'marker'].map(s => `<button data-style="${s}" class="${p.style === s ? 'on' : ''}">${STYLES[s].label}</button>`).join('')}</div></div>`;
-  openPopover(anchor, `
-    <h4>${isHl ? 'Highlighter' : 'Pen'} settings</h4>
-    <canvas class="preview" width="600" height="128"></canvas>
+  const styles = isHl ? '' : `<div class="pp-styles">${['ballpoint', 'fountain', 'brush', 'marker'].map(s => `<button data-style="${s}" class="${p.style === s ? 'on' : ''}"><canvas width="120" height="44"></canvas><span>${STYLES[s].label}</span></button>`).join('')}</div>`;
+  const slider = (k, label, min, max, step, val, txt) => `<div class="pp-slider"><div class="pp-sl-top"><span>${label}</span><b data-v="${k}">${txt}</b></div><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${val}"></div>`;
+  const sw = (k, label, sub, on) => `<label class="pp-switch"><span><b>${label}</b><small>${sub}</small></span><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}><i></i></label>`;
+  openPopover(anchor, `<div class="penpop">
+    <div class="pp-head"><span class="pp-dot" style="background:${p.color}"></span><b>${isHl ? 'Highlighter' : 'Pen'}</b>
+      <div class="seg pp-kind"><button data-kind="pen" class="${!isHl ? 'on' : ''}">Pen</button><button data-kind="highlighter" class="${isHl ? 'on' : ''}">Highlighter</button></div></div>
+    <div class="pp-prev"><canvas class="preview" width="600" height="128"></canvas></div>
     ${styles}
-    <div class="row"><label>Size</label><input type="range" data-k="size" min="${isHl ? 6 : 0.5}" max="${isHl ? 90 : 40}" step="0.5" value="${p.size}"><span class="val" data-v="size">${p.size}</span></div>
-    <div class="row"><label>Opacity</label><input type="range" data-k="opacity" min="0.1" max="1" step="0.05" value="${p.opacity}"><span class="val" data-v="opacity">${Math.round(p.opacity * 100)}%</span></div>
-    ${isHl ? `<div class="row"><label>Straight</label><label class="toggle"><input type="checkbox" data-k="straight" ${p.straight ? 'checked' : ''}> Straight, level lines</label></div>` : `<div class="row"><label>Pressure</label><label class="toggle"><input type="checkbox" data-k="pressure" ${p.pressure ? 'checked' : ''}> Use pen pressure</label></div>`}
-    <div class="row"><label>Type</label><div class="seg"><button data-kind="pen" class="${!isHl ? 'on' : ''}">Pen</button><button data-kind="highlighter" class="${isHl ? 'on' : ''}">Highlighter</button></div></div>
+    ${slider('size', 'Thickness', isHl ? 6 : 0.5, isHl ? 90 : 40, 0.5, p.size, p.size)}
+    ${slider('opacity', 'Opacity', 0.1, 1, 0.05, p.opacity, Math.round(p.opacity * 100) + '%')}
+    ${isHl ? sw('straight', 'Straight lines', 'Keeps highlights level', p.straight) : sw('pressure', 'Pen pressure', 'Lines get thicker as you press', p.pressure)}
+    <div class="pp-sec">Colour</div>
     ${paletteHTML(p.color)}
-    <div class="row" style="margin-top:10px"><label>Pen bar</label><div class="seg"><button data-pb="pens" class="${S.penBar !== 'dots' ? 'on' : ''}">Pens</button><button data-pb="dots" class="${S.penBar === 'dots' ? 'on' : ''}">Dots</button></div></div>
-    <div class="btnrow"><button class="pbtn" data-a="dup">${icon('copy')}Duplicate</button><button class="pbtn danger" data-a="del">${icon('trash')}Delete</button></div>
-    <div class="btnrow"><button class="pbtn" data-a="bulk">${icon('pen')}Set size for several pens…</button></div>`, el => {
+    <div class="pp-foot">
+      <button class="pp-ib" data-a="dup" title="Duplicate this pen">${icon('copy')}<span>Duplicate</span></button>
+      <button class="pp-ib" data-a="bulk" title="Set one size for several pens">${icon('pen')}<span>All sizes</span></button>
+      <button class="pp-ib" data-a="bar" title="Show pens as pencils or dots in the dock">${icon('grid')}<span>Dock style</span></button>
+      <button class="pp-ib danger" data-a="del" title="Delete this pen">${icon('trash')}<span>Delete</span></button>
+    </div></div>`, el => {
     el.querySelector('[data-a=bulk]').onclick = () => openBulkSize(anchor);
     const cv = el.querySelector('.preview');
     const prev = () => {
@@ -1443,12 +1449,18 @@ function openPenPopover(anchor) {
       drawOps(ctx, computeOps({ t: 'ink', pts, size: p.size * 1.6, color: p.color, opacity: p.opacity, style: p.style }));
       ctx.restore();
     };
-    prev();
-    const upd = () => { savePrefs(); renderDock(); prev(); const a = dock.querySelector(`[data-preset="${p.id}"]`); if (a) popAnchor = a; };
-    el.querySelectorAll('input[type=range]').forEach(r => r.oninput = () => { p[r.dataset.k] = +r.value; el.querySelector(`[data-v="${r.dataset.k}"]`).textContent = r.dataset.k === 'opacity' ? Math.round(r.value * 100) + '%' : r.value; upd(); });
+    const fill = r => r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%');
+    const samples = () => el.querySelectorAll('.pp-styles canvas').forEach(c => {
+      const ctx = c.getContext('2d'), st = c.parentElement.dataset.style; ctx.clearRect(0, 0, 120, 44);
+      const pts = []; for (let i = 0; i <= 30; i++) { const t = i / 30; pts.push([14 + t * 92, 22 + Math.sin(t * Math.PI * 2) * 9, 0.3 + 0.6 * Math.sin(t * Math.PI)]); }
+      drawOps(ctx, computeOps({ t: 'ink', pts, size: 4.2, color: lum(p.color) < 0.18 ? '#e8eaee' : p.color, opacity: 1, style: st }));
+    });
+    prev(); samples(); el.querySelectorAll('input[type=range]').forEach(fill);
+    const upd = () => { savePrefs(); renderDock(); prev(); samples(); el.querySelector('.pp-dot').style.background = p.color; const a = dock.querySelector(`[data-preset="${p.id}"]`); if (a) popAnchor = a; };
+    el.querySelectorAll('input[type=range]').forEach(r => r.oninput = () => { fill(r); p[r.dataset.k] = +r.value; el.querySelector(`[data-v="${r.dataset.k}"]`).textContent = r.dataset.k === 'opacity' ? Math.round(r.value * 100) + '%' : r.value; upd(); });
+    el.querySelector('[data-a=bar]').onclick = () => { S.penBar = S.penBar === 'dots' ? 'pens' : 'dots'; savePrefs(); renderDock(); closePopover(); };
     el.querySelector('[data-k=pressure]')?.addEventListener('change', e => { p.pressure = e.target.checked; upd(); });
     el.querySelector('[data-k=straight]')?.addEventListener('change', e => { p.straight = e.target.checked; upd(); });
-    el.querySelectorAll('[data-pb]').forEach(b => b.onclick = () => { S.penBar = b.dataset.pb; savePrefs(); renderDock(); closePopover(); });
     el.querySelectorAll('[data-style]').forEach(b => b.onclick = () => { p.style = b.dataset.style; el.querySelectorAll('[data-style]').forEach(x => x.classList.toggle('on', x === b)); upd(); });
     el.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => {
       if (b.dataset.kind === p.kind) return;
