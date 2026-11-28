@@ -7,6 +7,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 const PDF_OPTS = { cMapUrl: './vendor/cmaps/', cMapPacked: true, standardFontDataUrl: './vendor/standard_fonts/' };
 
 /* ================= utilities ================= */
+const MAG = { centres: null, els: null };   // dock magnification state
 const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -60,6 +61,8 @@ const IC = {
   colplus: '<rect x="3" y="3" width="11" height="18" rx="2"/><path d="M16.5 12h5M19 9.5v5"/>', colminus: '<rect x="3" y="3" width="11" height="18" rx="2"/><path d="M16.5 12h5"/>',
   header: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18" stroke-width="3"/>',
   calc: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8 7h8M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 15.5h.01M12 15.5h.01M15.5 15.5h.01M8.5 18.5h.01M12 18.5h.01M15.5 18.5h.01"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
   play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>', pause: '<path d="M7 5v14M17 5v14" stroke-width="3"/>',
   eraserp: '<path d="M7 18l-4.3-4.3a2.4 2.4 0 0 1 0-3.4l6.6-6.6a2.4 2.4 0 0 1 3.4 0l5.6 5.6a2.4 2.4 0 0 1 0 3.4L13 18"/><path d="M3 22h2.5M8.5 22H11M14 22h2.5M19.5 22H21"/>',
@@ -156,6 +159,7 @@ const S = {
   tablet: Object.assign({ curve: 'normal', min: 0.12, btn2: 'eraser', btn1: 'pan', snap: true, sizeRing: false, fingerDraw: false, scribble: true }, LS.get('tablet', {})),
   laserCfg: Object.assign({ mode: 'trail', color: '#ff2d2d', size: 1, fade: 3 }, LS.get('laser', {})),
   penBar: LS.get('penBar', 'pens'),
+  dockLocked: LS.get('dockLocked', true),
   tabletKeys: LS.get('tabletKeys', null) || DEFAULT_TKEYS.map(r => ({ ...r })),
   guide: null, laserStroke: 0, panCode: null,
   quick: LS.get('quick', null) || QUICK.slice(),
@@ -1151,12 +1155,44 @@ function renderDock() {
     '<div class="sep"></div>' +
     `<div class="sizes">${sz.vals.map((v, i) => `<button class="size${Math.abs(sz.cur - v) < 0.01 ? ' on' : ''}" data-size="${v}" title="Size ${v}"><i style="width:${4 + i * 5}px;height:${4 + i * 5}px"></i></button>`).join('')}</div>` +
     '<div class="sep"></div>' +
-    `<button class="tool" data-act="undo" title="Undo (Cmd+Z)">${icon('undo')}</button><button class="tool" data-act="redo" title="Redo (Cmd+Shift+Z)">${icon('redo')}</button>`;
+    `<button class="tool" data-act="undo" title="Undo (Cmd+Z)">${icon('undo')}</button><button class="tool" data-act="redo" title="Redo (Cmd+Shift+Z)">${icon('redo')}</button>` +
+    `<button class="tool lockbtn${S.dockLocked ? ' on' : ''}" data-act="lock" title="${S.dockLocked ? 'Dock locked: always visible, pens can’t be dragged by accident. Click to unlock' : 'Dock unlocked: drag pens/colours to rearrange; hides in full screen. Click to lock'}">${icon(S.dockLocked ? 'lock' : 'unlock')}</button>`;
+  MAG.centres = null; MAG.els = null; fitDock(); dock.classList.toggle('locked', S.dockLocked); document.body.classList.toggle('dock-free', !S.dockLocked);
   stage.className = 't-' + t; updateCursor();
 }
+/* macOS-style magnification: icons near the pointer grow and push their neighbours apart */
+// like the macOS dock: shrink the whole dock to fit the window instead of scrolling (touch screens keep scrolling)
+function fitDock() {
+  dock.style.transform = ''; dock.style.maxWidth = ''; dock.classList.remove('fit');
+  if (matchMedia('(pointer: coarse)').matches) return;
+  dock.style.maxWidth = 'none';
+  const w = dock.offsetWidth, k = Math.min(1, (innerWidth - 120) / w);   // leave room for the zoom to spread icons
+  if (k < 0.62) { dock.style.maxWidth = ''; return; }
+  dock.classList.add('fit'); if (k < 1) dock.style.transform = `translateX(-50%) scale(${k})`;
+}
+window.addEventListener('resize', () => fitDock());
+function dockMagItems() { return [...dock.querySelectorAll(':scope > button, .sizes > .size')]; }
+function dockMagReset() { if (!MAG.els) return; for (const el of MAG.els) { el.style.transform = ''; el.style.marginLeft = el.style.marginRight = ''; } MAG.els = null; MAG.centres = null; dock.classList.remove('mag'); }
+dock.addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch' || dockDrag?.started) return;
+  if (!MAG.centres) {
+    dockMagReset(); MAG.els = dockMagItems();
+    if (!dock.classList.contains('fit')) { MAG.els = null; return; }     // dock is scrolling (touch / tiny screen): no zoom
+    MAG.centres = MAG.els.map(el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; });
+    MAG.w = MAG.els.map(el => el.offsetWidth); dock.classList.add('mag');
+  }
+  const R = 130, x = e.clientX;
+  MAG.els.forEach((el, i) => {
+    const k = Math.max(0, 1 - Math.abs(x - MAG.centres[i]) / R), sm = k * k * (3 - 2 * k), s = 1 + 0.6 * sm;
+    el.style.transform = s > 1.001 ? `translateY(${-(s - 1) * 16}px) scale(${s})` : '';
+    const m = (s - 1) * MAG.w[i] / 2 + 'px'; el.style.marginLeft = el.style.marginRight = s > 1.001 ? m : '';
+  });
+});
+dock.addEventListener('pointerleave', dockMagReset);
 /* drag pens and colour swatches to rearrange them */
 let dockDrag = null, suppressDockClick = false;
 dock.addEventListener('pointerdown', e => {
+  if (S.dockLocked) return;
   const el = e.target.closest('[data-preset], .sw[data-color]'); if (!el || (e.button !== 0 && e.pointerType === 'mouse')) return;
   dockDrag = { el, kind: el.dataset.preset ? 'preset' : 'color', id: el.dataset.preset || el.dataset.color, sx: e.clientX, sy: e.clientY, pid: e.pointerId, started: false, idx: null };
 });
@@ -1201,6 +1237,7 @@ dock.addEventListener('click', e => {
   else if (el.dataset.act === 'phys') toggleLib();
   else if (el.dataset.act === 'timer') toggleTimer();
   else if (el.dataset.act === 'calc') toggleCalc();
+  else if (el.dataset.act === 'lock') { S.dockLocked = !S.dockLocked; LS.set('dockLocked', S.dockLocked); renderDock(); toast(S.dockLocked ? 'Dock locked' : 'Dock unlocked: drag pens and colours to rearrange', 1600); }
   else if (el.dataset.act === 'undo') undo(); else if (el.dataset.act === 'redo') redo();
 });
 dock.addEventListener('dblclick', e => { const el = e.target.closest('[data-preset]'); if (el) openPenPopover(el); });
