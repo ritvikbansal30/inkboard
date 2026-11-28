@@ -391,7 +391,7 @@ function ensurePdf(p, scale) {
   renderPdfToCanvas(p, scale).then(canvas => {
     pdfCache.delete(k); pdfCache.set(k, { canvas, scale });
     while (pdfCache.size > 10) pdfCache.delete(pdfCache.keys().next().value);
-    if (S.nb.pages[S.pageIdx] === p) invalidate('bg');
+    if (Math.abs(S.nb.pages.indexOf(p) - S.pageIdx) <= 8) invalidate('bg');
   }).catch(err => console.error('PDF render', err)).finally(() => pdfPending.delete(k));
 }
 const ensurePdfDebounced = debounce((p, s) => ensurePdf(p, s), 160);
@@ -462,8 +462,72 @@ function drawBg() {
     else { ctx.fillStyle = '#9aa1ad'; ctx.font = `${16 / S.view.scale}px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText('Rendering…', p.w / 2, p.h / 2); ctx.textAlign = 'left'; }
     if (!c) ensurePdf(p, want); else if (c.scale < Math.min(want, maxScale(p)) * 0.9) ensurePdfDebounced(p, want);
   } else drawBoardBg(ctx, p, 1 / S.view.scale);
+  for (const n of visibleNeighbours()) drawNeighbour(ctx, n);
   C.hl.style.mixBlendMode = isDarkPage(p) ? 'screen' : 'multiply';
 }
+/* continuous scroll: pages above/below the current one, drawn read-only on the bg layer */
+const PGAP = 40;
+function pageOffset(j) {
+  const P = S.nb.pages, cur = P[S.pageIdx]; let y = 0;
+  if (j > S.pageIdx) { y = cur.h + PGAP; for (let k = S.pageIdx + 1; k < j; k++) y += P[k].h + PGAP; }
+  else for (let k = S.pageIdx - 1; k >= j; k--) y -= P[k].h + PGAP;
+  return { j, p: P[j], ox: (cur.w - P[j].w) / 2, oy: y };
+}
+function visibleNeighbours() {
+  const v = S.view, top = -v.y / v.scale, bot = top + stage.clientHeight / v.scale, out = [], P = S.nb.pages;
+  for (let j = S.pageIdx + 1; j < P.length && j <= S.pageIdx + 8; j++) { const n = pageOffset(j); if (n.oy > bot) break; out.push(n); }
+  for (let j = S.pageIdx - 1; j >= 0 && j >= S.pageIdx - 8; j--) { const n = pageOffset(j); if (n.oy + n.p.h < top) break; out.push(n); }
+  return out;
+}
+function drawNeighbour(ctx, n) {
+  const p = n.p, sc = S.view.scale;
+  ctx.save(); ctx.translate(n.ox, n.oy);
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 28 * DPR(); ctx.shadowOffsetY = 6 * DPR();
+  ctx.fillStyle = p.kind === 'pdf' ? '#fff' : pageBg(p).color; ctx.fillRect(0, 0, p.w, p.h); ctx.restore();
+  if (p.kind === 'pdf') {
+    const c = pdfCache.get(pdfKey(p)); if (c) ctx.drawImage(c.canvas, 0, 0, p.w, p.h);
+    if (!c || c.scale < Math.min(sc * DPR(), maxScale(p)) * 0.9) ensurePdfDebounced(p, sc * DPR());
+  } else drawBoardBg(ctx, p, 1 / sc);
+  ctx.beginPath(); ctx.rect(0, 0, p.w, p.h); ctx.clip();
+  DARK = isDarkPage(p);
+  for (const it of p.items) if (it.t === 'img') drawItem(ctx, it);
+  for (const it of p.items) if (it.t !== 'img') { if (it.hl) { ctx.save(); ctx.globalCompositeOperation = DARK ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.restore(); } else drawItem(ctx, it); }
+  ctx.restore();
+}
+function neighbourAt(x, y) {
+  const p = curPage(); if (x >= 0 && y >= 0 && x <= p.w && y <= p.h) return null;
+  return visibleNeighbours().find(n => x >= n.ox && x <= n.ox + n.p.w && y >= n.oy && y <= n.oy + n.p.h) || null;
+}
+// make a neighbouring page the current one without moving anything on screen
+function switchToNeighbour(n) {
+  const s = S.view.scale;
+  S.view.x += n.ox * s; S.view.y += n.oy * s;
+  if (drag && (drag.mode === 'pan' || drag.mode === 'tpan')) { drag.vx += n.ox * s; drag.vy += n.oy * s; }
+  if (drag && drag.mode === 'tpinch') { drag.vx += n.ox * drag.s0; drag.vy += n.oy * drag.s0; }
+  selectPage(n.j);
+}
+// keep scrolling from running far past the first or last page
+function limitScroll() {
+  if (!S.nb) return;
+  const v = S.view, s = v.scale, H = stage.clientHeight, P = S.nb.pages;
+  const first = pageOffset(0), last = pageOffset(P.length - 1);
+  const top = v.y + first.oy * s, bot = v.y + (last.oy + last.p.h) * s;
+  if (bot < H * 0.55) v.y += H * 0.55 - bot;
+  if (top > H * 0.35) v.y -= top - H * 0.35;
+}
+// while scrolling, whichever page crosses the middle of the screen becomes the current page
+function followScroll() {
+  if (!S.nb || S.editingText || cellEd) return;
+  if (drag && !/^(pan|tpan|tpinch)$/.test(drag.mode)) return;
+  for (let guard = 0; guard < 12; guard++) {
+    const p = curPage(), s = S.view.scale, mid = stage.clientHeight / 2, g = PGAP * s / 2;
+    const top = S.view.y, bot = top + p.h * s;
+    if (bot + g < mid && S.pageIdx < S.nb.pages.length - 1) switchToNeighbour(pageOffset(S.pageIdx + 1));
+    else if (top - g > mid && S.pageIdx > 0) switchToNeighbour(pageOffset(S.pageIdx - 1));
+    else break;
+  }
+}
+
 function drawInk() {
   const p = curPage(), hl = X.hl, ink = X.ink; DARK = isDarkPage(p);
   for (const c of [hl, ink]) { clearCtx(c); setView(c); c.save(); c.beginPath(); c.rect(0, 0, p.w, p.h); c.clip(); }
@@ -559,7 +623,7 @@ function zoomAt(f, sx, sy) {
   const v = S.view, ns = clamp(v.scale * f, 0.05, 24), k = ns / v.scale;
   v.x = sx - (sx - v.x) * k; v.y = sy - (sy - v.y) * k; v.scale = ns; S.autoFit = false; viewChanged();
 }
-function viewChanged() { updateCursor(); if (cellEd) finishCell(); invalidate('bg', 'ink', 'live'); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%'; if (S.editingText) positionTextEditor(); }
+function viewChanged() { followScroll(); updateCursor(); if (cellEd) finishCell(); invalidate('bg', 'ink', 'live'); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%'; if (S.editingText) positionTextEditor(); }
 
 /* ================= history ================= */
 function commit(page, before) {
@@ -623,7 +687,7 @@ stage.addEventListener('pointerdown', e => {
   if (drag && (drag.mode === 'tpan' || drag.mode === 'tpinch')) drag = null;
   closePopover();
   if (S.editingText) { const was = S.editingText; finishText(); if (S.tool === 'text' && !was.fresh) return; if (S.tool === 'text') return; }
-  const P = evPt(e); S.hover = P;
+  let P = evPt(e); S.hover = P;
   const act = buttonAction(e);
   if (act === 'none') return;
   if (act === 'undo') { e.preventDefault(); undo(); return; }
@@ -635,6 +699,7 @@ stage.addEventListener('pointerdown', e => {
   let tool = S.tool;
   if (act) tool = act;
   else if (e.button !== 0) return;
+  const nb = neighbourAt(P.x, P.y); if (nb) { switchToNeighbour(nb); invalidate('bg', 'ink', 'live'); P = evPt(e); S.hover = P; }
   capture(e);
   const page = curPage();
   const gh = guideHit(P.x, P.y);
@@ -694,7 +759,7 @@ stage.addEventListener('pointermove', e => {
   if (!drag) { if (S.guide) { const gh = guideHit(P.x, P.y); stage.style.cursor = gh === 'rotate' ? 'alias' : gh === 'move' || (gh === 'edge' && S.tool !== 'ink') ? 'move' : baseCursor; invalidate('live'); } if (S.tool === 'eraser' || S.tool === 'laser' || S.tool === 'sym') invalidate('live'); return; }
   const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
   switch (drag.mode) {
-    case 'pan': S.view.x = drag.vx + e.clientX - drag.sx; S.view.y = drag.vy + e.clientY - drag.sy; S.autoFit = false; viewChanged(); return;
+    case 'pan': S.view.x = drag.vx + e.clientX - drag.sx; S.view.y = drag.vy + e.clientY - drag.sy; limitScroll(); S.autoFit = false; viewChanged(); return;
     case 'ink': {
       const pr = activePreset();
       for (const ev of evs.length ? evs : [e]) { const q = evPt(ev), [qx, qy] = drag.snap ? guideSnap(q.x, q.y, drag.item.size) : [q.x, q.y]; drag.item.pts.push([r2(qx), r2(qy), pressureOf(ev, pr)]); }
@@ -793,7 +858,7 @@ stage.addEventListener('wheel', e => {
   e.preventDefault();
   const P = evPt(e);
   if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * (e.ctrlKey && !e.metaKey ? 0.012 : 0.004)), P.sx, P.sy);
-  else { S.view.x -= e.deltaX; S.view.y -= e.deltaY; S.autoFit = false; viewChanged(); }
+  else { S.view.x -= e.deltaX; S.view.y -= e.deltaY; limitScroll(); S.autoFit = false; viewChanged(); }
 }, { passive: false });
 
 function setShapeEnd(s, x, y, shift) {
@@ -944,8 +1009,12 @@ function newNotebook(name, pages) { return { id: uid(), name, created: Date.now(
 function gotoPage(i) {
   if (S.editingText) finishText(); if (cellEd) finishCell();
   i = clamp(i, 0, S.nb.pages.length - 1);
+  selectPage(i); fitPage();
+}
+function selectPage(i) {
+  if (S.editingText) finishText(); if (cellEd) finishCell();
   S.sel.clear(); $('#selBar').hidden = true; S.laser = [];
-  S.pageIdx = i; S.nb.lastPage = i; fitPage(); updatePageUI();
+  S.pageIdx = i; S.nb.lastPage = i; updatePageUI();
   const cur = document.querySelector('.thumb.cur'); cur?.classList.remove('cur');
   const th = document.querySelector(`.thumb[data-i="${i}"]`); if (th) { th.classList.add('cur'); th.scrollIntoView({ block: 'nearest' }); }
   // prefetch neighbours
@@ -2345,7 +2414,7 @@ function touchDown(e) {
 function touchMove(e) {
   touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   const pts = [...touches.values()];
-  if (drag?.mode === 'tpan' && pts.length === 1) { S.view.x = drag.vx + pts[0].x - drag.sx; S.view.y = drag.vy + pts[0].y - drag.sy; S.autoFit = false; viewChanged(); }
+  if (drag?.mode === 'tpan' && pts.length === 1) { S.view.x = drag.vx + pts[0].x - drag.sx; S.view.y = drag.vy + pts[0].y - drag.sy; limitScroll(); S.autoFit = false; viewChanged(); }
   else if (drag?.mode === 'tpinch' && pts.length >= 2) {
     const [a, b] = pts, r = stage.getBoundingClientRect(), d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
     const sc = clamp(drag.s0 * d / drag.d0, 0.05, 24), px = (drag.m0[0] - r.left - drag.vx) / drag.s0, py = (drag.m0[1] - r.top - drag.vy) / drag.s0;
