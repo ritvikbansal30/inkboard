@@ -172,6 +172,8 @@ const S = {
 const activePreset = () => S.presets.find(p => p.id === S.activePreset) || S.presets[0];
 const savePrefs = () => { LS.set('presets', S.presets); LS.set('activePreset', S.activePreset); LS.set('lastPen', S.lastPen); LS.set('lastHl', S.lastHl); LS.set('shape', S.shape); LS.set('text', S.text); LS.set('eraser', S.eraser); LS.set('recent', S.recent); LS.set('defaultBg', S.defaultBg); LS.set('pageSize', S.pageSize); LS.set('tablet', S.tablet); LS.set('laser', S.laserCfg); LS.set('penBar', S.penBar); LS.set('tabletKeys', S.tabletKeys); LS.set('sym', S.sym); LS.set('presetsVer', 3); LS.set('quick', S.quick); };
 const curPage = () => S.nb.pages[S.pageIdx];
+// pens keep the same on-screen thickness at any zoom / page size: size N = N screen pixels
+const penK = () => S.tablet.screenPens === false ? 1 : 1 / S.view.scale;
 
 /* ================= geometry: items → drawable ops ================= */
 function svgFromOutline(pts) {
@@ -472,27 +474,29 @@ function drawBg() {
   C.hl.style.mixBlendMode = isDarkPage(p) ? 'screen' : 'multiply';
 }
 /* continuous scroll: pages above/below the current one, drawn read-only on the bg layer */
-const PGAP = 40;
+// Every page is shown at the same on-screen width as the current page (f = its zoom relative to the current page),
+// so boards and PDF pages of different sizes scroll as one evenly sized document.
+const PGAP_PX = 28;
 function pageOffset(j) {
-  const P = S.nb.pages, cur = P[S.pageIdx]; let y = 0;
-  if (j > S.pageIdx) { y = cur.h + PGAP; for (let k = S.pageIdx + 1; k < j; k++) y += P[k].h + PGAP; }
-  else for (let k = S.pageIdx - 1; k >= j; k--) y -= P[k].h + PGAP;
-  return { j, p: P[j], ox: (cur.w - P[j].w) / 2, oy: y };
+  const P = S.nb.pages, cur = P[S.pageIdx], gap = PGAP_PX / S.view.scale, F = k => cur.w / P[k].w; let y = 0;
+  if (j > S.pageIdx) { y = cur.h + gap; for (let k = S.pageIdx + 1; k < j; k++) y += P[k].h * F(k) + gap; }
+  else for (let k = S.pageIdx - 1; k >= j; k--) y -= P[k].h * F(k) + gap;
+  return { j, p: P[j], f: F(j), ox: 0, oy: y };
 }
 function visibleNeighbours() {
   const v = S.view, top = -v.y / v.scale, bot = top + stage.clientHeight / v.scale, out = [], P = S.nb.pages;
   for (let j = S.pageIdx + 1; j < P.length && j <= S.pageIdx + 8; j++) { const n = pageOffset(j); if (n.oy > bot) break; out.push(n); }
-  for (let j = S.pageIdx - 1; j >= 0 && j >= S.pageIdx - 8; j--) { const n = pageOffset(j); if (n.oy + n.p.h < top) break; out.push(n); }
+  for (let j = S.pageIdx - 1; j >= 0 && j >= S.pageIdx - 8; j--) { const n = pageOffset(j); if (n.oy + n.p.h * n.f < top) break; out.push(n); }
   return out;
 }
 function drawNeighbour(ctx, n) {
-  const p = n.p, sc = S.view.scale;
-  ctx.save(); ctx.translate(n.ox, n.oy);
+  const p = n.p, sc = S.view.scale * n.f;
+  ctx.save(); ctx.translate(n.ox, n.oy); ctx.scale(n.f, n.f);
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 28 * DPR(); ctx.shadowOffsetY = 6 * DPR();
   ctx.fillStyle = p.kind === 'pdf' ? '#fff' : pageBg(p).color; ctx.fillRect(0, 0, p.w, p.h); ctx.restore();
   if (p.kind === 'pdf') {
     const c = pdfCache.get(pdfKey(p)); if (c) ctx.drawImage(c.canvas, 0, 0, p.w, p.h);
-    if (!c || c.scale < Math.min(sc * DPR(), maxScale(p)) * 0.9) ensurePdfDebounced(p, sc * DPR());
+    if (!c || c.scale < Math.min(sc * DPR(), maxScale(p)) * 0.9) setTimeout(() => ensurePdf(p, sc * DPR()), 120);
   } else drawBoardBg(ctx, p, 1 / sc);
   ctx.beginPath(); ctx.rect(0, 0, p.w, p.h); ctx.clip();
   DARK = isDarkPage(p);
@@ -502,14 +506,14 @@ function drawNeighbour(ctx, n) {
 }
 function neighbourAt(x, y) {
   const p = curPage(); if (x >= 0 && y >= 0 && x <= p.w && y <= p.h) return null;
-  return visibleNeighbours().find(n => x >= n.ox && x <= n.ox + n.p.w && y >= n.oy && y <= n.oy + n.p.h) || null;
+  return visibleNeighbours().find(n => x >= n.ox && x <= n.ox + n.p.w * n.f && y >= n.oy && y <= n.oy + n.p.h * n.f) || null;
 }
 // make a neighbouring page the current one without moving anything on screen
 function switchToNeighbour(n) {
   const s = S.view.scale;
-  S.view.x += n.ox * s; S.view.y += n.oy * s;
+  S.view.x += n.ox * s; S.view.y += n.oy * s; S.view.scale = s * n.f;
   if (drag && (drag.mode === 'pan' || drag.mode === 'tpan')) { drag.vx += n.ox * s; drag.vy += n.oy * s; }
-  if (drag && drag.mode === 'tpinch') { drag.vx += n.ox * drag.s0; drag.vy += n.oy * drag.s0; }
+  if (drag && drag.mode === 'tpinch') { drag.vx += n.ox * drag.s0; drag.vy += n.oy * drag.s0; drag.s0 *= n.f; }
   selectPage(n.j);
 }
 // keep scrolling from running far past the first or last page
@@ -517,7 +521,7 @@ function limitScroll() {
   if (!S.nb) return;
   const v = S.view, s = v.scale, H = stage.clientHeight, P = S.nb.pages;
   const first = pageOffset(0), last = pageOffset(P.length - 1);
-  const top = v.y + first.oy * s, bot = v.y + (last.oy + last.p.h) * s;
+  const top = v.y + first.oy * s, bot = v.y + (last.oy + last.p.h * last.f) * s;
   if (bot < H * 0.55) v.y += H * 0.55 - bot;
   if (top > H * 0.35) v.y -= top - H * 0.35;
 }
@@ -526,7 +530,7 @@ function followScroll() {
   if (!S.nb || S.editingText || cellEd) return;
   if (drag && !/^(pan|tpan|tpinch)$/.test(drag.mode)) return;
   for (let guard = 0; guard < 12; guard++) {
-    const p = curPage(), s = S.view.scale, mid = stage.clientHeight / 2, g = PGAP * s / 2;
+    const p = curPage(), s = S.view.scale, mid = stage.clientHeight / 2, g = PGAP_PX / 2;
     const top = S.view.y, bot = top + p.h * s;
     if (bot + g < mid && S.pageIdx < S.nb.pages.length - 1) switchToNeighbour(pageOffset(S.pageIdx + 1));
     else if (top - g > mid && S.pageIdx > 0) switchToNeighbour(pageOffset(S.pageIdx - 1));
@@ -718,7 +722,7 @@ stage.addEventListener('pointerdown', e => {
     const pr = activePreset();
     drag = {
       mode: 'ink', anchor: { sx: P.sx, sy: P.sy }, holdT: S.tablet.snap ? setTimeout(holdSnap, HOLD_MS) : 0,
-      item: { t: 'ink', hl: pr.kind === 'highlighter', color: pr.color, size: pr.size, opacity: pr.opacity, style: pr.style,
+      item: { t: 'ink', hl: pr.kind === 'highlighter', color: pr.color, size: r2(pr.size * penK()), opacity: pr.opacity, style: pr.style,
         sim: e.pointerType !== 'pen' && pr.pressure && pr.kind === 'pen', pts: [[r2(P.x), r2(P.y), pressureOf(e, pr)]] },
     };
     if (gh === 'edge') { drag.snap = true; clearTimeout(drag.holdT); drag.holdT = 0; const [gx, gy] = guideSnap(P.x, P.y, pr.size); drag.item.pts[0][0] = r2(gx); drag.item.pts[0][1] = r2(gy); }
@@ -726,7 +730,7 @@ stage.addEventListener('pointerdown', e => {
     C.live.style.mixBlendMode = drag.item.hl ? C.hl.style.mixBlendMode : 'normal';
     if (S.sel.size) { S.sel.clear(); updateSelBar(); }
   } else if (tool === 'shape') {
-    drag = { mode: 'shape', follow: true, s: { t: 'shape', kind: S.shape.kind, x1: P.x, y1: P.y, x2: P.x, y2: P.y, color: S.shape.color, size: S.shape.size, opacity: 1, dash: S.shape.dash, fill: S.shape.fill, fo: S.shape.fo ?? 0.22 } };
+    drag = { mode: 'shape', follow: true, s: { t: 'shape', kind: S.shape.kind, x1: P.x, y1: P.y, x2: P.x, y2: P.y, color: S.shape.color, size: r2(S.shape.size * penK()), opacity: 1, dash: S.shape.dash, fill: S.shape.fill, fo: S.shape.fo ?? 0.22 } };
     if (S.sel.size) { S.sel.clear(); updateSelBar(); }
   } else if (tool === 'eraser') {
     drag = { mode: 'erase', before: page.items, last: P };
@@ -751,7 +755,7 @@ stage.addEventListener('pointerdown', e => {
     const tb = tableAt(P.x, P.y); if (tb) { e.preventDefault(); const [r, c] = cellAt(tb, P.x, P.y); editCell(tb, r, c); return; }
     const hit = [...page.items].reverse().find(it => it.t === 'text' && itemHit(it, P.x, P.y, 4 / S.view.scale));
     e.preventDefault();
-    startText(hit ? hit.x : P.x, hit ? hit.y : P.y - S.text.fs * 0.6, hit);
+    startText(hit ? hit.x : P.x, hit ? hit.y : P.y - S.text.fs * penK() * 0.6, hit);
     return;
   } else if (tool === 'laser') {
     drag = { mode: 'laser' }; S.laserStroke++;
@@ -786,7 +790,7 @@ stage.addEventListener('pointermove', e => {
     }
     case 'sym': {
       const d = SYMS[drag.s.kind]; let w = P.x - drag.ax, h = P.y - drag.ay;
-      if (!drag.s.size) drag.s.size = S.sym.size;
+      if (!drag.s.size) drag.s.size = r2(S.sym.size * penK());
       if (!!d.lock !== e.shiftKey) { const k = Math.max(Math.abs(w) / d.w, Math.abs(h) / d.h); w = Math.sign(w || 1) * d.w * k; h = Math.sign(h || 1) * d.h * k; }
       Object.assign(drag.s, { x: Math.min(drag.ax, drag.ax + w), y: Math.min(drag.ay, drag.ay + h), w: Math.abs(w), h: Math.abs(h) }); break;
     }
@@ -981,7 +985,7 @@ function recolorSel(color) {
 /* ================= text ================= */
 function startText(x, y, existing) {
   const ta = document.createElement('textarea'); ta.className = 'text-editor'; ta.spellcheck = false;
-  const fs = existing ? existing.fs : S.text.fs, color = existing ? existing.color : S.text.color;
+  const fs = existing ? existing.fs : r2(S.text.fs * penK()), color = existing ? existing.color : S.text.color;
   S.editingText = { ta, x, y, fs, color, existing, fresh: !existing };
   if (existing) { ta.value = existing.text; S.hiddenId = existing.id; invalidate('ink'); }
   ta.style.color = (DARK = isDarkPage(curPage()), fixC(color));
@@ -2012,6 +2016,7 @@ function openTablet() {
         <div class="row"><label>Upper button</label>${sel('btn1')}</div>
         <label class="toggle"><input type="checkbox" data-snap ${T.snap ? 'checked' : ''}> Hold still to snap a stroke into a shape</label>
         <label class="toggle"><input type="checkbox" data-ring ${T.sizeRing ? 'checked' : ''}> Show a pen-size ring instead of the normal pointer</label>
+        <label class="toggle"><input type="checkbox" data-spen ${T.screenPens !== false ? 'checked' : ''}> Same pen thickness at every zoom and page size</label>
         <label class="toggle"><input type="checkbox" data-scrib ${T.scribble ? 'checked' : ''}> Scribble over ink to erase it</label>
         <label class="toggle"><input type="checkbox" data-finger ${T.fingerDraw ? 'checked' : ''}> Draw with finger (off: fingers pan and pinch-zoom, palm ignored)</label>
         <div class="note">Soft gives thick lines with light pressure; Firm needs more force. Pressure only affects pens with "Use pen pressure" on.</div>
@@ -2064,6 +2069,7 @@ function openTablet() {
   card.querySelectorAll('select[data-k]').forEach(s => s.onchange = () => { T[s.dataset.k] = s.value; savePrefs(); });
   card.querySelector('[data-snap]').onchange = e => { T.snap = e.target.checked; savePrefs(); };
   card.querySelector('[data-ring]').onchange = e => { T.sizeRing = e.target.checked; savePrefs(); updateCursor(); };
+  card.querySelector('[data-spen]').onchange = e => { T.screenPens = e.target.checked; savePrefs(); updateCursor(); };
   card.querySelector('[data-scrib]').onchange = e => { T.scribble = e.target.checked; savePrefs(); };
   card.querySelector('[data-finger]').onchange = e => { T.fingerDraw = e.target.checked; savePrefs(); };
 }
@@ -2254,7 +2260,7 @@ const lib = $('#lib');
 let libQ = '';
 // New shapes start at a comfortable on-screen size, whatever the page size or zoom.
 const placeScale = (dw = 300, dh = 200) => { const p = curPage(); return clamp(Math.min(0.85 / S.view.scale, (p ? p.w * 0.45 : 1e4) / dw, (p ? p.h * 0.45 : 1e4) / dh), 0.5, 8); };
-function newSym(kind, x, y) { const d = SYMS[kind], k = placeScale(d.w, d.h); return { t: 'sym', kind, x, y, w: d.w * k, h: d.h * k, color: S.sym.color, size: S.sym.size, nat: S.sym.nat, rot: 0 }; }
+function newSym(kind, x, y) { const d = SYMS[kind], k = placeScale(d.w, d.h); return { t: 'sym', kind, x, y, w: d.w * k, h: d.h * k, color: S.sym.color, size: r2(S.sym.size * penK()), nat: S.sym.nat, rot: 0 }; }
 function toggleLib(force) {
   const show = force ?? lib.hidden;
   lib.hidden = !show;
@@ -2376,7 +2382,7 @@ let baseCursor = '';
 function updateCursor() {
   baseCursor = '';
   if (S.tool === 'ink' && S.tablet.sizeRing && S.nb) {
-    const p = activePreset(), d = clamp(Math.round((p?.size || 3) * S.view.scale), 5, 110), W = d + 6, c = W / 2;
+    const p = activePreset(), d = clamp(Math.round((p?.size || 3) * S.view.scale * penK()), 5, 110), W = d + 6, c = W / 2;
     const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${W}' height='${W}'><circle cx='${c}' cy='${c}' r='${d / 2}' fill='none' stroke='white' stroke-width='2.6'/><circle cx='${c}' cy='${c}' r='${d / 2}' fill='none' stroke='%23111' stroke-width='1.1'/><circle cx='${c}' cy='${c}' r='1.3' fill='%23111'/></svg>`;
     baseCursor = `url("data:image/svg+xml,${svg.replace(/</g, '%3C').replace(/>/g, '%3E').replace(/"/g, "'")}") ${c} ${c}, crosshair`;
   }
@@ -2588,7 +2594,7 @@ function openCalc() {
   calcEl.querySelector('[data-c=close]').onclick = () => toggleCalc(false);
   calcEl.querySelector('[data-c=board]').onclick = () => {
     const h = CALC.hist[0]; if (!h) return toast('Press = first', 1200);
-    const text = `${h.e.replace(/\*/g, '×')} = ${calcPretty(h.v)}`, fs = S.text.fs, m = measureText(text, fs), page = curPage(), before = page.items, v = S.view;
+    const text = `${h.e.replace(/\*/g, '×')} = ${calcPretty(h.v)}`, fs = r2(S.text.fs * penK()), m = measureText(text, fs), page = curPage(), before = page.items, v = S.view;
     const x = clamp((stage.clientWidth / 2 - v.x) / v.scale - m.w / 2, 0, Math.max(0, page.w - m.w)), y = clamp((stage.clientHeight / 2 - v.y) / v.scale - m.h / 2, 0, Math.max(0, page.h - m.h));
     const it = { id: uid(), t: 'text', x, y, text, color: S.text.color, fs, w: m.w, h: m.h };
     page.items = [...before, it]; commit(page, before); invalidate('ink'); setTool('select'); S.sel = new Set([it.id]); updateSelBar(); invalidate('live'); toast('Answer placed on the board', 1200);
