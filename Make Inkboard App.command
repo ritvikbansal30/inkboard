@@ -32,8 +32,6 @@ OLD=\$(/usr/sbin/lsof -ti tcp:\$PORT -sTCP:LISTEN 2>/dev/null)
 nohup /usr/bin/python3 -m http.server \$PORT --bind 127.0.0.1 >/dev/null 2>&1 &
 sleep 0.8
 URL="http://127.0.0.1:\$PORT/index.html"
-# Dia first: that is where your notebooks live
-if open -Ra "Dia" >/dev/null 2>&1; then open -a "Dia" "\$URL"; exit 0; fi
 for B in "Google Chrome" "Microsoft Edge" "Brave Browser" "Chromium"; do
   if open -Ra "\$B" >/dev/null 2>&1; then open -na "\$B" --args --app="\$URL"; exit 0; fi
 done
