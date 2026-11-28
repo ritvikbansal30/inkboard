@@ -26,10 +26,11 @@ cd "$DIR"
 GP=\$!
 for i in {1..25}; do kill -0 \$GP 2>/dev/null || break; sleep 0.2; done
 PORT=8777
-if ! /usr/sbin/lsof -i :\$PORT >/dev/null 2>&1; then
-  nohup /usr/bin/python3 -m http.server \$PORT --bind 127.0.0.1 >/dev/null 2>&1 &
-  sleep 0.8
-fi
+# always serve THIS folder: stop any older Inkboard server (possibly from another copy) first
+OLD=\$(/usr/sbin/lsof -ti tcp:\$PORT -sTCP:LISTEN 2>/dev/null)
+[ -n "\$OLD" ] && kill \$OLD 2>/dev/null && sleep 0.4
+nohup /usr/bin/python3 -m http.server \$PORT --bind 127.0.0.1 >/dev/null 2>&1 &
+sleep 0.8
 URL="http://127.0.0.1:\$PORT/index.html"
 for B in "Google Chrome" "Microsoft Edge" "Brave Browser" "Chromium"; do
   if open -Ra "\$B" >/dev/null 2>&1; then open -na "\$B" --args --app="\$URL"; exit 0; fi
