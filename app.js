@@ -1225,6 +1225,7 @@ function applyColor(c) {
   if (S.tool === 'sym') { S.sym.color = c; S.sym.nat = false; if (!lib.hidden) renderLib(); }
   else if (S.tool === 'shape') S.shape.color = c;
   else if (S.tool === 'text') S.text.color = c;
+  else if (S.tool === 'laser') { S.laserCfg.color = c; const lp = activePreset(); if (lp?.kind === 'laser') lp.color = c; }
   else { if (S.tool !== 'ink') S.tool = 'ink'; activePreset().color = c; }
   pushRecent(c); savePrefs(); renderDock();
 }
@@ -1325,11 +1326,13 @@ function openToolPopover(tool, anchor) {
     openPopover(anchor, `<h4>Eraser</h4>
       <div class="row"><div class="seg"><button data-m="stroke" class="${S.eraser.mode === 'stroke' ? 'on' : ''}">Whole stroke</button><button data-m="partial" class="${S.eraser.mode === 'partial' ? 'on' : ''}">Precise</button><button data-m="hl" class="${S.eraser.mode === 'hl' ? 'on' : ''}">Highlights only</button></div></div>
       <div class="row"><label>Size</label><input type="range" min="6" max="120" value="${S.eraser.size}" data-r><span class="val">${S.eraser.size}</span></div>
+      <div class="row"><label class="toggle"><input type="checkbox" data-scrib ${S.tablet.scribble ? 'checked' : ''}> Scribble over ink with a pen to erase it <span class="val">W</span></label></div>
       <div class="note">Tip: the side button on your pen erases too.</div>
       <div class="btnrow"><button class="pbtn danger" data-clear>${icon('trash')}Clear this page</button></div>`, el => {
       el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { S.eraser.mode = b.dataset.m; el.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b)); savePrefs(); });
       el.querySelector('[data-r]').oninput = e => { S.eraser.size = +e.target.value; e.target.nextElementSibling.textContent = e.target.value; savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-tool=eraser]'); };
       el.querySelector('[data-clear]').onclick = () => { clearPage(); closePopover(); };
+      el.querySelector('[data-scrib]').onchange = e => { S.tablet.scribble = e.target.checked; savePrefs(); };
     });
   } else if (tool === 'laser') {
     const L = S.laserCfg;
@@ -1681,7 +1684,7 @@ function openHelp() {
   const K = [['Pen presets', '1 – 9'], ['Last pen / highlighter', 'P / H'], ['Eraser', 'E'], ['Select / lasso', 'V'], ['Text', 'T'], ['Laser pointer', 'L'],
     ['Arrow / Rectangle', 'A / R'], ['Ellipse / Line', 'O / I'], ['Pan', 'Space + drag'], ['Zoom', 'Cmd +/− · pinch'], ['Fit page', 'Cmd 0'], ['Next / previous page', '→ ← · PgDn PgUp'],
     ['New blank page', 'B'], ['Undo / Redo', 'Cmd Z / Cmd ⇧ Z'], ['Copy / Paste / Duplicate', 'Cmd C / V / D'], ['Delete selection', 'Delete'],
-    ['Select all', 'Cmd A'], ['Pen size − / +', '[ / ]'], ['Present (full screen)', 'F'], ['Ruler on/off', 'G'], ['Shapes & physics library', 'K'], ['Radial menu', 'Q'], ['Bookmark page', 'M'], ['Notebooks', 'Cmd O'], ['Snap to shape', 'Hold pen still'], ['Straight / square', 'Shift']];
+    ['Select all', 'Cmd A'], ['Pen size − / +', '[ / ]'], ['Present (full screen)', 'F'], ['Ruler on/off', 'G'], ['Scribble-to-erase on/off', 'W'], ['Shapes & physics library', 'K'], ['Radial menu', 'Q'], ['Bookmark page', 'M'], ['Notebooks', 'Cmd O'], ['Snap to shape', 'Hold pen still'], ['Straight / square', 'Shift']];
   card.innerHTML = `<h2>Shortcuts</h2><div class="sub">Pen side button = eraser. Click the active pen again to edit it, right-click a pen to edit any pen.</div><div class="keys">${K.map(([a, b]) => `<div><span>${a}</span><span>${b.split(' · ').map(x => `<kbd>${x}</kbd>`).join(' ')}</span></div>`).join('')}</div>`;
   card.insertAdjacentHTML('beforeend', `<h2 style="margin-top:26px">Pen tablet lines up wrong?</h2>
     <div class="sub">A Deco tablet maps its whole surface to the whole screen, so the board only matches when the board fills the screen.</div>
@@ -2155,7 +2158,7 @@ const ACTIONS = {
   eraser: ['Eraser', () => setTool('eraser')], select: ['Select / lasso', () => setTool('select')], text: ['Text', () => setTool('text')],
   laser: ['Laser pointer', () => setTool('laser')], shape: ['Shapes', () => setTool('shape')], hand: ['Hand tool', () => setTool('hand')],
   panHold: ['Pan while held', () => {}], radial: ['Radial menu', () => openRadial(lastClient.x, lastClient.y)],
-  undo: ['Undo', undo], redo: ['Redo', redo], ruler: ['Ruler on/off', () => toggleGuide('ruler')], protractor: ['Protractor on/off', () => toggleGuide('protractor')],
+  undo: ['Undo', undo], redo: ['Redo', redo], ruler: ['Ruler on/off', () => toggleGuide('ruler')], scribble: ['Scribble-to-erase on/off', toggleScribble], protractor: ['Protractor on/off', () => toggleGuide('protractor')],
   nextPage: ['Next page', () => gotoPage(S.pageIdx + 1)], prevPage: ['Previous page', () => gotoPage(S.pageIdx - 1)], newPage: ['New page', () => addBlankPage()],
   focus: ['Focus mode', togglePresent], fit: ['Fit page', fitPage], zoomIn: ['Zoom in', () => zoomAt(1.25, stage.clientWidth / 2, stage.clientHeight / 2)], zoomOut: ['Zoom out', () => zoomAt(0.8, stage.clientWidth / 2, stage.clientHeight / 2)],
   sizeUp: ['Pen size +', () => resizeTool(1.25)], sizeDown: ['Pen size −', () => resizeTool(0.8)], bookmark: ['Bookmark page', toggleMark],
@@ -2360,6 +2363,7 @@ function drawInkIncrement(ctx, d) {
 }
 
 /* ================= scribble to erase ================= */
+function toggleScribble() { S.tablet.scribble = !S.tablet.scribble; savePrefs(); toast('Scribble to erase: ' + (S.tablet.scribble ? 'on' : 'off'), 1200); }
 function scribblePoints(pts) {
   const step = 6 / S.view.scale, rs = [pts[0]];
   for (const p of pts) { const q = rs[rs.length - 1]; if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= step) rs.push(p); }
@@ -2530,6 +2534,7 @@ window.addEventListener('keydown', e => {
     case 'm': toggleMark(); break;
     case 'b': addBlankPage(S.pageIdx, { bg: curPage().kind === 'blank' && curPage().bg ? curPage().bg : S.defaultBg }); break;
     case 'f': togglePresent(); break;
+    case 'w': toggleScribble(); break;
     case '?': case '/': openHelp(); break;
     case '[': case ']': { const sc = sizeChoices(), f = k === ']' ? 1.25 : 0.8; applySize(r2(clamp(sc.cur * f, 0.5, 160))); toast('Size ' + sizeChoices().cur, 700); break; }
     case 'delete': case 'backspace': if (S.sel.size) { e.preventDefault(); deleteSel(); } break;
