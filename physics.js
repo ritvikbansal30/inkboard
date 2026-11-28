@@ -65,6 +65,21 @@ function axes(g, ox, oy, x1, y0, col, lx = 'x', ly = 'y', fs = 13) {
   if (lx) g.text(x1 - 4, oy + fs * 1.05, lx, fs, col);
   if (ly) g.text(ox + 9, y0 + 5, ly, fs, col, { align: 'left' });
 }
+// one hydrogen series: target level n1, upper levels, coloured arrows, wavelengths (nm) beside each arrow
+function oneSeries(g, w, h, C, n1, ups, hex, title, region, lams, limit, cols) {
+  const ink = C(INK), col = C(hex), top = h * 0.14, bot = h * 0.78, y = n => top + (n ? n1 / n : 0) * (bot - top), x0 = w * 0.2, x1 = w * 0.97;
+  [n1, ...ups].forEach(n => g.line(x0, y(n), x1, y(n))); g.stroke(ink, 0.55); g.line(x0, y(0), x1, y(0)).stroke(ink, 0.55, { dash: 1 });
+  [n1, ...ups].forEach(n => g.text(x0 - 6, y(n), `n=${n}`, 10.5, ink, { align: 'right' })); g.text(x0 - 6, y(0), 'n=∞', 10.5, ink, { align: 'right' });
+  const dx = (x1 - x0 - w * 0.1) / (ups.length + 1);
+  // wavelength labels sit on a paper patch in the gap just above n1, so no level line runs through them
+  const ly = (y(n1) + y(n1 + 1)) / 2, lab = (X, t, c, k) => { const fs = 9.5, tw = t.length * fs * 0.56; g.rect(X + 2, ly + k - fs * 0.62, tw + 4, fs * 1.24).fill(PAPER, 1); g.text(X + 4, ly + k, t, fs, c, { align: 'left' }); };
+  ups.forEach((u, i) => { const X = x0 + w * 0.06 + i * dx, c = cols ? C(cols[i]) : col; g.arrow(X, y(u), X, y(n1), c, 0.8, 8); });
+  const XL = x0 + w * 0.06 + ups.length * dx; g.arrow(XL, y(0), XL, y(n1), col, 0.6, 8, { dash: 1 });
+  ups.forEach((u, i) => lab(x0 + w * 0.06 + i * dx, lams[i], cols ? C(cols[i]) : col, i % 2 ? 7 : -7));
+  lab(XL, `limit ${limit}`, col, ups.length % 2 ? 7 : -7);
+  g.text(w / 2, h * 0.05, `${title} (${region})`, 13, col, { bold: 1 }).text(w / 2, h * 0.9, `ends on n = ${n1} · λ in nm`, 10.5, '#5b6270');
+  g.text(w / 2, h * 0.97, `1/λ = R (1/${n1}² − 1/n²)`, 10.5, ink);
+}
 const hl = (E, h) => h * 0.1 + Math.sqrt(-E / 13.6) * h * 0.8;   // y of hydrogen level (spaced like 1/n so upper levels stay readable)
 
 export const CHAPTERS = [['basic', 'Shapes & Axes'], ['modern', 'Modern Physics'], ['optics', 'Ray Optics'], ['wave', 'Wave Optics'], ['electro', 'Electrostatics'],
@@ -118,12 +133,19 @@ export const SYMS = {
     [[1, '−13.6 eV'], [2, '−3.40 eV'], [3, '−1.51 eV'], [4, '−0.85 eV']].forEach(([n, e]) => { const y = hl(-13.6 / n / n, h); g.text(w * 0.22, y, `n = ${n}`, h * 0.05, ink, { align: 'right' }).text(w * 0.78, y, e, h * 0.05, ink, { align: 'left' }); });
     g.text(w * 0.22, hl(0, h), 'n = ∞', h * 0.05, ink, { align: 'right' }).text(w * 0.78, hl(0, h), '0 eV', h * 0.05, ink, { align: 'left' });
   } },
-  series: { ch: 'modern', name: 'Spectral series', w: 360, h: 300, kw: 'lyman balmer paschen transitions hydrogen spectrum', draw: (g, w, h, C) => {
-    const ink = C(INK), y = n => hl(n ? -13.6 / n / n : 0, h * 0.92);
-    [1, 2, 3, 4, 5, 6].forEach(n => g.line(w * 0.13, y(n), w * 0.95, y(n))); g.stroke(ink, 0.55);
-    [1, 2, 3, 4].forEach(n => g.text(w * 0.11, y(n), `n=${n}`, h * 0.042, ink, { align: 'right' })); g.text(w * 0.11, y(0), 'n=∞', h * 0.042, ink, { align: 'right' }); g.line(w * 0.13, y(0), w * 0.95, y(0)).stroke(ink, 0.55, { dash: 1 });
-    const fam = [[1, [2, 3, 4, 5], 0.2, C('#8e44ff'), 'Lyman'], [2, [3, 4, 5, 6], 0.5, C('#1e5eff'), 'Balmer'], [3, [4, 5, 6], 0.8, C('#e5302f'), 'Paschen']];
-    fam.forEach(([to, from, x0, col, name]) => { from.forEach((f, i) => g.arrow(w * (x0 + i * 0.045), y(f), w * (x0 + i * 0.045), y(to), col, 0.65, 8)); g.text(w * (x0 + 0.06), y(to) + h * 0.045, name, h * 0.045, col, { bold: 1 }); });
+  series: { ch: 'modern', name: 'Hydrogen spectrum: all 5 series', w: 560, h: 470, kw: 'lyman balmer paschen brackett pfund transitions hydrogen spectrum series limit energy level diagram', draw: (g, w, h, C) => {
+    const ink = C(INK), top = h * 0.07, bot = h * 0.8, y = n => top + (n ? 1 / n : 0) * (bot - top), x0 = w * 0.2, x1 = w * 0.985;
+    [1, 2, 3, 4, 5, 6].forEach(n => g.line(x0, y(n), x1, y(n))); g.stroke(ink, 0.55); g.line(x0, y(0), x1, y(0)).stroke(ink, 0.55, { dash: 1 });
+    [[1, '−13.6'], [2, '−3.40'], [3, '−1.51'], [4, '−0.85'], [5, '−0.54'], [6, '−0.38'], [0, '0']].forEach(([n, e]) => {
+      const fs = n >= 5 ? 9.5 : 11; g.text(w * 0.015, y(n), n ? `n = ${n}` : 'n = ∞', fs, ink, { align: 'left' }).text(x0 - 6, y(n), e + ' eV', fs, '#5b6270', { align: 'right' }); });
+    const fam = [[1, [2, 3, 4, 5, 6], 0.235, '#8e44ff', 'Lyman', 'UV'], [2, [3, 4, 5, 6], 0.42, '#1e5eff', 'Balmer', 'Visible'], [3, [4, 5, 6], 0.585, '#e5302f', 'Paschen', 'IR'], [4, [5, 6], 0.735, '#e69500', 'Brackett', 'IR'], [5, [6], 0.87, '#12a150', 'Pfund', 'IR']];
+    fam.forEach(([to, from, xs, hex, name, reg]) => {
+      const col = C(hex), dx = w * 0.021;
+      from.forEach((f, i) => g.arrow(w * xs + i * dx, y(f), w * xs + i * dx, y(to), col, 0.6, 7));
+      const xl = w * xs + from.length * dx; g.arrow(xl, y(0), xl, y(to), col, 0.6, 7, { dash: 1 });   // series limit (from n = ∞)
+      const cx = w * xs + from.length * dx / 2; g.text(cx, h * 0.875, name, 12.5, col, { bold: 1 }).text(cx, h * 0.93, `${reg} · n→${to}`, 10, '#5b6270');
+    });
+    g.text(w * 0.6, h * 0.985, '1/λ = R (1/n₁² − 1/n₂²),  R = 1.097 × 10⁷ m⁻¹  ·  dashed = series limit', 10.5, ink);
   } },
   photoelectric: { ch: 'modern', name: 'Photoelectric setup', w: 320, h: 210, kw: 'emitter collector tube stopping potential experiment', draw: (g, w, h, C) => {
     const ink = C(INK);
@@ -209,6 +231,112 @@ export const SYMS = {
     const lmin = w * 0.24; g.fn(t => [lmin + t * w * 0.68, oy - h * 0.45 * Math.pow(t, 0.6) * Math.exp(-t * 2.4) * 3.1], 0, 1, 60).stroke(C('#1e5eff'), 1);
     [[0.45, 0.62, 'Kβ'], [0.53, 0.78, 'Kα']].forEach(([p, q, lab]) => { const X = lmin + p * w * 0.68; g.M(X - 5, oy - h * 0.43 + 3).L(X, oy - h * q).L(X + 5, oy - h * 0.43 + 3).stroke(C('#e5302f'), 0.9); g.text(X, oy - h * q - 10, lab, 11, C('#e5302f')); });
     g.text(lmin, oy + 14, 'λₘᵢₙ', 11, ink);
+  } },
+
+  /* hydrogen: one series at a time, with wavelengths */
+  lyman: { ch: 'modern', name: 'Lyman series (UV)', w: 300, h: 300, kw: 'hydrogen ultraviolet n=1 transitions spectral series', draw: (g, w, h, C) => oneSeries(g, w, h, C, 1, [2, 3, 4, 5], '#8e44ff', 'Lyman series', 'ultraviolet', ['121.6', '102.6', '97.3', '95.0'], '91.2') },
+  balmer: { ch: 'modern', name: 'Balmer series (visible)', w: 300, h: 300, kw: 'hydrogen visible n=2 H alpha beta gamma delta transitions spectral series', draw: (g, w, h, C) => oneSeries(g, w, h, C, 2, [3, 4, 5, 6], '#1e5eff', 'Balmer series', 'visible', ['Hα 656', 'Hβ 486', 'Hγ 434', 'Hδ 410'], '364.6', ['#e5302f', '#00a3cc', '#3b2bd9', '#7a2be2']) },
+  paschen: { ch: 'modern', name: 'Paschen series (IR)', w: 300, h: 300, kw: 'hydrogen infrared n=3 transitions spectral series', draw: (g, w, h, C) => oneSeries(g, w, h, C, 3, [4, 5, 6], '#e5302f', 'Paschen series', 'infrared', ['1875', '1282', '1094'], '820') },
+  brackett: { ch: 'modern', name: 'Brackett series (IR)', w: 300, h: 300, kw: 'hydrogen infrared n=4 transitions spectral series', draw: (g, w, h, C) => oneSeries(g, w, h, C, 4, [5, 6, 7], '#e69500', 'Brackett series', 'infrared', ['4051', '2625', '2166'], '1458') },
+  pfund: { ch: 'modern', name: 'Pfund series (IR)', w: 300, h: 300, kw: 'hydrogen far infrared n=5 transitions spectral series', draw: (g, w, h, C) => oneSeries(g, w, h, C, 5, [6, 7, 8], '#12a150', 'Pfund series', 'far infrared', ['7460', '4654', '3741'], '2279') },
+  balmerlines: { ch: 'modern', name: 'Balmer line spectrum', w: 420, h: 170, kw: 'hydrogen emission spectrum visible lines wavelength nm H alpha', draw: (g, w, h, C) => {
+    const ink = C(INK), x = nm => w * 0.05 + (nm - 350) / 350 * w * 0.82, t = h * 0.12, b = h * 0.52;
+    g.rect(x(350), t, x(700) - x(350), b - t).fill('#14161b', 1);
+    [[656.3, '#ff2a2a', 'Hα'], [486.1, '#00c8ff', 'Hβ'], [434.0, '#4b3cff', 'Hγ'], [410.2, '#9b30ff', 'Hδ'], [397.0, '#8a2be2', ''], [388.9, '#7d25cc', ''], [383.5, '#7020b8', '']].forEach(([nm, col, lab]) => {
+      g.line(x(nm), t + 2, x(nm), b - 2).stroke(col, lab ? 1.6 : 0.8); if (lab) g.text(x(nm), b + h * 0.08, lab, 11.5, ink); });
+    g.line(x(364.6), t, x(364.6), b).stroke('#9aa1ad', 0.6, { dash: 1 }); g.text(x(364.6), t - 9, 'series limit 364.6', 9.5, '#5b6270', { align: 'left' });
+    g.line(x(350), h * 0.78, x(700), h * 0.78).stroke(ink, 0.5);
+    [400, 450, 500, 550, 600, 650, 700].forEach(nm => { g.line(x(nm), h * 0.75, x(nm), h * 0.81).stroke(ink, 0.5); g.text(x(nm), h * 0.89, String(nm), 9.5, ink); });
+    g.text(x(700) + 8, h * 0.78, 'λ (nm)', 10, ink, { align: 'left' });
+  } },
+  hspectrum: { ch: 'modern', name: 'Hydrogen spectrum (all regions)', w: 480, h: 180, kw: 'lyman balmer paschen brackett pfund wavelength log scale ultraviolet visible infrared emission lines', draw: (g, w, h, C) => {
+    const ink = C(INK), L0 = Math.log10(80), L1 = Math.log10(9000), x = nm => w * 0.04 + (Math.log10(nm) - L0) / (L1 - L0) * w * 0.92, t = h * 0.22, b = h * 0.6;
+    g.rect(x(380), t - 4, x(750) - x(380), b - t + 8).fill(C('#f3e9ff'), 1);
+    const R = 1.0968e-2;   // per nm
+    [[1, '#8e44ff', 'Lyman'], [2, '#1e5eff', 'Balmer'], [3, '#e5302f', 'Paschen'], [4, '#e69500', 'Brackett'], [5, '#12a150', 'Pfund']].forEach(([n1, hex, name]) => {
+      const col = C(hex); let xs = [];
+      for (let n2 = n1 + 1; n2 <= n1 + 7; n2++) { const nm = 1 / (R * (1 / (n1 * n1) - 1 / (n2 * n2))); xs.push(x(nm)); g.line(x(nm), t, x(nm), b).stroke(col, n2 === n1 + 1 ? 1.3 : 0.7); }
+      const lim = x(n1 * n1 / R); g.line(lim, t, lim, b).stroke(col, 0.5, { dash: 1 });
+      g.text((Math.min(...xs, lim) + Math.max(...xs)) / 2, t - h * 0.1, name, 11, col, { bold: 1 });
+    });
+    g.line(w * 0.04, h * 0.78, w * 0.96, h * 0.78).stroke(ink, 0.5);
+    [100, 200, 500, 1000, 2000, 5000].forEach(nm => { g.line(x(nm), h * 0.75, x(nm), h * 0.81).stroke(ink, 0.5); g.text(x(nm), h * 0.88, String(nm), 9.5, ink); });
+    g.text(w * 0.5, h * 0.95, 'λ (nm, log scale) · UV | visible (shaded) | infrared', 10, '#5b6270');
+  } },
+  emitabs: { ch: 'modern', name: 'Emission & absorption', w: 360, h: 170, kw: 'photon emitted absorbed transition excitation de-excitation energy levels E2 E1 h nu', draw: (g, w, h, C) => {
+    const ink = C(INK), e = C('#1e5eff'), ph = C('#e69500'), Y1 = h * 0.75, Y2 = h * 0.25;
+    [[0.04, 0.42, 'Emission'], [0.56, 0.94, 'Absorption']].forEach(([a, b2, lab], k) => {
+      g.line(w * a, Y2, w * b2, Y2).line(w * a, Y1, w * b2, Y1).stroke(ink, 0.7); g.text(w * a - 2, Y2, 'E₂', 11, ink, { align: 'right' }).text(w * a - 2, Y1, 'E₁', 11, ink, { align: 'right' });
+      const mx = w * (a + (b2 - a) * 0.3); g.arrow(mx, k ? Y1 : Y2, mx, k ? Y2 : Y1, e, 0.8, 8);
+      particle(g, mx, k ? Y1 : Y2, 5, e, '-');
+      const wx0 = w * (a + (b2 - a) * 0.48), wx1 = w * (a + (b2 - a) * 0.95), wy = h * 0.5;
+      if (k) { g.wave(wx1, wy, wx0 + 8, wy, 3, 4).stroke(ph, 0.8); g.head(wx0 + 14, wy, wx0, wy, ph, 8); } else { g.wave(wx0, wy, wx1 - 8, wy, 3, 4).stroke(ph, 0.8); g.head(wx1 - 14, wy, wx1, wy, ph, 8); }
+      g.text((w * a + w * b2) / 2, h * 0.08, lab, 12, ink, { bold: 1 }).text((wx0 + wx1) / 2, wy - 14, 'hν = E₂ − E₁', 10, ph);
+    });
+  } },
+  v0graph: { ch: 'modern', name: 'Stopping potential vs ν', w: 250, h: 190, kw: 'photoelectric V0 frequency slope h/e threshold work function', draw: (g, w, h, C) => {
+    const ink = C(INK), ox = w * 0.16, oy = h * 0.62; g.arrow(ox, h * 0.97, ox, h * 0.04, ink, 0.75, 10).arrow(ox, oy, w * 0.97, oy, ink, 0.75, 10);
+    g.text(w * 0.94, oy + 14, 'ν', 13, ink).text(ox + 8, h * 0.07, 'V₀', 13, ink, { align: 'left' });
+    const nx = w * 0.42, ex = w * 0.9, ey = h * 0.1, m = (ey - oy) / (ex - nx), iy = oy + m * (ox - nx), col = C('#1e5eff');
+    g.line(nx, oy, ex, ey).stroke(col, 1); g.line(ox, iy, nx, oy).stroke(col, 0.7, { dash: 1 });
+    g.text(nx, oy + 14, 'ν₀', 12, ink).text(ox - 6, iy, '−φ/e', 11, ink, { align: 'right' }).text(w * 0.78, h * 0.4, 'slope = h/e', 11, col);
+  } },
+  iintensity: { ch: 'modern', name: 'Photocurrent vs intensity', w: 230, h: 180, kw: 'photoelectric saturation current proportional intensity linear', draw: (g, w, h, C) => {
+    const ink = C(INK), ox = w * 0.14, oy = h * 0.84; axes(g, ox, oy, w * 0.97, h * 0.04, ink, 'Intensity', 'I', 11);
+    g.line(ox, oy, w * 0.88, h * 0.16).stroke(C('#1e5eff'), 1); g.text(w * 0.6, h * 0.62, 'I ∝ intensity (ν > ν₀)', 10.5, '#5b6270');
+  } },
+  lambdav: { ch: 'modern', name: 'de Broglie λ vs V', w: 240, h: 180, kw: 'electron accelerated potential wavelength 12.27 root V matter wave graph', draw: (g, w, h, C) => {
+    const ink = C(INK), ox = w * 0.14, oy = h * 0.84; axes(g, ox, oy, w * 0.97, h * 0.04, ink, 'V', 'λ', 13);
+    g.fn(t => [ox + w * 0.03 + t * w * 0.78, oy - h * 0.72 * Math.sqrt(0.06 / (t + 0.06))], 0, 1, 70).stroke(C('#1e5eff'), 1);
+    g.text(w * 0.64, h * 0.32, 'λ = 12.27/√V Å', 11, C('#1e5eff'));
+  } },
+  moseley: { ch: 'modern', name: "Moseley's law", w: 240, h: 180, kw: 'x-ray characteristic root nu atomic number Z straight line a(Z-b)', draw: (g, w, h, C) => {
+    const ink = C(INK), ox = w * 0.14, oy = h * 0.84; axes(g, ox, oy, w * 0.97, h * 0.04, ink, 'Z', '√ν', 13);
+    const bx = ox + w * 0.1; g.line(bx, oy, w * 0.88, h * 0.12).stroke(C('#1e5eff'), 1); g.text(bx, oy + 14, 'b', 12, ink);
+    g.text(w * 0.62, h * 0.55, '√ν = a(Z − b)', 11, C('#1e5eff'));
+  } },
+  lngraph: { ch: 'modern', name: 'ln N vs t (decay)', w: 240, h: 180, kw: 'radioactive decay logarithm straight line slope minus lambda', draw: (g, w, h, C) => {
+    const ink = C(INK), ox = w * 0.16, oy = h * 0.84; axes(g, ox, oy, w * 0.97, h * 0.04, ink, 't', 'ln N', 12);
+    g.line(ox, h * 0.14, w * 0.86, h * 0.74).stroke(C('#1e5eff'), 1); g.text(ox - 6, h * 0.14, 'ln N₀', 11, ink, { align: 'right' }).text(w * 0.66, h * 0.36, 'slope = −λ', 11, C('#1e5eff'));
+  } },
+  nzcurve: { ch: 'modern', name: 'N vs Z stability', w: 250, h: 200, kw: 'neutron proton ratio stable nuclei belt line of stability N=Z', draw: (g, w, h, C) => {
+    const ink = C(INK), ox = w * 0.13, oy = h * 0.86, X = Z => ox + Z / 90 * w * 0.82, Y = N => oy - N / 140 * h * 0.8; axes(g, ox, oy, w * 0.98, h * 0.03, ink, 'Z', 'N', 13);
+    g.line(X(0), Y(0), X(90), Y(90)).stroke(ink, 0.6, { dash: 1 }); g.text(X(82), Y(90) - 8, 'N = Z', 10.5, ink);
+    g.fn(Z => [X(Z), Y(Z * (1 + 0.0062 * Z))], 0, 84, 60).stroke(C('#e5302f'), 2.6, { alpha: 0.35 }); g.fn(Z => [X(Z), Y(Z * (1 + 0.0062 * Z))], 0, 84, 60).stroke(C('#e5302f'), 0.9);
+    g.text(X(40), Y(95), 'stable nuclei', 10.5, C('#e5302f'));
+  } },
+  nuclearpe: { ch: 'modern', name: 'Nuclear force: PE vs r', w: 250, h: 190, kw: 'potential energy separation fm short range attractive repulsive nucleons', draw: (g, w, h, C) => {
+    const ink = C(INK), ox = w * 0.12, oy = h * 0.32; g.arrow(ox, h * 0.97, ox, h * 0.04, ink, 0.75, 10).arrow(ox, oy, w * 0.97, oy, ink, 0.75, 10);
+    g.text(w * 0.95, oy - 10, 'r (fm)', 11, ink).text(ox + 8, h * 0.07, 'PE', 12, ink, { align: 'left' });
+    const X = r => ox + r / 3.4 * w * 0.82, Y = U => oy - U / 100 * h * 0.3, U = r => 1400 * Math.exp(-r / 0.22) - 120 * Math.exp(-Math.pow((r - 0.85) / 0.45, 2)) * (r < 0.85 ? 1 : 1) - 60 * Math.exp(-r / 0.9) * (r > 0.85 ? 0 : 0);
+    g.fn(r => [X(r), Y(Math.max(-210, Math.min(180, U(r))))], 0.32, 3.2, 90).stroke(C('#1e5eff'), 1);
+    g.line(X(0.85), oy, X(0.85), Y(U(0.85))).stroke(ink, 0.5, { dash: 1 }); g.text(X(0.85) + 8, Y(U(0.85)) + 6, 'r₀ ≈ 0.8 fm', 9.5, ink, { align: 'left' });
+    g.text(w * 0.55, h * 0.12, 'repulsive', 10, '#5b6270').text(w * 0.6, h * 0.82, 'attractive (short range)', 10, '#5b6270');
+  } },
+  davisson: { ch: 'modern', name: 'Davisson–Germer setup', w: 300, h: 230, kw: 'electron diffraction nickel crystal 54 V 50 degree detector gun matter wave experiment', draw: (g, w, h, C) => {
+    const ink = C(INK), e = C('#1e5eff'), cx = w * 0.38, cy = h * 0.8, L = h * 0.58, th = 50 * PI / 180;
+    g.rect(cx - w * 0.09, h * 0.02, w * 0.18, h * 0.13).fill(C('#d9dde3'), 1, ink, 0.6); g.text(cx, h * 0.085, 'e⁻ gun', 11, ink);
+    g.arrow(cx, h * 0.15, cx, cy - 3, e, 0.8, 9);
+    g.rect(cx - w * 0.15, cy, w * 0.3, h * 0.07).fill(C('#c7ccd4'), 1, ink, 0.6); g.text(cx, cy + h * 0.13, 'Ni crystal (target)', 10.5, ink);
+    const ex = cx + Math.sin(th) * L, ey = cy - Math.cos(th) * L;
+    g.arrow(cx, cy, ex, ey, e, 0.8, 9); g.circle(ex + 9, ey - 7, 11).fill(C('#f0d27a'), 1, ink, 0.6); g.text(ex + 9, ey - 26, 'detector', 10.5, ink);
+    g.arc(cx, cy, 40, 40, -PI / 2, -PI / 2 + th).stroke(ink, 0.6); g.text(cx + Math.sin(th / 2) * 54, cy - Math.cos(th / 2) * 54, '50°', 10.5, ink);
+    g.text(w * 0.03, h * 0.42, 'V = 54 V', 11, e, { align: 'left' }).text(w * 0.03, h * 0.52, 'λ = 1.66 Å', 11, e, { align: 'left' });
+  } },
+  alphadecay: { ch: 'modern', name: 'Alpha decay', w: 330, h: 120, kw: 'parent daughter nucleus helium A-4 Z-2 radioactive', draw: (g, w, h, C) => {
+    const ink = C(INK);
+    g.circle(w * 0.12, h * 0.52, h * 0.3).fill(C('#f2b8b0'), 1, shade(C('#e5302f')), 0.6); g.text(w * 0.12, h * 0.52, 'X', h * 0.16, ink, { bold: 1 }); g.text(w * 0.12, h * 0.1, 'A, Z', h * 0.11, '#5b6270');
+    g.arrow(w * 0.25, h * 0.52, w * 0.4, h * 0.52, ink, 0.8, 10);
+    g.circle(w * 0.53, h * 0.52, h * 0.26).fill(C('#bcd3f5'), 1, shade(C('#1e5eff')), 0.6); g.text(w * 0.53, h * 0.52, 'Y', h * 0.15, ink, { bold: 1 });
+    g.text(w * 0.53, h * 0.1, 'A−4, Z−2', h * 0.11, '#5b6270'); g.text(w * 0.68, h * 0.52, '+', h * 0.2, ink);
+    cluster(g, w * 0.8, h * 0.52, h * 0.09, ['n', 'p', 'p', 'n'], C); g.text(w * 0.8, h * 0.1, '⁴₂He (α)', h * 0.11, ink); g.text(w * 0.95, h * 0.52, '+ Q', h * 0.13, '#5b6270');
+  } },
+  gammadecay: { ch: 'modern', name: 'Gamma decay (nuclear levels)', w: 260, h: 190, kw: 'excited nucleus energy levels gamma photon de-excitation MeV', draw: (g, w, h, C) => {
+    const ink = C(INK), gc = C('#8e44ff');
+    [[0.15, 'excited (X*)'], [0.85, 'ground (X)']].forEach(([q, lab]) => { g.line(w * 0.08, h * q, w * 0.58, h * q).stroke(ink, 0.8); g.text(w * 0.62, h * q, lab, 11, ink, { align: 'left' }); });
+    g.line(w * 0.08, h * 0.45, w * 0.58, h * 0.45).stroke(ink, 0.5); g.text(w * 0.62, h * 0.45, 'intermediate', 10.5, '#5b6270', { align: 'left' });
+    g.arrow(w * 0.2, h * 0.15, w * 0.2, h * 0.85, gc, 0.8, 9).arrow(w * 0.36, h * 0.15, w * 0.36, h * 0.45, gc, 0.8, 9).arrow(w * 0.5, h * 0.45, w * 0.5, h * 0.85, gc, 0.8, 9);
+    [[0.2, 0.55, 'γ₁'], [0.36, 0.3, 'γ₂'], [0.5, 0.65, 'γ₃']].forEach(([p, q, l]) => g.text(w * p + 12, h * q, l, 11, gc, { align: 'left' }));
   } },
 
   /* ---------------- Ray optics ---------------- */
