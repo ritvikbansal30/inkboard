@@ -772,6 +772,7 @@ const saveNow = async () => {
     const meta = { id: S.nb.id, name: S.nb.name, updated: S.nb.updated, savedAt: S.nb.savedAt || 0, file: S.nb.file || null, pages: S.nb.pages.length, kind: S.nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: coverImage() };
     await DB.put('meta', meta);
     $('#saveState').textContent = 'Autosaved';
+    folderSoon();
   } catch (e) { console.error(e); $('#saveState').textContent = 'Save failed!'; toast('Could not save: ' + e.message, 4000); }
   saving = false;
 };
@@ -2180,6 +2181,7 @@ async function openHome() {
 async function loadHome() {
   HS.metas = await DB.all('meta');
   HS.perm = FS.dir ? await FS.dir.queryPermission({ mode: 'readwrite' }).catch(() => 'denied') : 'none';
+  if (HS.perm === 'granted' && await saveAllQuiet()) HS.metas = await DB.all('meta');
   HS.disk = HS.perm === 'granted' ? await scanFolder() : [];
   HS.cloud = CLOUD?.user && SYNC ? await Promise.race([CLOUD.listMine().catch(() => []), new Promise(r => setTimeout(() => r(HS.cloud || []), 6000))]) : [];
 }
@@ -2416,6 +2418,23 @@ async function writeNotebook(nb, cover) {
   await DB.put('notebooks', nb); await DB.put('meta', meta);
 }
 let savingFs = false;
+// Autosave to the notes folder too (when the browser already allows it), so "unsaved changes" doesn't pile up.
+let folderT = 0;
+function folderSoon() {
+  if (!FS.dir || !S.nb || S.nb.shared) return;
+  clearTimeout(folderT); folderT = setTimeout(async function go() {
+    if (drag || savingFs) { folderT = setTimeout(go, 3000); return; }
+    const nb = S.nb; if (!nb || nb.shared || !isDirty(nb) || !(await fsPerm(false))) return;
+    savingFs = true; try { await writeNotebook(nb, coverImage()); } catch (e) { console.warn('folder autosave', e); } savingFs = false; updateSaveUI();
+  }, 6000);
+}
+// quietly save every notebook with unsaved changes (dashboard open, folder allowed)
+async function saveAllQuiet() {
+  if (savingFs || !(await fsPerm(false))) return false; savingFs = true; let n = 0;
+  try { for (const m of await DB.all('meta')) { const cur = m.id === S.nb?.id, nb = cur ? S.nb : await DB.get('notebooks', m.id); if (nb && !nb.shared && isDirty(nb)) { try { await writeNotebook(nb, cur ? coverImage() : m.cover); n++; } catch (e) { console.warn(e); } } } }
+  finally { savingFs = false; }
+  return n > 0;
+}
 async function saveChanges() {
   if (!S.nb || savingFs) return;
   if (!window.showDirectoryPicker) { await saveNow(); return toast('Saved on this device'); }
