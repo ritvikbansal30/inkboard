@@ -25,6 +25,9 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 /* ================= icons ================= */
 const IC = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  list: '<path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4.5" cy="6" r="1.1"/><circle cx="4.5" cy="12" r="1.1"/><circle cx="4.5" cy="18" r="1.1"/>',
+  board: '<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
   left: '<path d="M15 18l-6-6 6-6"/>', right: '<path d="M9 18l6-6-6-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
@@ -624,25 +627,25 @@ function drawLive() {
   else if (!drag && S.hover && S.tool === 'sym' && SYMS[S.sym.kind]) { const g0 = newSym(S.sym.kind, 0, 0); g0.x = S.hover.x - g0.w / 2; g0.y = S.hover.y - g0.h / 2; drawOps(ctx, symOps(g0), 0.4); }
   if (drag?.mode === 'lasso' && drag.pts.length > 1) {
     ctx.beginPath(); drag.pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
-    ctx.fillStyle = 'rgba(8,189,128,.08)'; ctx.fill(); ctx.setLineDash([6 / sc, 5 / sc]); ctx.lineWidth = 1.5 / sc; ctx.strokeStyle = '#08bd80'; ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(240,149,74,.08)'; ctx.fill(); ctx.setLineDash([6 / sc, 5 / sc]); ctx.lineWidth = 1.5 / sc; ctx.strokeStyle = '#f0954a'; ctx.stroke(); ctx.setLineDash([]);
   }
   if (S.sel.size && drag?.mode !== 'lasso') {
     const b = drag?.mode === 'rotate' ? null : selBBox();
     if (drag?.mode === 'rotate') {   // show the angle while rotating
-      ctx.fillStyle = 'rgba(8,189,128,.95)'; const t = Math.round(drag.deg) + '°', fz = 13 / sc;
+      ctx.fillStyle = 'rgba(240,149,74,.95)'; const t = Math.round(drag.deg) + '°', fz = 13 / sc;
       ctx.font = `600 ${fz}px ${FONT}`; const w = ctx.measureText(t).width + 12 / sc;
       ctx.beginPath(); ctx.roundRect(drag.cx - w / 2, drag.cy - 11 / sc, w, 22 / sc, 6 / sc); ctx.fill();
       ctx.fillStyle = '#06281c'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t, drag.cx, drag.cy); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     }
     if (b) {
       const rh = rotHandle(b), pd = 6 / sc;
-      ctx.beginPath(); ctx.moveTo(rh.x, b.y - pd); ctx.lineTo(rh.x, rh.y); ctx.lineWidth = 1.3 / sc; ctx.strokeStyle = '#08bd80'; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(rh.x, b.y - pd); ctx.lineTo(rh.x, rh.y); ctx.lineWidth = 1.3 / sc; ctx.strokeStyle = '#f0954a'; ctx.stroke();
       ctx.beginPath(); ctx.arc(rh.x, rh.y, 7 / sc, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 2 / sc; ctx.stroke();
       ctx.beginPath(); ctx.arc(rh.x, rh.y, 3.2 / sc, -2.2, 1.4); ctx.lineWidth = 1.4 / sc; ctx.stroke();
       const pad = 6 / sc;
-      ctx.setLineDash([5 / sc, 4 / sc]); ctx.lineWidth = 1.3 / sc; ctx.strokeStyle = '#08bd80';
+      ctx.setLineDash([5 / sc, 4 / sc]); ctx.lineWidth = 1.3 / sc; ctx.strokeStyle = '#f0954a';
       ctx.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2); ctx.setLineDash([]);
-      const hs = 9 / sc; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#08bd80'; ctx.lineWidth = 2 / sc;
+      const hs = 9 / sc; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#f0954a'; ctx.lineWidth = 2 / sc;
       ctx.beginPath(); ctx.arc(b.x + b.w + pad, b.y + b.h + pad, hs / 1.6, 0, 7); ctx.fill(); ctx.stroke();
     }
   }
@@ -2083,36 +2086,66 @@ function renderHome(focusSearch) {
     : HS.perm !== 'granted'
       ? `${icon('folder')}<span>Notes folder <b>${esc(FS.dir.name)}</b> needs permission again.</span><button class="pbtn primary" data-a="reconnect">Reconnect folder</button><button class="pbtn" data-a="folder">Change</button>`
       : `${icon('folder')}<span>Notes folder: <b>${esc(FS.dir.name)}</b>${unsaved ? ` · <span class="warnt">${unsaved} with unsaved changes</span>` : ' · everything saved'}</span>${unsaved ? '<button class="pbtn primary" data-a="saveall">Save all</button>' : ''}<button class="pbtn" data-a="folder">Change</button>`;
-  home.innerHTML = `<div class="home-wrap">
-    <div class="home-top"><h1>Notebooks</h1>${S.nb ? `<button class="pbtn" data-a="back">${icon('left')}Back to ${esc(S.nb.name)}</button>` : ''}</div>
-    <div class="home-sub">${all.length} notebook${all.length === 1 ? '' : 's'} · ${pages} pages</div>
-    <div class="folderbar">${folderBar}</div>
-    <div class="lib-actions">
-      <button class="pbtn primary" data-a="board">${icon('plus')}New whiteboard</button>
-      <button class="pbtn" data-a="pdf">${icon('file')}Open PDF…</button>
-      <button class="pbtn" data-a="import">${icon('folder')}Import notes…</button>
-      <button class="pbtn" data-a="restore">${icon('upload')}Import backup file…</button>
-      ${matchMedia('(display-mode: standalone)').matches ? '' : `<button class="pbtn" data-a="install">${icon('download')}Install as app</button>`}
-    </div>
-    <div id="homeShared"></div>
-    <div class="home-tools"><input id="hSearch" placeholder="Search notebooks" value="${esc(HS.q)}" spellcheck="false">
-      ${seg('f', HS.f, [['all', 'All'], ['pdf', 'PDFs'], ['board', 'Boards']])}${seg('s', HS.sort, [['recent', 'Recent'], ['name', 'Name'], ['pages', 'Pages']])}</div>
-    ${list.length ? `<div class="home-grid">${list.map(m => `<div class="card${m.id === S.nb?.id ? ' cur' : ''}" data-id="${esc(m.id)}" tabindex="0">
+  const view = HS.view || (HS.view = LS.get('homeView', 'board'));
+  const nShared = HS.f === 'shared';
+  const cnt = k => all.filter(m => k === 'all' || (m.kind || 'board') === k).length;
+  const nav = (f, ic, label, n) => `<button class="hm-nav${HS.f === f ? ' on' : ''}" data-f="${f}">${icon(ic)}<span>${label}</span>${n == null ? '' : `<span class="n">${n}</span>`}</button>`;
+  const when = t => { const d = Date.now() - (t || 0); return d < 864e5 ? new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : new Date(t || Date.now()).toLocaleDateString([], { day: 'numeric', month: 'short' }); };
+  const cardHTML = m => `<div class="card${m.id === S.nb?.id ? ' cur' : ''}" data-id="${esc(m.id)}" tabindex="0">
       <div class="cov" style="${m.cover ? `background-image:url(${m.cover})` : ''}">${m.cover ? '' : icon('page')}</div>
-      <div class="meta"><div class="t">${esc(m.name || 'Untitled')}</div><div class="d">${cardBadges(m)}${m.pages || 0} page${m.pages === 1 ? '' : 's'} · ${new Date(m.updated || Date.now()).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</div></div>
-      ${m.diskOnly ? '' : `<div class="acts"><button data-ren title="Rename">${icon('text')}</button><button data-del title="Delete">${icon('trash')}</button></div>`}</div>`).join('')}</div>`
-      : `<div class="empty">${all.length ? 'No notebooks match.' : 'No notebooks yet. Start a whiteboard or open a PDF.'}</div>`}
-  </div>`;
+      <div class="meta"><div class="t">${esc(m.name || 'Untitled')}</div><div class="d">${cardBadges(m)}${view === 'board' ? '' : `${m.pages || 0} page${m.pages === 1 ? '' : 's'} · ${new Date(m.updated || Date.now()).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`}</div></div>
+      ${view === 'board' ? `<div class="foot"><span>${icon('page')}${m.pages || 0}</span><span class="when">${icon('clock')}${when(m.updated)}</span></div>` : ''}
+      ${m.diskOnly ? '' : `<div class="acts"><button data-ren title="Rename">${icon('text')}</button><button data-del title="Delete">${icon('trash')}</button></div>`}</div>`;
+  let body = '';
+  if (!nShared) {
+    if (!list.length) body = `<div class="empty">${all.length ? 'No notebooks match.' : 'No notebooks yet. Start a whiteboard or open a PDF.'}</div>`;
+    else if (view === 'board') {
+      const now = new Date(), day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const cols = [['Today', m => (m.updated || 0) >= day0], ['This week', m => (m.updated || 0) >= day0 - 6 * 864e5], ['This month', m => (m.updated || 0) >= day0 - 30 * 864e5], ['Earlier', () => true]];
+      const left = [...list].sort((x, y) => (y.updated || 0) - (x.updated || 0)), buckets = cols.map(() => []);
+      for (const m of left) buckets[cols.findIndex(([, f]) => f(m))].push(m);
+      body = `<div class="kb">${cols.map(([t], i) => `<div class="kb-col"><div class="kb-h">${t}<span class="c">${buckets[i].length}</span>${i === 0 ? `<button class="plus" data-a="board2" title="New whiteboard">${icon('plus')}</button>` : ''}</div>
+        <div class="kb-list">${buckets[i].length ? buckets[i].map(cardHTML).join('') : `<div class="kb-empty">Nothing here</div>`}</div></div>`).join('')}</div>`;
+    } else body = `<div class="${view === 'list' ? 'hl' : 'home-grid'}">${list.map(cardHTML).join('')}</div>`;
+  }
+  const title = { all: 'All notebooks', board: 'Whiteboards', pdf: 'PDFs', shared: 'Shared with me' }[HS.f] || 'Notebooks';
+  home.innerHTML = `<aside class="hm-side">
+      <div class="hm-brand"><i>${icon('pen')}</i>Inkboard</div>
+      ${nav('all', 'grid', 'All notebooks', all.length)}${nav('board', 'board', 'Whiteboards', cnt('board'))}${nav('pdf', 'file', 'PDFs', cnt('pdf'))}${CLOUD ? nav('shared', 'share', 'Shared with me') : ''}
+      <div class="hm-lbl">Create</div>
+      <button class="hm-nav" data-a="board">${icon('plus')}<span>New whiteboard</span></button>
+      <button class="hm-nav" data-a="pdf">${icon('file')}<span>Open PDF…</span></button>
+      <button class="hm-nav" data-a="import">${icon('folder')}<span>Import notes…</span></button>
+      <button class="hm-nav" data-a="restore">${icon('upload')}<span>Import backup file…</span></button>
+      ${matchMedia('(display-mode: standalone)').matches ? '' : `<button class="hm-nav" data-a="install">${icon('download')}<span>Install as app</span></button>`}
+      <div class="hm-help"><div class="q">?</div><b>Shortcuts & help</b><p>Every tool, key and what's new in Inkboard.</p><button data-a="help">Open help</button></div>
+    </aside>
+    <main class="hm-main">
+      <div class="hm-head"><h1>${title}</h1><span class="sub">${all.length} notebook${all.length === 1 ? '' : 's'} · ${pages} pages</span>
+        ${nShared ? '' : `<div class="hm-views">${[['board', 'board', 'Board'], ['grid', 'grid', 'Grid'], ['list', 'list', 'List']].map(([v, ic, l]) => `<button data-v="${v}" class="${view === v ? 'on' : ''}">${icon(ic)}${l}</button>`).join('')}</div>`}
+        ${S.nb ? `<button class="pbtn" data-a="back" style="flex:none;padding:8px 14px">${icon('left')}Back to ${esc(S.nb.name)}</button>` : ''}</div>
+      ${nShared ? '' : `<div class="hm-bar"><input id="hSearch" placeholder="Search notebooks" value="${esc(HS.q)}" spellcheck="false">${seg('s', HS.sort, [['recent', 'Recent'], ['name', 'Name'], ['pages', 'Pages']])}<span class="grow"></span><button class="pbtn primary" data-a="board3">${icon('plus')}New whiteboard</button></div>`}
+      <div class="hm-body">
+        ${nShared ? '' : `<div class="folderbar">${folderBar}</div>`}
+        ${HS.f === 'all' || nShared ? '<div id="homeShared"></div>' : ''}
+        ${body}
+      </div>
+    </main>`;
   fillShared();
   const sIn = home.querySelector('#hSearch');
-  sIn.oninput = () => { HS.q = sIn.value; renderHome(true); };
-  sIn.onkeydown = e => e.stopPropagation();
-  if (focusSearch) { sIn.focus(); sIn.setSelectionRange(sIn.value.length, sIn.value.length); }
+  if (sIn) {
+    sIn.oninput = () => { HS.q = sIn.value; renderHome(true); };
+    sIn.onkeydown = e => e.stopPropagation();
+    if (focusSearch) { sIn.focus(); sIn.setSelectionRange(sIn.value.length, sIn.value.length); }
+  }
+  home.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { HS.view = b.dataset.v; LS.set('homeView', HS.view); renderHome(); });
   const on = (a, fn) => home.querySelector(`[data-a=${a}]`)?.addEventListener('click', fn);
   home.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { HS.f = b.dataset.f; renderHome(); });
   home.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { HS.sort = b.dataset.s; renderHome(); });
   on('back', closeHome);
-  on('board', async () => { closeHome(); await openNotebook(newNotebook('Untitled board')); saveNow(); });
+  const mkBoard = async () => { closeHome(); await openNotebook(newNotebook('Untitled board')); saveNow(); };
+  on('board', mkBoard); on('board2', mkBoard); on('board3', mkBoard);
+  on('help', openHelp);
   on('pdf', () => pickFile('#filePdf', f => { closeHome(); importPdf(f, false); }));
   on('restore', () => pickFile('#fileBackup', f => { closeHome(); importBackup(f); }));
   on('import', importNotesFolder);
@@ -2401,7 +2434,7 @@ function drawGuide(ctx, sc) {
   const norm = d => { d = Math.round(d) % 360; if (d > 180) d -= 360; if (d <= -180) d += 360; return d; };
   ctx.save(); ctx.translate(g.x, g.y); ctx.rotate(g.a);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  const ink = 'rgba(20,24,30,.62)', acc = '#08bd80';
+  const ink = 'rgba(20,24,30,.62)', acc = '#f0954a';
   if (g.kind === 'ruler') {
     const W = RULER_W / sc, hl = g.len / 2;
     ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 16 * DPR(); ctx.shadowOffsetY = 3 * DPR();
@@ -2414,7 +2447,7 @@ function drawGuide(ctx, sc) {
     for (let i = Math.ceil(-hl / step / 10) * 10; i * step <= hl; i += 10) ctx.fillText(String(Math.abs(i / 10)), i * step, 32 / sc);
     ctx.fillStyle = acc; ctx.font = `600 ${15 / sc}px ${FONT}`; ctx.fillText(`${norm(g.a * 180 / Math.PI)}°`, 0, W * 0.7);
     const kx = hl - W * 0.5, ky = W * 0.5;
-    ctx.beginPath(); ctx.arc(kx, ky, W * 0.26, 0, 7); ctx.fillStyle = 'rgba(8,189,128,.16)'; ctx.fill(); ctx.strokeStyle = acc; ctx.lineWidth = 1.5 / sc; ctx.stroke();
+    ctx.beginPath(); ctx.arc(kx, ky, W * 0.26, 0, 7); ctx.fillStyle = 'rgba(240,149,74,.16)'; ctx.fill(); ctx.strokeStyle = acc; ctx.lineWidth = 1.5 / sc; ctx.stroke();
     ctx.beginPath(); ctx.arc(kx, ky, W * 0.13, -2.4, 1.4); ctx.stroke();
     ctx.lineWidth = 2 / sc; ctx.beginPath(); ctx.moveTo(-hl, 0); ctx.lineTo(hl, 0); ctx.stroke();
   } else {
@@ -2438,7 +2471,7 @@ function drawGuide(ctx, sc) {
       }
     }
     ctx.fillStyle = 'rgba(20,24,30,.5)'; ctx.font = `${11 / sc}px ${FONT}`; ctx.fillText(`rotation ${norm(g.a * 180 / Math.PI)}°`, 0, -r * 0.62);
-    ctx.beginPath(); ctx.arc(r + 22 / sc, 0, 13 / sc, 0, 7); ctx.fillStyle = 'rgba(8,189,128,.18)'; ctx.fill(); ctx.strokeStyle = acc; ctx.lineWidth = 1.5 / sc; ctx.stroke();
+    ctx.beginPath(); ctx.arc(r + 22 / sc, 0, 13 / sc, 0, 7); ctx.fillStyle = 'rgba(240,149,74,.18)'; ctx.fill(); ctx.strokeStyle = acc; ctx.lineWidth = 1.5 / sc; ctx.stroke();
     ctx.beginPath(); ctx.arc(r + 22 / sc, 0, 6 / sc, -2.4, 1.4); ctx.stroke();
   }
   ctx.restore();
@@ -2510,11 +2543,11 @@ function runKeyBinding(e) {
 }
 function decoSVG() {
   return `<svg viewBox="0 0 300 186" class="deco" aria-label="Deco Mini 7 layout"><rect x="1" y="1" width="298" height="184" rx="14" fill="#23262d" stroke="#3a3f48"/>
-    ${S.tabletKeys.map((r, i) => `<rect x="14" y="${16 + i * 19.5}" width="34" height="15" rx="4" fill="${r.combo ? '#08bd80' : '#3a3f48'}"/><text x="31" y="${26.5 + i * 19.5}" text-anchor="middle" font-size="9" font-family="sans-serif" fill="${r.combo ? '#04140d' : '#cfd3db'}">${i + 1}</text>`).join('')}
+    ${S.tabletKeys.map((r, i) => `<rect x="14" y="${16 + i * 19.5}" width="34" height="15" rx="4" fill="${r.combo ? '#f0954a' : '#3a3f48'}"/><text x="31" y="${26.5 + i * 19.5}" text-anchor="middle" font-size="9" font-family="sans-serif" fill="${r.combo ? '#2b140d' : '#cfd3db'}">${i + 1}</text>`).join('')}
     <rect x="66" y="16" width="218" height="136" rx="4" fill="#1a1c21" stroke="#4a515b" stroke-dasharray="4 3"/>
     <text x="175" y="82" text-anchor="middle" font-size="11" font-family="sans-serif" fill="#9aa1ad">Active area 7 × 4.37 in</text>
     <text x="175" y="98" text-anchor="middle" font-size="10" font-family="sans-serif" fill="#6c7380">16:10 · maps to your screen</text>
-    <circle cx="150" cy="170" r="3" fill="#08bd80"/></svg>`;
+    <circle cx="150" cy="170" r="3" fill="#f0954a"/></svg>`;
 }
 function wireKeyMap(card) {
   const km = card.querySelector('.kmap'), dz = card.querySelector('.decobox');
