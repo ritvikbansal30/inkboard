@@ -294,9 +294,37 @@ function symCorners(it) {
   const a = (it.rot || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), cx = it.x + it.w / 2, cy = it.y + it.h / 2;
   return [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([p, q]) => { const dx = p * it.w / 2, dy = q * it.h / 2; return [cx + dx * c - dy * s, cy + dx * s + dy * c]; });
 }
-function textLines(it) { return it.text.split('\n'); }
+const spansOf = it => it.spans || [{ t: it.text }];
+// fonts arrive after the first paint: lay text out again once they are in
+let FONTGEN = 0;
+if (document.fonts) { document.fonts.addEventListener('loadingdone', () => { FONTGEN++; invalidate('ink'); }); for (const f of ['"Lora"', '"JetBrains Mono"', '"Caveat"', '"Outfit"']) for (const w of ['', '700 ', 'italic ', 'italic 700 ']) document.fonts.load(`${w}16px ${f}`).catch(() => {}); }
+// lines of styled pieces for a text item: runs with their own bold/italic/underline/colour/font/super-subscript, wrapped to the box width (bw) when it has one
+const layCache = new WeakMap();
+function textLayout(it) {
+  let L = layCache.get(it); if (L && L.gen === FONTGEN) return L;
+  const c = measureText.c || (measureText.c = document.createElement('canvas').getContext('2d')), fs = it.fs, lines = []; let cur = { w: 0, frags: [] };
+  const flush = () => { lines.push(cur); cur = { w: 0, frags: [] }; };
+  const add = (text, st, font, w) => { const l = cur.frags.at(-1); if (l && l.st === st) { l.text += text; l.w += w; } else cur.frags.push({ x: cur.w, text, st, font, w }); cur.w += w; };
+  for (const sp of spansOf(it)) {
+    const st = { b: sp.b ?? it.b, i: sp.i ?? it.i, u: sp.u ?? it.u, color: sp.c || it.color, font: sp.f ?? it.font, v: sp.v }, font = textFont(st, fs * (st.v ? 0.62 : 1));
+    c.font = font;
+    String(sp.t).split('\n').forEach((part, pi) => {
+      if (pi) flush();
+      if (!it.bw) { if (part) add(part, st, font, c.measureText(part).width); return; }
+      for (let tok of part.match(/\s+|\S+/g) || []) {
+        let w = c.measureText(tok).width;
+        if (!tok.trim()) { if (cur.w + w > it.bw) flush(); else add(tok, st, font, w); continue; }
+        if (cur.w + w > it.bw && cur.w > 0) flush();
+        while (w > it.bw && tok.length > 1) { let n = 1; while (n < tok.length && c.measureText(tok.slice(0, n + 1)).width <= it.bw) n++; add(tok.slice(0, n), st, font, c.measureText(tok.slice(0, n)).width); flush(); tok = tok.slice(n); w = c.measureText(tok).width; }
+        add(tok, st, font, w);
+      }
+    });
+  }
+  lines.push(cur);
+  L = { lines, w: it.bw || Math.max(4, ...lines.map(l => l.w)), h: lines.length * fs * 1.25, gen: FONTGEN }; layCache.set(it, L); return L;
+}
 // text style: font family, bold, italic, underline, alignment (stored on the item only when set)
-const FONTS = { sans: ['Sans', FONT], outfit: ['Outfit', '"Outfit", ' + FONT], serif: ['Serif', 'Georgia, "Times New Roman", "Noto Serif", serif'], mono: ['Mono', 'Menlo, Consolas, "Roboto Mono", "Courier New", monospace'], hand: ['Handwriting', '"Bradley Hand", "Segoe Print", "Chalkboard SE", "Comic Sans MS", cursive'] };
+const FONTS = { sans: ['Sans', FONT], outfit: ['Outfit', '"Outfit", ' + FONT], serif: ['Serif', '"Lora", Georgia, "Times New Roman", serif'], mono: ['Mono', '"JetBrains Mono", Menlo, Consolas, monospace'], hand: ['Handwriting', '"Caveat", "Bradley Hand", cursive'] };   // Lora, JetBrains Mono and Caveat are bundled (vendor/fonts): the same look on every device
 const TSTYLE = ['font', 'b', 'i', 'u', 'al'];
 const styleOf = o => { const s = {}; for (const k of TSTYLE) if (o?.[k]) s[k] = o[k]; return s; };
 const textFont = (st, fs) => `${st?.i ? 'italic ' : ''}${st?.b ? '700 ' : ''}${fs}px ${(FONTS[st?.font] || FONTS.sans)[1]}`;
@@ -328,10 +356,14 @@ function drawItem(ctx, it) {
 }
 function drawItemRaw(ctx, it) {
   if (it.t === 'text') {
-    ctx.fillStyle = fixC(it.color); ctx.font = textFont(it, it.fs); ctx.textBaseline = 'top';
-    textLines(it).forEach((l, i) => {
-      const y = it.y + i * it.fs * 1.25 + it.fs * 0.1, lw = it.al || it.u ? ctx.measureText(l).width : 0, x = it.x + (it.al === 'c' ? (it.w - lw) / 2 : it.al === 'r' ? it.w - lw : 0);
-      ctx.fillText(l, x, y); if (it.u && lw) ctx.fillRect(x, y + it.fs * 1.02, lw, Math.max(1 / S.view.scale, it.fs * 0.06));
+    const L = textLayout(it), fs = it.fs; ctx.textBaseline = 'top';
+    L.lines.forEach((ln, i) => {
+      const y0 = it.y + i * fs * 1.25 + fs * 0.1, ox = it.x + (it.al === 'c' ? (L.w - ln.w) / 2 : it.al === 'r' ? L.w - ln.w : 0);
+      for (const f of ln.frags) {
+        ctx.font = f.font; ctx.fillStyle = fixC(f.st.color);
+        ctx.fillText(f.text, ox + f.x, y0 + (f.st.v === 'sup' ? -fs * 0.12 : f.st.v === 'sub' ? fs * 0.45 : 0));
+        if (f.st.u) ctx.fillRect(ox + f.x, y0 + fs * 1.02, f.w, Math.max(1 / S.view.scale, fs * 0.06));
+      }
     });
   } else if (it.t === 'img') {
     const im = getImage(it.key); if (im) ctx.drawImage(im, it.x, it.y, it.w, it.h);
@@ -412,7 +444,7 @@ function transformItem(it, f, s = 1) {
   const n = { ...it };
   if (it.t === 'ink') { n.pts = it.pts.map(p => { const [x, y] = f(p[0], p[1]); return [r2(x), r2(y), p[2]]; }); n.size = it.size * s; }
   else if (it.t === 'shape') { [n.x1, n.y1] = f(it.x1, it.y1); [n.x2, n.y2] = f(it.x2, it.y2); n.size = it.size * s; }
-  else { [n.x, n.y] = f(it.x, it.y); n.w = it.w * s; n.h = it.h * s; if (it.t === 'text' || it.t === 'table') n.fs = it.fs * s; }
+  else { [n.x, n.y] = f(it.x, it.y); n.w = it.w * s; n.h = it.h * s; if (it.t === 'text' || it.t === 'table') n.fs = it.fs * s; if (it.bw) n.bw = it.bw * s; }
   return n;
 }
 
@@ -1186,6 +1218,7 @@ function updateSelBar() {
   bar.querySelectorAll('.symb').forEach(x => x.hidden = !its.some(i => i.t === 'sym'));
   bar.querySelectorAll('.tbl').forEach(x => x.hidden = !(its.length === 1 && its[0].t === 'table'));
   bar.querySelectorAll('.imgb').forEach(x => x.hidden = !(its.length === 1 && its[0].t === 'img'));
+  bar.querySelectorAll('.inkb').forEach(x => x.hidden = !its.some(i => i.t === 'ink' && !i.hl));
   const fillable = its.filter(i => i.t === 'shape' && !i.cover && !/line|arrow|axes/.test(i.kind)), fb = bar.querySelector('[data-act=fill]');
   if (fb) { fb.hidden = !fillable.length; fb.classList.toggle('on', fillable.length > 0 && fillable.every(i => i.fill)); }
   bar.style.left = clamp(v.x + (b.x + b.w / 2) * v.scale, 90, stage.clientWidth - 90) + 'px';
@@ -1194,7 +1227,7 @@ function updateSelBar() {
 }
 $('#selBar').addEventListener('click', e => {
   const act = e.target.closest('button')?.dataset.act; if (!act) return;
-  const fn = ({ dup: duplicateSel, del: deleteSel, front: () => reorderSel(true), back: () => reorderSel(false), ocr: () => { const it = selItems()[0]; if (it?.t === 'img') imageToText(it); } })[act]; if (fn) fn();
+  const fn = ({ dup: duplicateSel, del: deleteSel, front: () => reorderSel(true), back: () => reorderSel(false), ocr: () => { const it = selItems()[0]; if (it?.t === 'img') imageToText(it); }, hw: inkToText })[act]; if (fn) fn();
 });
 function deleteSel() { const p = curPage(), before = p.items; p.items = before.filter(it => !S.sel.has(it.id)); S.sel.clear(); commit(p, before); invalidate('ink'); updateSelBar(); }
 function duplicateSel() {
@@ -1210,64 +1243,193 @@ function recolorSel(color) {
 
 /* ================= text ================= */
 function startText(x, y, existing) {
-  const ta = document.createElement('textarea'); ta.className = 'text-editor'; ta.spellcheck = false;
+  const ta = document.createElement('div'); ta.className = 'text-editor'; ta.contentEditable = 'true'; ta.spellcheck = false;
+  const hd = document.createElement('i'); hd.className = 'te-h'; hd.title = 'Drag to set the width: the text wraps. Double-click for no wrapping';
   const fs = existing ? existing.fs : r2(S.text.fs * penK()), color = existing ? existing.color : S.text.color;
-  S.editingText = { ta, x, y, fs, color, existing, fresh: !existing, st: styleOf(existing || S.text) };
-  if (existing) { ta.value = existing.text; S.hiddenId = existing.id; invalidate('ink'); }
-  ta.style.color = (DARK = isDarkPage(curPage()), fixC(color));
-  stage.appendChild(ta); positionTextEditor();
-  ta.addEventListener('input', positionTextEditor);
-  ta.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); finishText(); } });
+  DARK = isDarkPage(curPage());
+  const t = S.editingText = { ta, hd, x, y, fs, color, existing, fresh: !existing, st: styleOf(existing || S.text), bw: existing?.bw || 0, raw: new Map() };
+  if (existing) { edFill(t, existing); delete t.st.u; S.hiddenId = existing.id; invalidate('ink'); }
+  stage.appendChild(ta); stage.appendChild(hd); positionTextEditor();
+  ta.addEventListener('pointerdown', e => e.stopPropagation());
+  ta.addEventListener('input', () => { t.dirty = true; autoWrap(t); positionTextEditor(); });
+  ta.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); finishText(); }
+    else if (e.key === 'Enter') { e.preventDefault(); document.execCommand('insertLineBreak'); }
+  });
+  ta.addEventListener('paste', e => {   // plain text only: the box keeps its own styles
+    e.preventDefault(); e.stopPropagation();
+    (e.clipboardData?.getData('text/plain') || '').replace(/\r/g, '').split('\n').forEach((l, i) => { if (i) document.execCommand('insertLineBreak'); if (l) document.execCommand('insertText', false, l); });
+  });
   ta.addEventListener('blur', () => setTimeout(() => { if (S.editingText?.ta === ta && !document.activeElement?.closest?.('#fmtBar')) finishText(); }, 0));
-  setTimeout(() => ta.focus(), 0); renderTextBar();
+  hd.addEventListener('mousedown', e => e.preventDefault());
+  hd.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation(); hd.setPointerCapture(e.pointerId);
+    const move = ev => { const r = stage.getBoundingClientRect(), v = S.view; t.bw = Math.max(t.fs * 2, (ev.clientX - r.left - v.x) / v.scale - t.x); t.dirty = true; positionTextEditor(); };
+    const up = () => { hd.removeEventListener('pointermove', move); hd.removeEventListener('pointerup', up); ta.focus(); };
+    hd.addEventListener('pointermove', move); hd.addEventListener('pointerup', up);
+  });
+  hd.addEventListener('dblclick', e => { e.preventDefault(); e.stopPropagation(); t.bw = 0; t.noAuto = true; t.dirty = true; positionTextEditor(); });
+  setTimeout(() => { ta.focus(); if (existing) { const r = document.createRange(); r.selectNodeContents(ta); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } }, 0);
+  renderTextBar();
+}
+// text that would run off the page wraps at the page edge by itself
+function autoWrap(t) {
+  if (t.bw || t.noAuto) return; const p = curPage(), w = t.ta.offsetWidth / S.view.scale;
+  if (t.x < p.w - t.fs * 3 && t.x + w > p.w - t.fs * 0.3) t.bw = r2(p.w - t.x - t.fs * 0.3);
+}
+const hexOf = c => { const x = measureText.c || (measureText.c = document.createElement('canvas').getContext('2d')); x.fillStyle = '#000'; x.fillStyle = c; return x.fillStyle; };
+const fontKey = fam => { const f = String(fam || '').toLowerCase(); return f.includes('lora') ? 'serif' : f.includes('jetbrains') ? 'mono' : f.includes('caveat') ? 'hand' : f.includes('outfit') ? 'outfit' : ''; };
+// put an existing text item into the editor: one element per styled run
+function edFill(t, it) {
+  for (const sp of spansOf(it)) {
+    const el = document.createElement('span'), s = el.style;
+    if (sp.b != null) s.fontWeight = sp.b ? 700 : 400;
+    if (sp.i != null) s.fontStyle = sp.i ? 'italic' : 'normal';
+    if (sp.u ?? it.u) s.textDecoration = 'underline';
+    if (sp.c) { const d = fixC(sp.c); s.color = d; t.raw.set(hexOf(d), sp.c); }
+    if (sp.f != null) s.fontFamily = (FONTS[sp.f] || FONTS.sans)[1];
+    el.textContent = sp.t;
+    if (sp.v) { const w = document.createElement(sp.v === 'sup' ? 'sup' : 'sub'); w.appendChild(el); t.ta.appendChild(w); } else t.ta.appendChild(el);
+  }
+}
+// read the editor back as runs of text, each with its full style
+function edRead(t) {
+  const out = [], same = (a, b) => a.b === b.b && a.i === b.i && a.u === b.u && a.c === b.c && a.f === b.f && a.v === b.v;
+  const push = (s, st) => { const l = out.at(-1); if (l && same(l, st)) l.t += s; else out.push({ t: s, ...st }); };
+  const ends = () => !out.length || out.at(-1).t.endsWith('\n');
+  const walk = (n, st) => {
+    for (const c of n.childNodes) {
+      if (c.nodeType === 3) { const s = c.data.replace(/[​﻿]/g, ''); if (s) push(s, st); continue; }
+      if (c.nodeType !== 1) continue;
+      if (c.tagName === 'BR') { push('\n', st); continue; }
+      const cs = getComputedStyle(c), block = /^(DIV|P|LI|H\d)$/.test(c.tagName), hx = hexOf(cs.color);
+      if (block && !ends()) push('\n', st);
+      walk(c, { b: +cs.fontWeight >= 600, i: cs.fontStyle === 'italic', u: st.u || c.tagName === 'U' || /underline/.test(cs.textDecorationLine), c: t.raw.get(hx) || hx, f: fontKey(cs.fontFamily),
+        v: c.tagName === 'SUP' || cs.verticalAlign === 'super' ? 'sup' : c.tagName === 'SUB' || cs.verticalAlign === 'sub' ? 'sub' : st.v });
+      if (block && c.nextSibling && !ends()) push('\n', st);
+    }
+  };
+  walk(t.ta, { b: !!t.st.b, i: !!t.st.i, u: !!t.st.u, c: t.color, f: t.st.font || '', v: undefined });
+  return out;
+}
+const mergeSpans = spans => { const out = []; for (const s of spans) { if (!s.t) continue; const l = out.at(-1), { t: _a, ...x } = s, { t: _b, ...y } = l || {}; if (l && JSON.stringify(x) === JSON.stringify(y)) l.t += s.t; else out.push({ ...s }); } return out; };
+// runs -> item: a style shared by all the text sits on the item; only real differences stay on the runs
+function spansToItem(it, spans, base) {
+  for (const [k, ik] of [['b', 'b'], ['i', 'i'], ['u', 'u'], ['f', 'font']]) {
+    if (spans.every(s => (s[k] || '') === (spans[0][k] || ''))) { if (spans[0][k]) it[ik] = spans[0][k]; spans.forEach(s => delete s[k]); }
+    else spans.forEach(s => { if (!s[k]) delete s[k]; });
+  }
+  if (spans.every(s => s.c === spans[0].c)) { it.color = spans[0].c; spans.forEach(s => delete s.c); }
+  else { it.color = base; spans.forEach(s => { if (s.c === base) delete s.c; }); }
+  spans.forEach(s => { if (!s.v) delete s.v; });
+  spans = mergeSpans(spans); it.text = spans.map(s => s.t).join('');
+  if (spans.length > 1 || Object.keys(spans[0] || {}).length > 1) it.spans = spans;
+  return it;
+}
+const SPAN_KEY = { b: 'b', i: 'i', u: 'u', font: 'f', color: 'c' };
+function stripSpanKeys(it, keys) {
+  if (!it.spans) return it;
+  const spans = mergeSpans(it.spans.map(s => { const n = { ...s }; for (const k of keys) if (SPAN_KEY[k]) delete n[SPAN_KEY[k]]; return n; }));
+  if (spans.length > 1 || Object.keys(spans[0] || {}).length > 1) it.spans = spans; else delete it.spans;
+  return it;
 }
 function positionTextEditor() {
-  const t = S.editingText; if (!t) return; const v = S.view, ta = t.ta;
-  ta.style.left = v.x + t.x * v.scale + 'px'; ta.style.top = v.y + t.y * v.scale + 'px';
-  ta.style.fontSize = t.fs * v.scale + 'px'; DARK = isDarkPage(curPage()); ta.style.color = fixC(t.color);
-  const st = t.st || {}; ta.style.fontFamily = (FONTS[st.font] || FONTS.sans)[1]; ta.style.fontWeight = st.b ? 700 : 400; ta.style.fontStyle = st.i ? 'italic' : 'normal'; ta.style.textDecoration = st.u ? 'underline' : 'none'; ta.style.textAlign = st.al === 'c' ? 'center' : st.al === 'r' ? 'right' : 'left';
-  const m = measureText(ta.value || 'M', t.fs, st);
-  ta.style.width = (m.w + t.fs) * v.scale + 'px'; ta.style.height = (m.h + t.fs * 0.3) * v.scale + 'px';
+  const t = S.editingText; if (!t) return; const v = S.view, ta = t.ta, st = t.st || {};
+  DARK = isDarkPage(curPage()); const col = fixC(t.color); t.raw.set(hexOf(col), t.color);
+  Object.assign(ta.style, { left: v.x + t.x * v.scale + 'px', top: v.y + t.y * v.scale + 'px', fontSize: t.fs * v.scale + 'px', color: col, fontFamily: (FONTS[st.font] || FONTS.sans)[1],
+    fontWeight: st.b ? 700 : 400, fontStyle: st.i ? 'italic' : 'normal', textDecoration: st.u ? 'underline' : 'none', textAlign: st.al === 'c' ? 'center' : st.al === 'r' ? 'right' : 'left',
+    whiteSpace: t.bw ? 'pre-wrap' : 'pre', width: t.bw ? t.bw * v.scale + 'px' : 'auto' });
+  Object.assign(t.hd.style, { left: ta.offsetLeft + ta.offsetWidth - 3 + 'px', top: ta.offsetTop + 'px', height: ta.offsetHeight + 'px' });
 }
 function finishText() {
   const t = S.editingText; if (!t) return; S.editingText = null; S.hiddenId = null;
-  const text = t.ta.value.replace(/\s+$/, ''); t.ta.remove();
+  const spans = edRead(t); t.ta.remove(); t.hd.remove();
+  while (spans.length && !(spans.at(-1).t = spans.at(-1).t.replace(/\s+$/, ''))) spans.pop();
   const page = curPage(), before = page.items;
-  let items = t.existing ? before.filter(i => i.id !== t.existing.id) : before.slice();
-  if (text.trim()) { const m = measureText(text, t.fs, t.st); const it = { id: t.existing?.id || uid(), t: 'text', x: t.x, y: t.y, text, color: t.color, fs: t.fs, w: m.w, h: m.h, ...t.st };
-    if (t.existing) { const idx = before.findIndex(i => i.id === t.existing.id); items.splice(idx, 0, it); } else items.push(it); }
-  if (text !== (t.existing?.text ?? '') || (t.dirty && t.existing)) { page.items = items; commit(page, before); }
+  let items = t.existing ? before.filter(i => i.id !== t.existing.id) : before.slice(), it = null;
+  if (spans.some(s => s.t.trim())) {
+    it = { id: t.existing?.id || uid(), t: 'text', x: t.x, y: t.y, text: '', color: t.color, fs: t.fs };
+    if (t.st.al) it.al = t.st.al; if (t.bw) it.bw = r2(t.bw); if (t.existing?.rot) it.rot = t.existing.rot;
+    spansToItem(it, spans, t.color); const L = textLayout(it); it.w = L.w; it.h = L.h;
+    if (t.existing) items.splice(before.findIndex(i => i.id === t.existing.id), 0, it); else items.push(it);
+  }
+  const same = it && t.existing && JSON.stringify(it) === JSON.stringify(t.existing);
+  if (!same && (it || t.existing)) { page.items = items; commit(page, before); }
   invalidate('ink'); renderTextBar();
 }
-/* ---- text bar: font, size, bold / italic / underline, alignment, colour, image. Works on the text being typed, on selected text, and sets the style of the next text ---- */
+/* ---- text bar: font, size, bold / italic / underline, super/subscript, alignment, colour, image.
+   While typing it styles the selected words (or the whole box when nothing is selected); it also restyles selected text boxes and sets the style of the next text ---- */
 const $fbar = document.createElement('div'); $fbar.id = 'fmtBar'; $fbar.hidden = true; document.body.appendChild($fbar);
 const TB_COLORS = ['#000000', '#ffffff', '#e5302f', '#ff6b35', '#ffb000', '#1e9e55', '#2a6df4', '#8576e6'];
 const alIcon = a => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">${[[4, 20], a === 'c' ? [7, 17] : a === 'r' ? [10, 20] : [4, 14], [4, 20], a === 'c' ? [8, 16] : a === 'r' ? [12, 20] : [4, 12]].map(([x0, x1], i) => `<path d="M${x0} ${6 + i * 4}H${x1}"/>`).join('')}</svg>`;
+const edSel = t => { const s = getSelection(); return s.rangeCount && t.ta.contains(s.anchorNode) && t.ta.contains(s.focusNode) ? s : null; };
 function renderTextBar() {
   const t = S.editingText, sel = !t && S.nb && S.sel.size ? selItems().filter(it => it.t === 'text') : [];
   const ok = S.nb && !document.body.classList.contains('phone') && !document.body.classList.contains('viewer') && !S.present && (t || sel.length || S.tool === 'text');
   if (!ok) { $fbar.hidden = true; return; }
-  const cur = t ? { ...t.st, fs: t.fs, color: t.color } : sel.length ? sel[0] : { ...styleOf(S.text), fs: S.text.fs * penK(), color: S.text.color };
+  if ($fbar.contains(document.activeElement) && document.activeElement.matches('input')) return;   // colour picker is open
+  let cur;
+  if (t) {
+    cur = { ...t.st, fs: t.fs, color: t.color };
+    if (edSel(t)) try { const q = c => document.queryCommandState(c); cur.b = q('bold'); cur.i = q('italic'); cur.u = q('underline') || !!t.st.u; cur.sup = q('superscript'); cur.sub = q('subscript'); cur.font = fontKey(document.queryCommandValue('fontName')) || (document.queryCommandValue('fontName') ? '' : cur.font); const hx = hexOf(document.queryCommandValue('foreColor')); cur.color = t.raw.get(hx) || hx; } catch {}
+  } else cur = sel.length ? sel[0] : { ...styleOf(S.text), fs: S.text.fs * penK(), color: S.text.color };
   const on = v => v ? ' class="on"' : '', col = String(cur.color || '').toLowerCase();
   $fbar.innerHTML = Object.entries(FONTS).map(([k, [name, fam]]) => `<button data-font="${k}" title="${name}" style="font-family:${esc(fam)}"${on((cur.font || 'sans') === k)}>Aa</button>`).join('') +
     `<i class="sep"></i><button data-sz="-1" title="Smaller">−</button><span class="sz" title="Text size">${Math.round(cur.fs / penK())}</span><button data-sz="1" title="Larger">+</button><i class="sep"></i>` +
-    `<button data-tg="b" title="Bold" style="font-weight:700"${on(cur.b)}>B</button><button data-tg="i" title="Italic" style="font-style:italic;font-family:Georgia,serif"${on(cur.i)}>I</button><button data-tg="u" title="Underline" style="text-decoration:underline"${on(cur.u)}>U</button><i class="sep"></i>` +
+    `<button data-tg="b" title="Bold" style="font-weight:700"${on(cur.b)}>B</button><button data-tg="i" title="Italic" style="font-style:italic;font-family:Georgia,serif"${on(cur.i)}>I</button><button data-tg="u" title="Underline" style="text-decoration:underline"${on(cur.u)}>U</button>` +
+    (t ? `<button data-ex="sup" title="Superscript (select the characters first, or press and type)"${on(cur.sup)}>x<sup>2</sup></button><button data-ex="sub" title="Subscript"${on(cur.sub)}>x<sub>2</sub></button>` : '') + '<i class="sep"></i>' +
     ['', 'c', 'r'].map(a => `<button data-al="${a}" title="${a === 'c' ? 'Centre' : a === 'r' ? 'Align right' : 'Align left'}"${on((cur.al || '') === a)}>${alIcon(a)}</button>`).join('') + '<i class="sep"></i>' +
     TB_COLORS.map(c => `<button class="dot${c === col ? ' on' : ''}" data-c="${c}" style="background:${c}" title="Colour"></button>`).join('') + `<input type="color" data-custom value="${/^#[0-9a-f]{6}$/.test(col) ? col : '#000000'}" title="Any colour">` +
     `<i class="sep"></i><button data-img title="Add an image">${icon('image')}</button>`;
   const r = stage.getBoundingClientRect(); $fbar.style.left = r.left + 10 + 'px'; $fbar.style.top = r.top + 8 + 'px'; $fbar.style.maxWidth = Math.max(200, r.width - 20) + 'px'; $fbar.hidden = false;
 }
+let fbarRaf = 0;
+document.addEventListener('selectionchange', () => { const t = S.editingText; if (!t) return; const s = edSel(t); if (s) t.range = s.getRangeAt(0).cloneRange(); if (!fbarRaf) fbarRaf = requestAnimationFrame(() => { fbarRaf = 0; renderTextBar(); }); });
+// remove one kind of styling from everything inside the editor (the box-wide style then shows through)
+function edStrip(ta, k) {
+  const tags = { b: 'B,STRONG', i: 'I,EM', u: 'U' }[k];
+  if (tags) ta.querySelectorAll(tags).forEach(el => el.replaceWith(...el.childNodes));
+  ta.querySelectorAll('*').forEach(el => {
+    if (k === 'b') el.style.fontWeight = ''; else if (k === 'i') el.style.fontStyle = ''; else if (k === 'u') { el.style.textDecoration = ''; el.style.textDecorationLine = ''; }
+    else if (k === 'font') { el.style.fontFamily = ''; el.removeAttribute('face'); } else if (k === 'color') { el.style.color = ''; el.removeAttribute('color'); }
+  });
+}
+function edApply(k, val) {
+  const t = S.editingText, ta = t.ta;
+  if (document.activeElement !== ta) { ta.focus(); if (t.range) { const s = getSelection(); s.removeAllRanges(); s.addRange(t.range); } }
+  const sel = edSel(t), part = sel && (!sel.isCollapsed || ('biu'.includes(k) && k.length === 1 && ta.textContent.length > 0));   // B / I / U with just a cursor: applies to what you type next
+  if (k === 'sup' || k === 'sub') document.execCommand(k === 'sup' ? 'superscript' : 'subscript');
+  else if (part) {
+    if (k === 'u' && t.st.u) {   // the box-wide underline moves onto the words, so part of it can be taken off
+      const r = sel.getRangeAt(0), sc = r.startContainer, so = r.startOffset, ec = r.endContainer, eo = r.endOffset, w = document.createTreeWalker(ta, NodeFilter.SHOW_TEXT), ns = [];
+      while (w.nextNode()) ns.push(w.currentNode);
+      for (const n of ns) { const s = document.createElement('span'); s.style.textDecoration = 'underline'; n.replaceWith(s); s.appendChild(n); }
+      delete t.st.u; ta.style.textDecoration = 'none'; const nr = document.createRange(); nr.setStart(sc, so); nr.setEnd(ec, eo); sel.removeAllRanges(); sel.addRange(nr);
+    }
+    document.execCommand('styleWithCSS', false, true);
+    if (k === 'font') document.execCommand('fontName', false, (FONTS[val] || FONTS.sans)[1]);
+    else if (k === 'color') { const d = fixC(val); t.raw.set(hexOf(d), val); document.execCommand('foreColor', false, d); }
+    else document.execCommand({ b: 'bold', i: 'italic', u: 'underline' }[k]);
+  } else {
+    if (k === 'font') { if (val) t.st.font = val; else delete t.st.font; S.text.font = val; }
+    else if (k === 'color') t.color = S.text.color = val;
+    else { const sp = edRead(t).filter(s => s.t.trim()); const v = !(sp.length ? sp.every(s => s[k]) : t.st[k]); if (v) t.st[k] = true; else delete t.st[k]; S.text[k] = v; }
+    edStrip(ta, k); savePrefs(); if (k === 'color' && S.tool === 'text') renderDock();
+  }
+  t.dirty = true; positionTextEditor(); renderTextBar();
+}
 function restyleSel(fn) {
   if (!S.nb || !S.sel.size) return false; const p = curPage(), before = p.items; let n = 0;
-  p.items = before.map(it => { if (!S.sel.has(it.id) || it.t !== 'text') return it; n++; const c = fn(it); for (const k of TSTYLE) if (!c[k]) delete c[k]; const m = measureText(c.text, c.fs, c); return { ...c, w: m.w, h: m.h }; });
+  p.items = before.map(it => { if (!S.sel.has(it.id) || it.t !== 'text') return it; n++; const c = fn(it); for (const k of TSTYLE) if (!c[k]) delete c[k]; const L = textLayout(c); return { ...c, w: L.w, h: L.h }; });
   if (!n) { p.items = before; return false; }
   commit(p, before); invalidate('ink'); updateSelBar(); return true;
 }
 function textStyle(patch) {
   const t = S.editingText, { color, ...st } = patch;
   Object.assign(S.text, st); if (color) S.text.color = color; savePrefs();
-  if (t) { Object.assign(t.st, st); for (const k of TSTYLE) if (!t.st[k]) delete t.st[k]; if (color) t.color = color; t.dirty = true; positionTextEditor(); }
-  else restyleSel(it => ({ ...it, ...patch }));
+  if (t) { Object.assign(t.st, st); for (const k of TSTYLE) if (!t.st[k]) delete t.st[k]; t.dirty = true; positionTextEditor(); }
+  else restyleSel(it => stripSpanKeys({ ...it, ...patch, ...(it.spans ? { spans: it.spans } : {}) }, Object.keys(patch)));
   if (color && S.tool === 'text') renderDock();
   renderTextBar();
 }
@@ -1279,18 +1441,56 @@ function textSize(dir) {
 }
 for (const ev of ['pointerdown', 'mousedown']) $fbar.addEventListener(ev, e => { e.stopPropagation(); if (!e.target.closest('input')) e.preventDefault(); });   // keep the cursor in the text
 $fbar.addEventListener('click', e => {
-  const d = e.target.closest('button')?.dataset; if (!d) return;
-  if (d.font) textStyle({ font: d.font === 'sans' ? '' : d.font });
-  else if (d.tg) { const t = S.editingText, sel = !t && S.sel.size ? selItems().find(it => it.t === 'text') : null; textStyle({ [d.tg]: !(t ? t.st : sel || S.text)[d.tg] }); }
+  const d = e.target.closest('button')?.dataset; if (!d) return; const t = S.editingText;
+  if (d.font) { const f = d.font === 'sans' ? '' : d.font; t ? edApply('font', f) : textStyle({ font: f }); }
+  else if (d.tg) { if (t) edApply(d.tg); else { const s = S.sel.size ? selItems().find(it => it.t === 'text') : null; textStyle({ [d.tg]: !(s || S.text)[d.tg] }); } }
+  else if (d.ex) { if (t) edApply(d.ex); }
   else if (d.al != null) textStyle({ al: d.al });
   else if (d.sz) textSize(+d.sz);
-  else if (d.c) textStyle({ color: d.c });
-  else if (d.img != null) { if (S.editingText) finishText(); pickFile('#fileImg', f => insertImage(f)); return; }
+  else if (d.c) t ? edApply('color', d.c) : textStyle({ color: d.c });
+  else if (d.img != null) { if (t) finishText(); pickFile('#fileImg', f => insertImage(f)); return; }
   S.editingText?.ta.focus();
 });
-$fbar.addEventListener('input', e => { if (e.target.matches('[data-custom]')) textStyle({ color: e.target.value }); });
+$fbar.addEventListener('input', e => { if (e.target.matches('[data-custom]')) S.editingText ? edApply('color', e.target.value) : textStyle({ color: e.target.value }); });
 $fbar.addEventListener('change', () => S.editingText?.ta.focus());
 addEventListener('resize', () => { if (!$fbar.hidden) renderTextBar(); });
+// handwriting -> typed text. Uses the device's handwriting recogniser where the browser has one (Chrome on Android / ChromeOS); otherwise OCR on a clean copy of the strokes
+async function inkToText() {
+  const p = curPage(), inks = selItems().filter(it => it.t === 'ink' && !it.hl && it.pts?.length); if (!inks.length) return toast('Select some handwriting first', 1800);
+  toast('Reading your handwriting…', 60000);
+  try {
+    const bb = inks.map(it => { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const q of it.pts) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); } return { it, x0, x1, y0, y1, n: p.items.indexOf(it) }; });
+    const X0 = Math.min(...bb.map(b => b.x0)), X1 = Math.max(...bb.map(b => b.x1)), Y0 = Math.min(...bb.map(b => b.y0)), Y1 = Math.max(...bb.map(b => b.y1));
+    const hs = bb.map(b => b.y1 - b.y0).sort((a, b) => a - b), H = Math.max(4, hs[Math.floor(hs.length * 0.7)]), lines = [];   // H: a typical letter height
+    for (const b of [...bb].sort((a, c) => (a.y0 + a.y1) - (c.y0 + c.y1))) {
+      const L = lines.at(-1), c = (b.y0 + b.y1) / 2;
+      if (L && c < L.y1 + H * 0.15 && c > L.y0 - H * 0.5 && b.y0 < L.y0 + H * 1.1) { L.s.push(b); L.y0 = Math.min(L.y0, b.y0); L.y1 = Math.max(L.y1, b.y1); } else lines.push({ s: [b], y0: b.y0, y1: b.y1 });
+    }
+    let text = '', how = '';
+    if (navigator.createHandwritingRecognizer && window.HandwritingStroke) try {
+      const rec = await navigator.createHandwritingRecognizer({ languages: ['en'] }), out = [];
+      for (const L of lines) {
+        const dr = rec.startDrawing({ recognitionType: 'text', inputType: 'stylus', alternatives: 1 }); let tm = 0;
+        for (const b of L.s.sort((a, c) => a.n - c.n)) { const st = new HandwritingStroke(); for (const q of b.it.pts) st.addPoint({ x: q[0], y: q[1], t: tm += 8 }); dr.addStroke(st); tm += 120; }
+        const pr = await dr.getPrediction(); if (pr?.[0]?.text) out.push(pr[0].text); dr.clear?.();
+      }
+      rec.finish?.(); text = out.join('\n').trim(); how = 'hw';
+    } catch (e) { console.warn('handwriting recogniser', e); }
+    if (!text) {
+      const sc = clamp(56 / H, 0.4, 6) * Math.min(1, 3600 / ((X1 - X0) * clamp(56 / H, 0.4, 6) + 80)), pad = 30, cv = document.createElement('canvas'); cv.width = Math.ceil((X1 - X0) * sc + pad * 2); cv.height = Math.ceil((Y1 - Y0) * sc + pad * 2);
+      const ctx = cv.getContext('2d'), was = DARK; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.setTransform(sc, 0, 0, sc, pad - X0 * sc, pad - Y0 * sc);
+      DARK = false; for (const it of inks) drawItem(ctx, { ...it, color: '#000000', opacity: 1 }); DARK = was;
+      const w = await getOCR(), { data } = await w.recognize(cv); text = (data.text || '').replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n').trim(); how = 'ocr';
+    }
+    if (!text) return toast('Could not read this handwriting', 2500);
+    const lh = (Y1 - Y0) / Math.max(1, lines.length), st = styleOf(S.text); delete st.al;
+    const ti = { id: uid(), t: 'text', x: r2(X0), y: r2(how === 'hw' ? Y0 : Y1 + H * 0.4), text, color: inks[0].color, fs: r2(clamp(lh * 0.72, 8, 240)), ...st }, L = textLayout(ti); ti.w = L.w; ti.h = L.h;
+    const before = p.items, ids = new Set(inks.map(it => it.id));
+    p.items = how === 'hw' ? [...before.filter(it => !ids.has(it.id)), ti] : [...before, ti]; commit(p, before);
+    setTool('select'); S.sel = new Set([ti.id]); invalidate('ink'); updateSelBar();
+    toast(how === 'hw' ? 'Converted to text · Undo brings your writing back' : 'Text added under your writing · check it, then delete the writing', 3500);
+  } catch (e) { console.error(e); toast('Could not read the handwriting: ' + e.message, 3000); }
+}
 // the text in a picture (a photo of a question, a screenshot): recognised and added as real, editable text under the image
 async function imageToText(it) {
   toast('Reading the text in this image…', 60000);
@@ -1414,29 +1614,59 @@ if (PHONE) { document.body.classList.add('phone'); S.tool = 'hand'; S.tablet.fin
 // iPhone: open the notebook as a PDF in iOS's own viewer (smooth zoom, search, Share → Files/Books/Print)
 const STANDALONE = !!navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 const pdfMade = new Map();   // notebook id -> { key, file, url }: opening the same notes again is instant
+const PV = LS.get('pdfview', {}), pdfBusy = new Map();   // finished PDFs are also kept on the phone (the newest six), so they open at once next time
+let pdfQuiet = false, PHONE_OPEN = LS.get('phoneOpen', 'pdf');   // phone: a tap on a notebook opens it in the system PDF viewer ('pdf') or in Inkboard ('app')
 // Safari on iOS only opens a new tab during the tap itself, so the tab is opened first and gets the PDF when it's ready
 function previewWin() {
   if (!IOS || STANDALONE) return null;
   const w = window.open('', '_blank');
-  try { w?.document.write('<meta name="viewport" content="width=device-width,initial-scale=1"><title>Inkboard</title><p style="font:17px -apple-system,system-ui;color:#5d5878;padding:28px 22px">Making PDF…</p>'); } catch {}
+  try { w?.document.write('<meta name="viewport" content="width=device-width,initial-scale=1"><title>Inkboard</title><body style="margin:0;background:#f1eef9"><p style="font:17px -apple-system,system-ui;color:#5d5878;padding:28px 22px">Opening your notes…</p>'); } catch {}
   return w;
 }
-async function openInPreview(win) {
-  const nb = S.nb; if (!nb) { win?.close(); return; }
-  const key = `${nb.updated || 0}|${nb.pages.length}`; let hit = pdfMade.get(nb.id);
-  if (hit?.key !== key) {
+async function pdfCached(id, key) {
+  let h = pdfMade.get(id); if (h?.key === key) return h;
+  const e = PV[id]; if (e?.key !== key) return null;
+  const f = await DB.get('blobs', 'pdfview:' + id).catch(() => null); if (!f) return null;
+  const file = new File([f], e.name, { type: 'application/pdf' }); h = { key, file, url: URL.createObjectURL(file) }; pdfMade.set(id, h); return h;
+}
+const pdfKeyOf = nb => `${nb.pages.length}|${nb.name}|${nb.pages.reduce((a, p) => a + (p.v || 0) + p.items.length * 7 + (p.mt || 0) % 1e7, 0)}`;   // changes only when the notes do
+// build (or reuse) the PDF of the open notebook
+function makePdf(quiet) {
+  const nb = S.nb; if (!nb) return Promise.resolve(null); const key = pdfKeyOf(nb), bk = nb.id + '|' + key;
+  if (pdfBusy.has(bk)) return pdfBusy.get(bk);
+  const job = (async () => {
+    let hit = await pdfCached(nb.id, key); if (hit) return hit;
+    while (window.__pdfSink) await new Promise(r => setTimeout(r, 200));
+    if (S.nb !== nb) return null;
     const file = await new Promise(res => {
-      window.__pdfSink = (b, n) => res(new File([b], n.replace(' (annotated)', ''), { type: 'application/pdf' }));
-      exportPdf(false).catch(() => {}).then(() => { if (window.__pdfSink) { window.__pdfSink = null; res(null); } });
+      window.__pdfSink = (b, n) => res(new File([b], n.replace(' (annotated)', ''), { type: 'application/pdf' })); pdfQuiet = !!quiet;
+      exportPdf(false).catch(() => {}).then(() => { pdfQuiet = false; if (window.__pdfSink) { window.__pdfSink = null; res(null); } });
     });
-    if (!file) { win?.close(); return; }
-    if (hit) URL.revokeObjectURL(hit.url);
+    if (!file) return null;
+    const old = pdfMade.get(nb.id); if (old) URL.revokeObjectURL(old.url);
     hit = { key, file, url: URL.createObjectURL(file) }; pdfMade.delete(nb.id); pdfMade.set(nb.id, hit);
     if (pdfMade.size > 3) { const [id, o] = pdfMade.entries().next().value; URL.revokeObjectURL(o.url); pdfMade.delete(id); }
-  }
-  toast('PDF ready', 900);
+    if (file.size < 40e6) DB.put('blobs', file, 'pdfview:' + nb.id).then(() => {
+      PV[nb.id] = { key, name: file.name, at: Date.now() };
+      for (const x of Object.keys(PV).sort((p, q) => PV[q].at - PV[p].at).slice(6)) { delete PV[x]; DB.del('blobs', 'pdfview:' + x).catch(() => {}); }
+      LS.set('pdfview', PV);
+    }).catch(() => {});
+    return hit;
+  })();
+  pdfBusy.set(bk, job); job.finally(() => pdfBusy.delete(bk)); return job;
+}
+// show a finished PDF in the system viewer: the waiting tab, a new tab or Quick Look when a tap allows it, otherwise a sheet with an Open button
+function showPdf(hit, win) {
   if (win && !win.closed) { try { win.location.replace(hit.url); return; } catch {} }
+  const tap = navigator.userActivation ? navigator.userActivation.isActive : false;
+  if (tap && IOS && !STANDALONE && window.open(hit.url, '_blank')) return;
+  if (tap && (STANDALONE || !IOS)) { const a = document.createElement('a'); a.href = hit.url; a.download = hit.file.name; document.body.appendChild(a); a.click(); a.remove(); return; }
   pdfSheet(hit);
+}
+async function openInPreview(win) {
+  if (!S.nb) { win?.close(); return; }
+  const hit = await makePdf(false); if (!hit) { win?.close(); return; }
+  toast('PDF ready', 900); showPdf(hit, win);
 }
 // Home Screen app (and when a new tab wasn't allowed): one tap opens the finished PDF in the system viewer
 function pdfSheet({ file, url }) {
@@ -1448,7 +1678,7 @@ function pdfSheet({ file, url }) {
   card.querySelector('[data-o]').onclick = () => setTimeout(closeModal, 400);
   card.querySelector('[data-sh]')?.addEventListener('click', async () => { try { await navigator.share({ files: [file], title: file.name }); } catch {} });
 }
-if (PHONE) { const b = document.createElement('button'); b.className = 'tbtn'; b.id = 'btnPreview'; b.innerHTML = icon('file') + 'PDF'; b.title = 'Open in the iPhone PDF viewer'; b.onclick = () => openInPreview(previewWin()); $('.tb-right').prepend(b); }
+if (PHONE) { const b = document.createElement('button'); b.className = 'tbtn'; b.id = 'btnPreview'; b.innerHTML = icon('file') + '<span>PDF</span>'; b.title = 'Open in the iPhone PDF viewer'; b.onclick = () => openInPreview(previewWin()); $('.tb-right').prepend(b); }
 function nibSVG(p) {
   const c = p.color, edge = lum(c) > 0.82 ? 'rgba(0,0,0,.38)' : 'rgba(0,0,0,.18)';
   if (p.kind === 'laser') return `<svg viewBox="0 0 26 52"><circle cx="13" cy="7" r="6" fill="${c}" opacity=".28"/><circle cx="13" cy="7" r="3" fill="${c}"/><rect x="8" y="14" width="10" height="38" rx="3" fill="#3a3f48"/><rect x="8" y="14" width="3.5" height="38" rx="2" fill="rgba(255,255,255,.12)"/><rect x="8" y="14" width="10" height="4" fill="#9aa1ad"/><circle cx="13" cy="28" r="2.2" fill="${c}"/></svg>`;
@@ -2168,7 +2398,7 @@ const pdfSafe = s => String(s).replace(/[^\x20-\x7E\xA0-\xFF]/g, ch => PDF_MAP[c
 async function exportPdf(onlyAnnotated, range) {
   const pages = S.nb.pages.filter((p, i) => (!onlyAnnotated || p.items.length) && (!range || (i >= range[0] && i <= range[1])));
   if (!pages.length) return toast('No annotated pages yet');
-  toast('Building PDF…', 60000);
+  if (!pdfQuiet) toast('Building PDF…', 60000);
   try {
     const L = await import('./vendor/pdf-lib.esm.min.js');
     const { PDFDocument, rgb, StandardFonts, BlendMode, LineCapStyle } = L;
@@ -2210,13 +2440,21 @@ async function exportPdf(onlyAnnotated, range) {
       const exportItem = async it => {
         if (it.t === 'img') { const im = await embedImg(it.key); if (im) pg.drawImage(im, { x: ox + it.x * s, y: oy - (it.y + it.h) * s, width: it.w * s, height: it.h * s }); return; }
         if (it.t === 'text') {
-          const fam = it.font === 'serif' ? 'TimesRoman' : it.font === 'mono' ? 'Courier' : 'Helvetica', nm = fam + (it.b ? 'Bold' : '') + (it.i ? (fam === 'TimesRoman' ? 'Italic' : 'Oblique') : '');
-          const fnt = nm === 'Helvetica' ? font : (tfonts[nm] ||= await out.embedFont(StandardFonts[nm])), fz = it.fs * s, color = col(fixC(it.color));
-          textLines(it).forEach((line, i) => { try {
-            const t = pdfSafe(line), lw = it.al || it.u ? fnt.widthOfTextAtSize(t, fz) : 0, X = ox + it.x * s + (it.al === 'c' ? (it.w * s - lw) / 2 : it.al === 'r' ? it.w * s - lw : 0), Y = oy - (it.y + i * it.fs * 1.25 + it.fs * 0.92) * s;
-            pg.drawText(t, { x: X, y: Y, size: fz, font: fnt, color });
-            if (it.u && lw) pg.drawLine({ start: { x: X, y: Y - fz * 0.12 }, end: { x: X + lw, y: Y - fz * 0.12 }, thickness: Math.max(0.5, fz * 0.06), color });
-          } catch (e) { console.warn('text', e); } });
+          const L = textLayout(it), fz = it.fs * s;
+          for (let i = 0; i < L.lines.length; i++) {
+            const parts = [];
+            for (const f of L.lines[i].frags) {
+              const fam = f.st.font === 'serif' ? 'TimesRoman' : f.st.font === 'mono' ? 'Courier' : 'Helvetica', nm = fam + (f.st.b ? 'Bold' : '') + (f.st.i ? (fam === 'TimesRoman' ? 'Italic' : 'Oblique') : '');
+              const fnt = nm === 'Helvetica' ? font : (tfonts[nm] ||= await out.embedFont(StandardFonts[nm])), k = f.st.v ? 0.62 : 1, t = pdfSafe(f.text); let w = 0; try { w = fnt.widthOfTextAtSize(t, fz * k); } catch {}
+              parts.push({ f, fnt, t, w, k });
+            }
+            const tot = parts.reduce((a, q) => a + q.w, 0), Y = oy - (it.y + i * it.fs * 1.25 + it.fs * 0.92) * s; let X = ox + it.x * s + (it.al === 'c' ? (L.w * s - tot) / 2 : it.al === 'r' ? L.w * s - tot : 0);
+            for (const q of parts) {
+              const color = col(fixC(q.f.st.color)), dy = q.f.st.v === 'sup' ? fz * 0.36 : q.f.st.v === 'sub' ? -fz * 0.14 : 0;
+              try { pg.drawText(q.t, { x: X, y: Y + dy, size: fz * q.k, font: q.fnt, color }); if (q.f.st.u && q.w) pg.drawLine({ start: { x: X, y: Y - fz * 0.12 }, end: { x: X + q.w, y: Y - fz * 0.12 }, thickness: Math.max(0.5, fz * 0.06), color }); } catch (e) { console.warn('text', e); }
+              X += q.w;
+            }
+          }
           return;
         }
         for (const op of itemOps(it)) {
@@ -2274,6 +2512,7 @@ async function openNotebook(nb) {
   $('#nbName').value = nb.name; document.title = nb.name + ' — Inkboard';
   if (!nb.shared) LS.set('last', nb.id); updateSaveUI(); cloudOnOpen(nb);
   buildThumbs(); gotoPage(nb.lastPage || 0);
+  if (PHONE) setTimeout(() => { if (S.nb === nb) makePdf(true).catch(() => {}); }, 1500);   // have the PDF ready before it's asked for
 }
 const modal = $('#modal'), card = modal.querySelector('.modal-card');
 function closeModal() { modal.hidden = true; }
@@ -2372,6 +2611,10 @@ async function openHome() {
 }
 async function loadHome() {
   HS.metas = await DB.all('meta');
+  if (PHONE) {   // the phone only views: the empty board every fresh install starts with stays out of the list
+    const keep = []; for (const m of HS.metas) { if ((m.pages || 1) === 1 && !m.cover && m.kind !== 'pdf' && !String(m.id).startsWith('shared-')) { const nb = m.id === S.nb?.id ? S.nb : await DB.get('notebooks', m.id).catch(() => null); if (nb && untouched(nb)) continue; } keep.push(m); }
+    HS.metas = keep;
+  }
   HS.perm = FS.dir ? await FS.dir.queryPermission({ mode: 'readwrite' }).catch(() => 'denied') : 'none';
   if (HS.perm === 'granted' && await saveAllQuiet()) HS.metas = await DB.all('meta');
   HS.disk = HS.perm === 'granted' ? await scanFolder() : [];
@@ -2423,9 +2666,9 @@ function renderHome(focusSearch) {
   const when = t => { const d = Date.now() - (t || 0); return d < 864e5 ? new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : new Date(t || Date.now()).toLocaleDateString([], { day: 'numeric', month: 'short' }); };
   const cardHTML = m => `<div class="card${m.id === S.nb?.id ? ' cur' : ''}" data-id="${esc(m.id)}" tabindex="0">
       <div class="cov" style="${m.cover ? `background-image:url(${m.cover})` : ''}">${m.cover ? '' : icon('page')}</div>
-      <div class="meta"><div class="t">${esc(m.name || 'Untitled')}</div><div class="d">${cardBadges(m)}${view === 'board' ? '' : `${m.pages || 0} page${m.pages === 1 ? '' : 's'} · ${new Date(m.updated || Date.now()).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`}</div></div>
+      <div class="meta"><div class="t">${esc(m.name || 'Untitled')}</div><div class="d">${cardBadges(m)}${view === 'board' ? '' : `${m.pages || 0} page${m.pages === 1 ? '' : 's'} · ${PHONE ? when(m.updated) : new Date(m.updated || Date.now()).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`}</div></div>
       ${view === 'board' ? `<div class="foot"><span>${icon('page')}${m.pages || 0}</span><span class="when">${icon('clock')}${when(m.updated)}</span></div>` : ''}
-      ${m.diskOnly ? '' : `<div class="acts"><button data-ren title="Rename">${icon('text')}</button><button data-del title="Delete">${icon('trash')}</button></div>`}${PHONE && !m.diskOnly ? '<button class="inapp" data-inapp title="Open in Inkboard instead of the PDF viewer">View here</button>' : ''}</div>`;
+      ${m.diskOnly ? '' : `<div class="acts"><button data-ren title="Rename">${icon('text')}</button><button data-del title="Delete">${icon('trash')}</button></div>`}${PHONE && !m.diskOnly ? `<button class="inapp" data-inapp>${PHONE_OPEN === 'app' ? icon('file') + 'PDF' : 'In app'}</button>` : ''}</div>`;
   let body = '';
   if (!nShared) {
     if (!list.length) body = `<div class="empty">${all.length ? 'No notebooks match.' : 'No notebooks yet. Start a whiteboard or open a PDF.'}</div>`;
@@ -2442,7 +2685,7 @@ function renderHome(focusSearch) {
   const title = { all: 'All notebooks', board: 'Whiteboards', pdf: 'PDFs', shared: 'Shared with me' }[HS.f] || 'Notebooks';
   home.innerHTML = `<aside class="hm-side">
       <div class="hm-brand"><i>${icon('pen')}</i>Inkboard</div>
-      ${nav('all', 'grid', 'All notebooks', all.length)}${nav('board', 'board', 'Whiteboards', cnt('board'))}${nav('pdf', 'file', 'PDFs', cnt('pdf'))}${CLOUD ? nav('shared', 'share', 'Shared with me') : ''}
+      ${nav('all', 'grid', PHONE ? 'All' : 'All notebooks', all.length)}${nav('board', 'board', PHONE ? 'Boards' : 'Whiteboards', cnt('board'))}${nav('pdf', 'file', 'PDFs', cnt('pdf'))}${CLOUD ? nav('shared', 'share', PHONE ? 'Shared' : 'Shared with me') : ''}
       <div class="hm-lbl">Create</div>
       <button class="hm-nav" data-a="board">${icon('plus')}<span>New whiteboard</span></button>
       <button class="hm-nav" data-a="pdf">${icon('file')}<span>Open PDF…</span></button>
@@ -2456,8 +2699,9 @@ function renderHome(focusSearch) {
     <main class="hm-main">
       <div class="hm-head"><h1>${title}</h1><span class="sub">${all.length} notebook${all.length === 1 ? '' : 's'} · ${pages} pages</span>
         ${nShared ? '' : `<div class="hm-views">${[['board', 'board', 'Board'], ['grid', 'grid', 'Grid'], ['list', 'list', 'List']].map(([v, ic, l]) => `<button data-v="${v}" class="${view === v ? 'on' : ''}">${icon(ic)}${l}</button>`).join('')}</div>`}
-        ${S.nb ? `<button class="pbtn" data-a="back" style="flex:none;padding:8px 14px">${icon('left')}Back to ${esc(S.nb.name)}</button>` : ''}</div>
+        ${S.nb && !(PHONE && untouched(S.nb)) ? `<button class="pbtn" data-a="back" style="flex:none;padding:8px 14px">${icon('left')}${PHONE ? 'Continue: ' : 'Back to '}${esc(S.nb.name)}</button>` : ''}</div>
       ${nShared ? '' : `<div class="hm-bar"><input id="hSearch" placeholder="Search notebooks" value="${esc(HS.q)}" spellcheck="false">${seg('s', HS.sort, [['recent', 'Recent'], ['name', 'Name'], ['pages', 'Pages']])}<span class="grow"></span><button class="pbtn primary" data-a="board3">${icon('plus')}New whiteboard</button></div>`}
+      ${PHONE && !nShared ? `<div class="ph-open"><span>Tap opens in</span><div class="seg"><button data-po="pdf" class="${PHONE_OPEN === 'pdf' ? 'on' : ''}">PDF viewer</button><button data-po="app" class="${PHONE_OPEN === 'app' ? 'on' : ''}">Inkboard</button></div></div>` : ''}
       <div class="hm-body">
         ${nShared || folderOK ? '' : `<div class="folderbar">${folderBar}</div>`}
         ${HS.f === 'all' || nShared ? '<div id="homeShared"></div>' : ''}
@@ -2471,6 +2715,7 @@ function renderHome(focusSearch) {
     sIn.onkeydown = e => e.stopPropagation();
     if (focusSearch) { sIn.focus(); sIn.setSelectionRange(sIn.value.length, sIn.value.length); }
   }
+  home.querySelectorAll('[data-po]').forEach(b => b.onclick = () => { PHONE_OPEN = b.dataset.po; LS.set('phoneOpen', PHONE_OPEN); renderHome(); });
   home.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { HS.view = b.dataset.v; LS.set('homeView', HS.view); renderHome(); });
   const on = (a, fn) => home.querySelector(`[data-a=${a}]`)?.addEventListener('click', fn);
   home.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { HS.f = b.dataset.f; renderHome(); });
@@ -2494,10 +2739,13 @@ function renderHome(focusSearch) {
       if (m.diskOnly || m.newer) return openFromDisk(m.dir, m.dirName);
       const nb = await DB.get('notebooks', id); closeHome(); if (nb && nb.id !== S.nb?.id) await openNotebook(nb);
     };
-    c.onclick = e => {
+    c.onclick = async e => {
       if (e.target.closest('.acts,input')) return;
-      if (!PHONE || e.target.closest('[data-inapp]')) return open();
-      const win = previewWin();   // phone: a tap opens the notes in the system PDF viewer
+      if (!PHONE || (PHONE_OPEN === 'app') !== !!e.target.closest('[data-inapp]')) return open();
+      const win = previewWin();   // phone: the notes open in the system PDF viewer
+      const saved = m.cloudOnly || !PV[id] ? null : await DB.get('notebooks', id).catch(() => null), hit = saved ? await pdfCached(id, pdfKeyOf(saved)).catch(() => null) : null;
+      if (hit) return showPdf(hit, win);   // already made: opens at once, without loading the notebook
+      c.classList.add('busy');
       Promise.resolve(open()).then(() => S.nb?.id === id ? openInPreview(win) : win?.close(), () => win?.close());
     };
     c.onkeydown = e => { if (e.key === 'Enter' && e.target === c) open(); };
@@ -2713,7 +2961,6 @@ function openTablet() {
         <label class="toggle"><input type="checkbox" data-ring ${T.sizeRing ? 'checked' : ''}> Show a pen-size ring instead of the normal pointer</label>
         <label class="toggle"><input type="checkbox" data-spen ${T.screenPens !== false ? 'checked' : ''}> Same pen thickness at every zoom and page size</label>
         <label class="toggle"><input type="checkbox" data-scrib ${T.scribble ? 'checked' : ''}> Scribble over ink to erase it</label>
-        <label class="toggle"><input type="checkbox" data-ftap ${T.fingerTap !== false ? 'checked' : ''}> Tap the screen once with a finger to switch pen ⇄ eraser</label>
         <label class="toggle"><input type="checkbox" data-finger ${T.fingerDraw ? 'checked' : ''}> Draw with finger (off: fingers pan and pinch-zoom, palm ignored)</label>
         <div class="note">Soft gives thick lines with light pressure; Firm needs more force. Pressure only affects pens with "Use pen pressure" on.</div>
       </div>
@@ -2767,7 +3014,6 @@ function openTablet() {
   card.querySelector('[data-ring]').onchange = e => { T.sizeRing = e.target.checked; savePrefs(); updateCursor(); };
   card.querySelector('[data-spen]').onchange = e => { T.screenPens = e.target.checked; savePrefs(); updateCursor(); };
   card.querySelector('[data-scrib]').onchange = e => { T.scribble = e.target.checked; savePrefs(); };
-  card.querySelector('[data-ftap]').onchange = e => { T.fingerTap = e.target.checked; savePrefs(); };
   card.querySelector('[data-finger]').onchange = e => { T.fingerDraw = e.target.checked; savePrefs(); };
 }
 $('#btnSettings').onclick = e => openSettings(e.currentTarget);
@@ -3227,10 +3473,10 @@ function touchUp(e) {
   if (drag?.mode !== 'tpan' && drag?.mode !== 'tpinch') return;
   const d = drag; drag = null;
   if (d.mode === 'tpinch' && !d.moved && performance.now() - d.t0 < 300 && !touches.size) { d.n >= 3 ? redo() : undo(); toast(d.n >= 3 ? 'Redo' : 'Undo', 700); }
-  // quick one-finger tap: reveal a cover box, otherwise switch pen ⇄ eraser (a stand-in for the pen's double tap)
+  // quick one-finger tap: reveal a cover box
   if (d.mode === 'tpan' && !touches.size && performance.now() - d.t0 < 250 && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 10 && !S.tablet.fingerDraw && !PHONE) {
     const P = evPt(e);
-    if (!toggleCoverAt(curPage(), P.x, P.y) && S.tablet.fingerTap !== false && ['ink', 'eraser', 'shape', 'laser'].includes(S.tool)) toggleEraserByPen();
+    toggleCoverAt(curPage(), P.x, P.y);
   }
   if (touches.size) startTouchGesture();
 }

@@ -55,8 +55,10 @@ Claude sessions push with the git credentials the session provides. Commit messa
 - **Layers:** `objC` holds images, physics symbols and tables. Shapes and ink stack **in drawing order** on `inkC` (a filled shape hides earlier writing; later writing sits on top). Highlights go on `hlC` (multiply), except highlights drawn over an earlier filled shape (`lateHighlights()`), which join the ink stack.
 - **Cover box** (`J`): a shape with `cover: true` in the page colour; tap it with the hand or cover tool to reveal or hide.
 - **Shape fill:** `S.shape.fm` = `page` | `pen` | `custom`, `fo` opacity, `ns` no outline. Items store `fill`, `fc`, `fo`, `ns`.
-- **Text:** items may carry `font` (key of `FONTS`), `b`, `i`, `u`, `al` (`c`/`r`). The formatting bar is `#fmtBar` (`renderTextBar`, `textStyle`, `textSize`); it acts on the text being typed, on selected text, or sets the next text's style. PDF export maps fonts to Helvetica / Times / Courier. `imageToText()` (selection bar on an image) runs OCR and adds editable text.
-- **iPhone:** tapping a notebook on Home opens it as a PDF in the system viewer (`previewWin` + `openInPreview`; Safari gets a new tab, the Home Screen app gets a sheet with Open / Share). "View here" on the card opens the in-app viewer.
+- **Text:** a text item has `text` (plain) plus optional `font` (key of `FONTS`), `b`, `i`, `u`, `al` (`c`/`r`), `bw` (box width: the text wraps) and `spans` (runs `{t, b, i, u, c, f, v}` for mixed styles; `v` is `sup`/`sub`). `textLayout(it)` lays out lines for drawing, measuring and PDF export. The editor is a contenteditable div (`startText`, `edRead`, `edApply`, `spansToItem`); the formatting bar is `#fmtBar`. Lora, JetBrains Mono and Caveat are bundled in `vendor/fonts`. PDF export maps fonts to Helvetica / Times / Courier.
+- **OCR extras:** `imageToText()` (selection bar on an image) and `inkToText()` (selection bar on handwriting; uses the browser's Handwriting Recognition API where present, else Tesseract on a clean rendering).
+- **iPhone:** Home has a "Tap opens in: PDF viewer / Inkboard" switch (`PHONE_OPEN`, per device). PDFs are prebuilt when a notebook opens and the newest six are kept in IndexedDB (`pdfview:<id>`, index in localStorage `pdfview`), so they open at once (`makePdf`, `pdfCached`, `showPdf`). The pager floats at the bottom in the viewer.
+- The one-finger tap that switched pen and eraser was removed at the owner's request (a finger tap still reveals cover boxes).
 - **Notes folder** (Mac, File System Access API): autosaves in the background (`folderSoon`, `saveAllQuiet`). Reconnects on first click after a restart.
 
 ## 5. Cloud: sharing and sync
@@ -112,7 +114,7 @@ Claude sessions push with the git credentials the session provides. Commit messa
 - **Third-party route:** Oppo **Open Capability Service** (OCS), capability `IPE_PENCIL_CLIENT`. It needs an auth code bound to the package name and signing certificate. HiPaint uses `com.oplus.ocs.ipemanager.sdk.PencilManagerUnitClient`.
 - Root-only community projects: `ardyln/oneplus-pad2-stylo2` (also Hansupen; KernelSU, AOSP ROMs, writing haptics and double tap → `BUTTON_STYLUS_PRIMARY`), `YeetingWaterbottle/stylo2-haptics` (Magisk, haptics only). Research: `Achos0190/Stylo-db`.
 - **The owner does not want to root or wipe.** Current plan: register at Oppo, request `IPE_PENCIL_CLIENT` for `app.inkboard` (signed with a stable key, so add the keystore secrets first), then wire the Oppo SDK into `MainActivity` when a code arrives.
-- **No-root fallbacks in the web app:** one-finger tap toggles pen/eraser, scribble-to-erase (ink only), learnable double-tap signal (⚙ Settings), and tablet-body vibration.
+- **No-root fallbacks in the web app:** scribble-to-erase (ink only), learnable double-tap signal (⚙ Settings), and tablet-body vibration.
 
 ## 10. Owner preferences (keep these)
 
