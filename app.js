@@ -796,6 +796,7 @@ function pressureOf(e, preset) { return (e.pointerType === 'pen' && preset.press
 function buttonAction(e) {
   if (e.button === 5 || (e.buttons & 32)) return 'eraser';
   if (e.button === 2) return S.tablet.btn2;
+  if (e.pointerType === 'pen' && (e.buttons & 2)) return S.tablet.btn2;   // side button already held when the tip lands (e.g. Stylo 2 double tap via the root module)
   if (e.button === 1) return e.pointerType === 'pen' ? S.tablet.btn1 : 'pan';
   return null;
 }
