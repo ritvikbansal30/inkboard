@@ -66,7 +66,7 @@ const IC = {
   header: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18" stroke-width="3"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   cover: '<rect x="3.5" y="6" width="17" height="12" rx="2" fill="currentColor" fill-opacity=".18"/><path d="M7 10h6M7 14h9" stroke-dasharray="2 2"/>',
-  fillon: '<rect x="4" y="5" width="16" height="14" rx="2.5" fill="currentColor" fill-opacity=".45"/>',
+  fillon: '<rect x="4" y="5" width="16" height="14" rx="2.5" style="fill:var(--fc,currentColor)" fill-opacity=".6"/>',
   filloff: '<rect x="4" y="5" width="16" height="14" rx="2.5"/>',
   calc: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8 7h8M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 15.5h.01M12 15.5h.01M15.5 15.5h.01M8.5 18.5h.01M12 18.5h.01M15.5 18.5h.01"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
@@ -173,7 +173,7 @@ const S = {
   presets: LS.get('presetsVer', 0) >= 3 ? LS.get('presets', DEFAULT_PRESETS) : DEFAULT_PRESETS.map(p => ({ ...p })),
   activePreset: LS.get('presetsVer', 0) >= 3 ? LS.get('activePreset', 'p1') : 'p1',
   lastPen: LS.get('lastPen', 'p1'), lastHl: LS.get('lastHl', 'h1'),
-  shape: LS.get('shape', { kind: 'arrow', color: '#e5302f', size: 4, dash: false, fill: false }),
+  shape: Object.assign({ fm: 'page', fo: 1 }, LS.get('shape', { kind: 'arrow', color: '#e5302f', size: 4, dash: false, fill: false })),
   text: LS.get('text', { color: '#111111', fs: 36 }),
   eraser: LS.get('eraser', { mode: 'stroke', size: 24 }),
   recent: LS.get('recent', []),
@@ -238,7 +238,7 @@ function shapeOps(s) {
   }
   const { x1, y1, x2, y2, size: w, color, opacity: a, dash, fill, kind } = s;
   const st = { stroke: color, width: w, alpha: a ?? 1, dash: dash ? [w * 2.6, w * 2.2] : null };
-  const fx = fill ? { fill: color, fillAlpha: (s.fo ?? 0.22) * (a ?? 1) } : {};
+  const fx = fill ? { fill: s.fc || color, fillAlpha: (s.fo ?? 0.22) * (a ?? 1) } : {};
   const ops = [];
   const L = Math.min(x1, x2), R = Math.max(x1, x2), T = Math.min(y1, y2), B = Math.max(y1, y2);
   switch (kind) {
@@ -846,7 +846,7 @@ stage.addEventListener('pointerdown', e => {
     drag = { mode: 'shape', follow: true, s: { t: 'shape', kind: 'rect', cover: true, x1: P.x, y1: P.y, x2: P.x, y2: P.y, color: pc, size: 1, opacity: 1 } };
     if (S.sel.size) { S.sel.clear(); updateSelBar(); }
   } else if (tool === 'shape') {
-    drag = { mode: 'shape', follow: true, s: { t: 'shape', kind: S.shape.kind, x1: P.x, y1: P.y, x2: P.x, y2: P.y, color: S.shape.color, size: r2(S.shape.size * penK()), opacity: 1, dash: S.shape.dash, fill: S.shape.fill, fo: S.shape.fo ?? 0.22 } };
+    drag = { mode: 'shape', follow: true, s: { t: 'shape', kind: S.shape.kind, x1: P.x, y1: P.y, x2: P.x, y2: P.y, color: S.shape.color, size: r2(S.shape.size * penK()), opacity: 1, dash: S.shape.dash, fill: S.shape.fill, fo: S.shape.fo ?? 1, fc: S.shape.fill ? fillColorFor(page) : undefined } };
     if (S.sel.size) { S.sel.clear(); updateSelBar(); }
   } else if (tool === 'eraser') {
     drag = { mode: 'erase', before: page.items, last: P };
@@ -1347,7 +1347,7 @@ function renderDock() {
       const open = S.qsOpen !== false, last = all.find(on) || all.find(x => x[0] === S.qsLast) || all[0];
       const col = lum(penColor()) > 0.85 ? '#8a86a0' : penColor();
       const btn = x => `<button class="tool qs${on(x) ? ' on' : ''}" data-qs="${x[0]}" title="${x[2]}" style="color:${col}">${icon(x[1])}</button>`;
-      const fillBtn = `<button class="tool qs-fill${S.shape.fill ? ' on' : ''}" data-act="qsfill" title="${S.shape.fill ? 'Shapes are filled: tap for outline only' : 'Shapes are outlines: tap to fill them'}">${icon(S.shape.fill ? 'fillon' : 'filloff')}</button>`;
+      const fillBtn = `<button class="tool qs-fill${S.shape.fill ? ' on' : ''}" data-act="qsfill" title="${S.shape.fill ? 'Shapes are filled: tap for fill colour, opacity or no fill' : 'Shapes are outlines: tap to fill them'}"${S.shape.fill ? ` style="--fc:${S.shape.fm === 'pen' ? S.shape.color : S.shape.fm === 'custom' ? (S.shape.fcc || '#fff') : '#ffffff'}"` : ''}>${icon(S.shape.fill ? 'fillon' : 'filloff')}</button>`;
       return (open ? all.map(btn).join('') : btn(last)) + fillBtn + `<button class="qs-tog" data-act="qstog" title="${open ? 'Fold the quick shapes' : 'Show all quick shapes'}">${icon(open ? 'left' : 'right')}</button>`;
     })() +
     '<div class="sep"></div>' +
@@ -1453,7 +1453,7 @@ dock.addEventListener('click', e => {
   else if (el.dataset.act === 'phys') toggleLib();
   else if (el.dataset.act === 'timer') toggleTimer();
   else if (el.dataset.act === 'calc') toggleCalc();
-  else if (el.dataset.act === 'qsfill') { S.shape.fill = !S.shape.fill; savePrefs(); renderDock(); toast(S.shape.fill ? 'Shapes: filled' : 'Shapes: outline only', 1000); }
+  else if (el.dataset.act === 'qsfill') { if (S.shape.fill) return openFillPopover(el); S.shape.fill = true; savePrefs(); renderDock(); toast('Shapes: filled · tap again for fill colour & opacity', 1600); }
   else if (el.dataset.act === 'qstog') { S.qsOpen = !S.qsOpen; LS.set('qsOpen', S.qsOpen); renderDock(); }
   else if (el.dataset.act === 'lock') { S.dockLocked = !S.dockLocked; LS.set('dockLocked', S.dockLocked); renderDock(); toast(S.dockLocked ? 'Dock locked' : 'Dock unlocked: drag pens and colours to rearrange', 1600); }
   else if (el.dataset.act === 'undo') undo(); else if (el.dataset.act === 'redo') redo();
@@ -1464,7 +1464,7 @@ dock.addEventListener('contextmenu', e => { const el = e.target.closest('[data-p
    Web pages can only use the tablet's own vibration motor (navigator.vibrate). The motor inside the
    OnePlus Stylo 2 is driven by OnePlus's own apps and cannot be reached from a browser. */
 const HAP = Object.assign({ level: 'light', feel: false }, LS.get('haptics', {}));
-const CAN_VIBRATE = typeof navigator.vibrate === 'function' && /Android/i.test(navigator.userAgent);
+const CAN_VIBRATE = typeof navigator.vibrate === 'function' && (/Android/i.test(navigator.userAgent) || navigator.userAgentData?.platform === 'Android' || (navigator.maxTouchPoints > 0 && !/Macintosh|Mac OS X|iPhone|iPad|Windows/i.test(navigator.userAgent)));
 const HAP_P = { tick: [8], snap: [16], erase: [12, 45, 14], page: [10], select: [10], undo: [6], feel: [3] };
 function haptic(kind) {
   if (!CAN_VIBRATE || HAP.level === 'off') return;
@@ -1483,7 +1483,8 @@ function openSettings(anchor) {
   const hp = CAN_VIBRATE ? `<div class="lbl">Vibration</div>
       <div class="seg" data-hl>${[['off', 'Off'], ['light', 'Light'], ['strong', 'Strong']].map(([v, l]) => `<button data-v="${v}" class="${HAP.level === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <label class="toggle" style="margin:10px 2px 2px"><input type="checkbox" data-feel ${HAP.feel ? 'checked' : ''}> Paper feel: light ticks while writing</label>
-      <div class="note">Short buzzes when a shape snaps, a scribble erases, the page turns or you switch tools.</div>`
+      <div class="btnrow"><button class="pbtn" data-vtest>Test vibration</button></div>
+      <div class="note" data-vnote>Short buzzes when a shape snaps, a scribble erases, the page turns or you switch tools.</div>`
     : `<div class="note">Vibration works on Android tablets such as the OnePlus Pad.</div>`;
   const acct = !CLOUD ? '' : CS.user
     ? `<div class="lbl">Sync across devices</div><label class="pp-switch"><span><b>Sync my notebooks</b><small>${esc(CS.user.email)} · same account on Mac and tablet</small></span><input type="checkbox" data-sync ${SYNC ? 'checked' : ''}><i></i></label>
@@ -1498,6 +1499,41 @@ function openSettings(anchor) {
     el.querySelector('[data-tab]').onclick = () => { closePopover(); openTablet(); };
     el.querySelectorAll('[data-hl] button').forEach(b => b.onclick = () => { HAP.level = b.dataset.v; saveHaptics(); el.querySelectorAll('[data-hl] button').forEach(x => x.classList.toggle('on', x === b)); haptic('snap'); });
     const f = el.querySelector('[data-feel]'); if (f) f.onchange = () => { HAP.feel = f.checked; saveHaptics(); };
+    el.querySelector('[data-vtest]')?.addEventListener('click', () => {
+      let ok = false; try { ok = navigator.vibrate([60, 80, 60]); } catch {}
+      el.querySelector('[data-vnote]').innerHTML = ok
+        ? 'Sent a buzz. Felt nothing? Turn on <b>Settings → Sound &amp; vibration → Touch feedback / Haptics</b> on the tablet, and check it isn\'t on silent or Do Not Disturb. Some tablets have no vibration motor in the body at all.'
+        : 'This browser refused to vibrate. Use <b>Google Chrome</b> (not Samsung/OnePlus browser), and tap the page once first.';
+    });
+  });
+}
+/* ---------- shape fill: page colour (default), pen colour or any colour, with opacity ---------- */
+function pageColorOf(page) { return page.kind === 'pdf' ? '#ffffff' : pageBg(page).color; }
+function fillColorFor(page) { const m = S.shape.fm || 'page'; return m === 'pen' ? S.shape.color : m === 'custom' ? (S.shape.fcc || '#ffffff') : pageColorOf(page); }
+const FILL_SW = ['#ffffff', '#fff3b0', '#ffd6e0', '#d6f5e3', '#d8e8ff', '#e8ddff', '#eeeeee', '#222222'];
+function fillCtlHTML() {
+  const m = S.shape.fm || 'page', fo = S.shape.fo ?? 1;
+  return `<div class="pp-sec">Fill colour</div>
+    <div class="seg" data-fm>${[['page', 'Page colour'], ['pen', 'Pen colour'], ['custom', 'Custom']].map(([v, l]) => `<button data-fmv="${v}" class="${m === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="fill-sw" ${m === 'custom' ? '' : 'hidden'}>${FILL_SW.map(c => `<button class="sw${(S.shape.fcc || '').toLowerCase() === c ? ' on' : ''}" data-fc="${c}" style="background:${c}"></button>`).join('')}<label class="sw custom" title="Any colour"><input type="color" data-fcc value="${S.shape.fcc || '#ffffff'}"></label></div>
+    ${ppSlider('fo', 'Fill opacity', 0.05, 1, 0.05, fo, Math.round(fo * 100) + '%')}`;
+}
+function wireFillCtl(el, after) {
+  el.querySelectorAll('[data-fmv]').forEach(b => b.onclick = () => {
+    S.shape.fm = b.dataset.fmv; S.shape.fill = true;
+    if (S.shape.fm === 'page') S.shape.fo = 1; else if (S.shape.fm === 'pen' && (S.shape.fo ?? 1) > 0.6) S.shape.fo = 0.25;
+    const fo = el.querySelector('[data-k=fo]'); fo.value = S.shape.fo; fo.style.setProperty('--p', ((S.shape.fo - 0.05) / 0.95 * 100) + '%'); el.querySelector('[data-v=fo]').textContent = Math.round(S.shape.fo * 100) + '%';
+    el.querySelectorAll('[data-fmv]').forEach(x => x.classList.toggle('on', x === b)); el.querySelector('.fill-sw').hidden = S.shape.fm !== 'custom'; savePrefs(); after?.();
+  });
+  el.querySelectorAll('[data-fc]').forEach(b => b.onclick = () => { S.shape.fcc = b.dataset.fc; S.shape.fill = true; el.querySelectorAll('.fill-sw .sw').forEach(x => x.classList.toggle('on', x === b)); savePrefs(); after?.(); });
+  const cc = el.querySelector('[data-fcc]'); if (cc) cc.oninput = () => { S.shape.fcc = cc.value; S.shape.fill = true; savePrefs(); after?.(); };
+  el.querySelector('[data-k=fo]').oninput = e => { S.shape.fo = +e.target.value; e.target.style.setProperty('--p', ((S.shape.fo - 0.05) / 0.95 * 100) + '%'); el.querySelector('[data-v=fo]').textContent = Math.round(S.shape.fo * 100) + '%'; S.shape.fill = true; savePrefs(); after?.(); };
+}
+function openFillPopover(anchor) {
+  openPopover(anchor, `<div class="penpop">${ppHead('Shape fill')}${fillCtlHTML()}
+    <div class="btnrow"><button class="pbtn" data-nofill>${icon('filloff')}No fill (outline only)</button></div></div>`, el => {
+    wireFillCtl(el, () => { renderDock(); popAnchor = dock.querySelector('[data-act=qsfill]'); });
+    el.querySelector('[data-nofill]').onclick = () => { S.shape.fill = false; savePrefs(); closePopover(); renderDock(); toast('Shapes: outline only', 1000); };
   });
 }
 // tap a cover box (with the cover tool or the hand) to reveal what is under it; tap again to hide it
@@ -1669,12 +1705,11 @@ function openToolPopover(tool, anchor) {
     return;
   }
   if (tool === 'shape') {
-    const fo = S.shape.fo ?? 0.22;
     openPopover(anchor, `<div class="penpop">${ppHead('Shapes & arrows', S.shape.color)}
       <div class="shapegrid">${SHAPES.map(k => `<button data-k="${k}" class="${S.shape.kind === k ? 'on' : ''}" title="${SHAPE_NAMES[k]}">${icon('s_' + k)}</button>`).join('')}</div>
       ${ppSlider('w', 'Line width', 1, 24, 0.5, S.shape.size, S.shape.size)}
       <div class="pp-chips"><label class="pp-chip"><input type="checkbox" data-k="dash" ${S.shape.dash ? 'checked' : ''}><span>┄ Dashed</span></label><label class="pp-chip"><input type="checkbox" data-k="fill" ${S.shape.fill ? 'checked' : ''}><span>■ Filled</span></label></div>
-      <div data-forow ${S.shape.fill ? '' : 'hidden'}>${ppSlider('fo', 'Fill opacity', 0.05, 1, 0.05, fo, Math.round(fo * 100) + '%')}</div>
+      <div data-forow ${S.shape.fill ? '' : 'hidden'}>${fillCtlHTML()}</div>
       <div class="pp-sec">Colour</div>
       ${paletteHTML(S.shape.color)}
       <div class="pp-tips"><span><kbd>Shift</kbd> perfect squares, circles, 15° angles</span><span><kbd>Space</kbd> move while drawing</span></div></div>`, el => {
@@ -1683,7 +1718,7 @@ function openToolPopover(tool, anchor) {
       el.querySelector('[data-k=w]').oninput = e => { S.shape.size = +e.target.value; el.querySelector('[data-v=w]').textContent = e.target.value; back(); };
       el.querySelector('[data-k=dash]').onchange = e => { S.shape.dash = e.target.checked; savePrefs(); };
       el.querySelector('[data-k=fill]').onchange = e => { S.shape.fill = e.target.checked; el.querySelector('[data-forow]').hidden = !S.shape.fill; savePrefs(); };
-      el.querySelector('[data-k=fo]').oninput = e => { S.shape.fo = +e.target.value; el.querySelector('[data-v=fo]').textContent = Math.round(S.shape.fo * 100) + '%'; if (!S.shape.fill) { S.shape.fill = true; el.querySelector('[data-k=fill]').checked = true; } savePrefs(); };
+      wireFillCtl(el.querySelector('[data-forow]'), () => renderDock());
       el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { S.shape.color = b.dataset.c; el.querySelectorAll('.palette .sw').forEach(x => x.classList.toggle('on', x === b)); back(); });
       el.querySelector('[data-custom]').oninput = e => { S.shape.color = e.target.value; back(); };
     });
@@ -2203,6 +2238,7 @@ function renderHome(focusSearch) {
       <button class="hm-nav" data-a="pdf">${icon('file')}<span>Open PDF…</span></button>
       <button class="hm-nav" data-a="import">${icon('folder')}<span>Import notes…</span></button>
       <button class="hm-nav" data-a="restore">${icon('upload')}<span>Import backup file…</span></button>
+      ${CLOUD ? (CS.user ? `<button class="hm-nav" data-a="acct" title="Signed in as ${esc(CS.user.email)}">${icon('live')}<span>Sync on · ${esc(CS.user.email.split('@')[0])}</span></button>` : `<button class="hm-nav" data-a="acct">${icon('share')}<span>Sign in to sync</span></button>`) : ''}
       ${matchMedia('(display-mode: standalone)').matches ? '' : `<button class="hm-nav" data-a="install">${icon('download')}<span>Install as app</span></button>`}
       ${folderOK ? `<button class="hm-nav hm-folder" data-a="folder" title="Change notes folder">${icon('folder')}<span>${esc(FS.dir.name)}<small>All saved · change</small></span></button>` : ''}
       <div class="hm-help"><div class="q">?</div><b>Shortcuts & help</b><p>Every tool, key and what's new in Inkboard.</p><button data-a="help">Open help</button></div>
@@ -2233,6 +2269,7 @@ function renderHome(focusSearch) {
   const mkBoard = async () => { closeHome(); await openNotebook(newNotebook('Untitled board')); saveNow(); };
   on('board', mkBoard); on('board2', mkBoard); on('board3', mkBoard);
   on('help', openHelp);
+  on('acct', () => CS.user ? openSettings(home.querySelector('[data-a=acct]')) : openAccount());
   on('pdf', () => pickFile('#filePdf', f => { closeHome(); importPdf(f, false); }));
   on('restore', () => pickFile('#fileBackup', f => { closeHome(); importBackup(f); }));
   on('import', importNotesFolder);
@@ -2797,7 +2834,7 @@ $('#selBar').addEventListener('click', e => {
   else if (act === 'fill') {   // fill on/off for the selected shapes
     const page = curPage(), ids = new Set(its.filter(i => i.t === 'shape' && !i.cover && !/line|arrow|axes/.test(i.kind)).map(i => i.id)); if (!ids.size) return;
     const on = ![...ids].every(id => page.items.find(i => i.id === id)?.fill), before = page.items;
-    page.items = before.map(i => ids.has(i.id) ? { ...i, fill: on, fo: i.fo ?? S.shape.fo ?? 0.22 } : i); commit(page, before); invalidate('ink'); updateSelBar();
+    page.items = before.map(i => ids.has(i.id) ? { ...i, fill: on, ...(on ? { fo: S.shape.fo ?? 1, fc: fillColorFor(page) } : {}) } : i); commit(page, before); invalidate('ink'); updateSelBar();
   }
   else if (/^(row|col)[+-]$|^head$/.test(act) && its.length === 1 && its[0].t === 'table') tableEdit(its[0].id, act);
 });
