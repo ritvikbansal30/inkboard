@@ -767,3 +767,19 @@ kbd{background:#fff;color:#4b4566;border:1px solid rgba(90,80,150,.18);border-bo
 #calc .cl-mode{color:#5a4cc8!important}
 .pp-ib.danger{color:#d94848}
 #calc{background:#f7f5fc!important}
+/* cleaner colour + size groups in the dock */
+#dock .sw{width:20px;height:20px;margin:0 3px;box-shadow:inset 0 0 0 1px rgba(40,30,80,.14);transition:transform .12s}
+#dock .sw:hover{transform:scale(1.12)}
+#dock .sw.on{box-shadow:0 0 0 2px #fff,0 0 0 3.5px var(--accent)}
+#dock .sw.on::after{display:none}
+#dock .sw[data-color="#ffffff"],#dock .sw[data-color="#fff"]{box-shadow:inset 0 0 0 1px rgba(40,30,80,.22)}
+#dock .sw[data-color="#ffffff"].on{box-shadow:inset 0 0 0 1px rgba(40,30,80,.22),0 0 0 2px #fff,0 0 0 3.5px var(--accent)}
+#dock .sizes{gap:0;background:rgba(120,105,200,.07);border-radius:12px;padding:2px}
+#dock .size{width:28px;height:32px;border-radius:10px}
+#dock .size.on{background:#fff;box-shadow:0 1px 4px rgba(70,55,150,.18)}
+#dock .size i{background:#6e6987}#dock .size.on i{background:var(--accent2)}
+.qs-tog{width:18px;height:34px;border-radius:7px;display:grid;place-items:center;color:#8a86a0;flex:none;margin-left:-2px}
+.qs-tog:hover{background:rgba(120,105,200,.1);color:#2c2840}
+.qs-tog svg.i{width:14px;height:14px}
+#stage.t-cover{cursor:crosshair}
+.card .badge.cloud{background:rgba(133,118,230,.16);color:#5a4cc8}

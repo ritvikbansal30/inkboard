@@ -50,13 +50,13 @@ async function firebaseCloud(cfg) {
     signOut: () => A.signOut(auth),
 
     /* teacher */
-    async putMeta(nb, students, roles) {
+    async putMeta(nb, students, roles, extra = {}) {
       const u = this.user;
-      await F.setDoc(d('nbs', nb.id), { owner: u.uid, ownerName: u.name, ownerEmail: u.email, name: nb.name, students: students.map(lc), roles: roles || {}, order: nb.pages.map(p => p.id), sources: nb.sources || {}, updated: Date.now() });
+      await F.setDoc(d('nbs', nb.id), { owner: u.uid, ownerName: u.name, ownerEmail: u.email, name: nb.name, students: students.map(lc), roles: roles || {}, order: nb.pages.map(p => p.id), sources: nb.sources || {}, updated: Date.now(), ...extra });
     },
-    async putPage(nbId, p, i, vis = true) {
-      const s = JSON.stringify(p.items), meta = { ...pageDoc(p, i), vis }, ref = ['nbs', nbId, 'pages', p.id];
-      if (!vis) return F.setDoc(d(...ref), { ...meta, d: '', n: 0, v: Date.now() });     // hidden pages: no content leaves your computer
+    // hidden pages are stored too (for your own other devices); the rules only let students read pages with vis == true
+    async putPage(nbId, p, i, vis = true, extra = {}) {
+      const s = JSON.stringify(p.items), meta = { ...pageDoc(p, i), vis, ...extra }, ref = ['nbs', nbId, 'pages', p.id];
       if (s.length <= CHUNK) return F.setDoc(d(...ref), { ...meta, d: s, n: 0, v: Date.now() });
       const parts = []; for (let k = 0; k < s.length; k += CHUNK) parts.push(s.slice(k, k + CHUNK));
       await writeParts([...ref, 'chunks'], parts, 's');
@@ -71,13 +71,21 @@ async function firebaseCloud(cfg) {
       await writeParts(['blobs', key, 'parts'], parts, 'b');
       await F.setDoc(d('blobs', key), { n: parts.length }, { merge: true });
     },
+    /* your own notebooks on your other devices */
+    async listMine() {
+      const u = this.user; if (!u) return [];
+      const q = await F.getDocs(F.query(col('nbs'), F.where('owner', '==', u.uid)));
+      return q.docs.map(x => ({ id: x.id, ...x.data() }));
+    },
+    async getMeta(id) { const s = await F.getDoc(d('nbs', id)); return s.exists() ? { id, ...s.data() } : null; },
+    async delNb(id) { await F.deleteDoc(d('nbs', id)); },
     async unshare(nbId) { await F.updateDoc(d('nbs', nbId), { students: [] }); },
 
     /* student */
     async listShared() {
       const u = this.user; if (!u) return [];
       const q = await F.getDocs(F.query(col('nbs'), F.where('students', 'array-contains', u.email)));
-      return q.docs.map(x => ({ id: x.id, ...x.data() }));
+      return q.docs.map(x => ({ id: x.id, ...x.data() })).filter(m => m.owner !== u.uid);   // your own notebooks are not "shared with you"
     },
     watchNotebook: (id, cb, err) => F.onSnapshot(d('nbs', id), s => cb(s.exists() ? { id, ...s.data() } : null), err),
     watchPages(id, cb, err, owner) {
@@ -148,13 +156,16 @@ function mockCloud(email) {
     kind: 'mock', user,
     onAuth: cb => { cb(user); return () => {}; },
     signInGoogle: async () => { throw new Error('mock: use ?as=email'); }, sendEmailLink: async () => {}, signOut: async () => {},
-    async putMeta(nb, students, roles) { set('nb.' + nb.id, { owner: user.uid, ownerName: user.name, ownerEmail: user.email, name: nb.name, students: students.map(lc), roles: roles || {}, order: nb.pages.map(p => p.id), sources: nb.sources || {}, updated: Date.now() }); },
-    async putPage(nbId, p, i, vis = true) { const { items, base, others, ...meta } = p; set(`pg.${nbId}.${p.id}`, { ...JSON.parse(JSON.stringify(meta)), i, vis, items: vis ? items : [] }); },
+    async putMeta(nb, students, roles, extra = {}) { set('nb.' + nb.id, { owner: user.uid, ownerName: user.name, ownerEmail: user.email, name: nb.name, students: students.map(lc), roles: roles || {}, order: nb.pages.map(p => p.id), sources: nb.sources || {}, updated: Date.now(), ...extra }); },
+    async putPage(nbId, p, i, vis = true, extra = {}) { const { items, base, others, ...meta } = p; set(`pg.${nbId}.${p.id}`, { ...JSON.parse(JSON.stringify(meta)), i, vis, ...extra, items: JSON.parse(JSON.stringify(items)) }); },
+    async listMine() { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(K + 'nb.')) { const m = JSON.parse(localStorage.getItem(k)); if (m.owner === user.uid) out.push({ id: k.slice((K + 'nb.').length), ...m }); } } return out; },
+    async getMeta(id) { const m = get('nb.' + id); return m ? { id, ...m } : null; },
+    async delNb(id) { localStorage.removeItem(K + 'nb.' + id); bump('nb.' + id); },
     async delPage(nbId, pid) { localStorage.removeItem(`${K}pg.${nbId}.${pid}`); bump(`pg.${nbId}.${pid}`); },
     async hasBlob(key) { return !!get('blob.' + key); },
     async putBlob(nbId, key, blob) { set('blob.' + key, { nb: nbId, type: blob.type, data: await b64(blob) }); },
     async unshare(nbId) { const m = get('nb.' + nbId); if (m) set('nb.' + nbId, { ...m, students: [] }); },
-    async listShared() { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(K + 'nb.')) { const m = JSON.parse(localStorage.getItem(k)); if (m.students.includes(user.email)) out.push({ id: k.slice((K + 'nb.').length), ...m }); } } return out; },
+    async listShared() { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(K + 'nb.')) { const m = JSON.parse(localStorage.getItem(k)); if (m.students.includes(user.email) && m.owner !== user.uid) out.push({ id: k.slice((K + 'nb.').length), ...m }); } } return out; },
     watchNotebook: (id, cb) => watch(k => k === K + 'nb.' + id, () => { const m = get('nb.' + id); cb(m && (m.students.includes(user.email) || m.owner === user.uid) ? { id, ...m } : null); }),
     watchPages: (id, cb, err, owner) => watch(k => k.startsWith(`${K}pg.${id}.`), () => {
       const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(`${K}pg.${id}.`)) { const v = JSON.parse(localStorage.getItem(k)); if (owner || v.vis !== false) out.push({ id: k.slice(`${K}pg.${id}.`.length), ...v }); } }

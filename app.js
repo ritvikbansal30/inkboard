@@ -65,6 +65,7 @@ const IC = {
   colplus: '<rect x="3" y="3" width="11" height="18" rx="2"/><path d="M16.5 12h5M19 9.5v5"/>', colminus: '<rect x="3" y="3" width="11" height="18" rx="2"/><path d="M16.5 12h5"/>',
   header: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18" stroke-width="3"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  cover: '<rect x="3.5" y="6" width="17" height="12" rx="2" fill="currentColor" fill-opacity=".18"/><path d="M7 10h6M7 14h9" stroke-dasharray="2 2"/>',
   calc: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8 7h8M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 15.5h.01M12 15.5h.01M15.5 15.5h.01M8.5 18.5h.01M12 18.5h.01M15.5 18.5h.01"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
@@ -179,7 +180,7 @@ const S = {
   tablet: Object.assign({ curve: 'normal', min: 0.12, btn2: 'eraser', btn1: 'pan', snap: true, sizeRing: false, fingerDraw: false, scribble: true }, LS.get('tablet', {})),
   laserCfg: Object.assign({ mode: 'trail', color: '#ff2d2d', size: 1, fade: 3 }, LS.get('laser', {})),
   penBar: LS.get('penBar', 'pens'),
-  dockLocked: LS.get('dockLocked', true),
+  dockLocked: LS.get('dockLocked', true), qsOpen: LS.get('qsOpen', true), qsLast: LS.get('qsLast', 'line'),
   selMode: LS.get('selMode', 'lasso'), selPart: LS.get('selPart', LS.get('selTouch', false) ? 'touch' : 'cut'),
   tabletKeys: LS.get('tabletKeys', null) || DEFAULT_TKEYS.map(r => ({ ...r })),
   guide: null, laserStroke: 0, panCode: null,
@@ -229,6 +230,10 @@ function arrowOps(ops, st, x1, y1, x2, y2, both) {
   if (both) ops.push({ d: head(x1, y1, -ux, -uy), ...hs });
 }
 function shapeOps(s) {
+  if (s.cover) {   // cover box: solid, in the page colour; tapped open it shows only a faint dashed outline
+    const L = Math.min(s.x1, s.x2), R = Math.max(s.x1, s.x2), T = Math.min(s.y1, s.y2), B = Math.max(s.y1, s.y2), d = `M${r2(L)} ${r2(T)}H${r2(R)}V${r2(B)}H${r2(L)}Z`;
+    return s.open ? [{ d, stroke: '#8a86a0', width: 1.2, alpha: 0.7, dash: [5, 4] }] : [{ d, fill: s.color, fillAlpha: 1, stroke: s.color, width: 1, alpha: 1 }];
+  }
   const { x1, y1, x2, y2, size: w, color, opacity: a, dash, fill, kind } = s;
   const st = { stroke: color, width: w, alpha: a ?? 1, dash: dash ? [w * 2.6, w * 2.2] : null };
   const fx = fill ? { fill: color, fillAlpha: (s.fo ?? 0.22) * (a ?? 1) } : {};
@@ -604,7 +609,7 @@ function followScroll() {
 // Layers, bottom to top: page background → objects (images, shapes, symbols, tables) → highlighter (blended) → pen ink.
 // So a highlight drawn over a box or a picture shows on top of it, while handwriting stays crisp above highlights.
 const allItems = p => (p.base || p.others) ? [...(p.base || []), ...(p.others || []), ...p.items] : p.items;
-const UNDER = it => it.t === 'img' || it.t === 'shape' || it.t === 'sym' || it.t === 'table';
+const UNDER = it => it.t === 'img' || (it.t === 'shape' && !it.cover) || it.t === 'sym' || it.t === 'table';   // cover boxes sit above ink so they hide it
 function drawInk() {
   const p = curPage(), hl = X.hl, ink = X.ink, obj = X.obj; DARK = isDarkPage(p);
   for (const c of [obj, hl, ink]) { clearCtx(c); setView(c); c.save(); c.beginPath(); c.rect(0, 0, p.w, p.h); c.clip(); }
@@ -834,6 +839,10 @@ stage.addEventListener('pointerdown', e => {
     drag.straight = drag.item.hl && !!pr.straight;
     C.live.style.mixBlendMode = drag.item.hl ? C.hl.style.mixBlendMode : 'normal';
     if (S.sel.size) { S.sel.clear(); updateSelBar(); }
+  } else if (tool === 'cover') {
+    const pc = page.kind === 'pdf' ? '#ffffff' : pageBg(page).color;
+    drag = { mode: 'shape', follow: true, s: { t: 'shape', kind: 'rect', cover: true, x1: P.x, y1: P.y, x2: P.x, y2: P.y, color: pc, size: 1, opacity: 1 } };
+    if (S.sel.size) { S.sel.clear(); updateSelBar(); }
   } else if (tool === 'shape') {
     drag = { mode: 'shape', follow: true, s: { t: 'shape', kind: S.shape.kind, x1: P.x, y1: P.y, x2: P.x, y2: P.y, color: S.shape.color, size: r2(S.shape.size * penK()), opacity: 1, dash: S.shape.dash, fill: S.shape.fill, fo: S.shape.fo ?? 0.22 } };
     if (S.sel.size) { S.sel.clear(); updateSelBar(); }
@@ -951,6 +960,7 @@ const endDrag = e => {
   const d = drag; drag = null; const page = curPage();
   stage.classList.remove('panning');
   switch (d.mode) {
+    case 'pan': if (e && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 4) { const r = stage.getBoundingClientRect(), x = (e.clientX - r.left - S.view.x) / S.view.scale, y = (e.clientY - r.top - S.view.y) / S.view.scale; toggleCoverAt(page, x, y); } break;
     case 'tsel': textUp(); break;
     case 'ink': {
       clearTimeout(d.holdT);
@@ -963,6 +973,7 @@ const endDrag = e => {
     case 'shape': { clearTimeout(d.mt);
       const s = d.s, tiny = Math.abs(s.x2 - s.x1) < 3 / S.view.scale && Math.abs(s.y2 - s.y1) < 3 / S.view.scale, stamp = /tick|cross|star/.test(s.kind);
       if (tiny && stamp) { const z = 64 / S.view.scale; s.x1 -= z / 2; s.y1 -= z / 2; s.x2 = s.x1 + z; s.y2 = s.y1 + z; }
+      if (tiny && s.cover) { toggleCoverAt(page, s.x1, s.y1); break; }
       if (!tiny || stamp) { const before = page.items; page.items = [...before, { ...s, id: uid() }]; commit(page, before); invalidate('ink'); }
       break;
     }
@@ -1071,7 +1082,7 @@ function eraseAt(x, y) {
   for (const it of page.items) {
     if ((S.eraser.mode === 'hl' && !it.hl) || !itemHit(it, x, y, r)) { out.push(it); continue; }
     changed = true;
-    const src = S.eraser.mode === 'partial' && it.t === 'shape' && SPLITTABLE.test(it.kind) ? shapeToInk(it) : it;
+    const src = S.eraser.mode === 'partial' && it.t === 'shape' && !it.cover && SPLITTABLE.test(it.kind) ? shapeToInk(it) : it;
     if (S.eraser.mode === 'partial' && src.t === 'ink') {
       const dense = [];
       src.pts.forEach((p, i) => {
@@ -1103,7 +1114,7 @@ function lassoSelect(poly, add) {
   if (!add) S.sel.clear();
   const page = curPage(), before = page.items, out = []; let cut = false;
   for (const it of before) {
-    const splittable = S.selPart === 'cut' && (it.t === 'ink' || (it.t === 'shape' && SPLITTABLE.test(it.kind)));
+    const splittable = S.selPart === 'cut' && (it.t === 'ink' || (it.t === 'shape' && !it.cover && SPLITTABLE.test(it.kind)));
     if (splittable) {
       const src = it.t === 'shape' ? shapeToInk(it) : it, step = Math.max(1.5 / S.view.scale, src.size * 0.6), dense = [];
       src.pts.forEach((p, k) => { if (k) { const q = src.pts[k - 1], n = Math.floor(Math.hypot(p[0] - q[0], p[1] - q[1]) / step); for (let m = 1; m < n; m++) dense.push([r2(q[0] + (p[0] - q[0]) * m / n), r2(q[1] + (p[1] - q[1]) * m / n), q[2] + (p[2] - q[2]) * m / n]); } dense.push(p); });
@@ -1326,13 +1337,20 @@ function renderDock() {
     penButtons(t) +
     `<button class="addpen" data-act="addpen" title="Save a new pen">${icon('plus')}</button>` +
     '<div class="sep"></div>' +
-    [['line', 's_line', 'Straight line in your pen colour', false], ['arrow', 's_arrow', 'Arrow in your pen colour', false], ['darrowd', 's_darrowd', 'Dashed arrow in your pen colour', true], ['rect', 's_rect', 'Rectangle in your pen colour (Shift = square)', false], ['ellipse', 's_ellipse', 'Circle / ellipse in your pen colour (Shift = circle)', false], ['triangle', 's_triangle', 'Triangle in your pen colour', false]].map(([q, ic, tt, dash]) => `<button class="tool qs${t === 'shape' && S.shape.kind === (q === 'darrowd' ? 'arrow' : q) && !!S.shape.dash === dash ? ' on' : ''}" data-qs="${q}" title="${tt}" style="color:${lum(penColor()) > 0.85 ? '#8a86a0' : penColor()}">${icon(ic)}</button>`).join('') +
+    (() => {
+      const all = [['line', 's_line', 'Straight line in your pen colour', false], ['arrow', 's_arrow', 'Arrow in your pen colour', false], ['darrowd', 's_darrowd', 'Dashed arrow in your pen colour', true], ['rect', 's_rect', 'Rectangle in your pen colour (Shift = square)', false], ['ellipse', 's_ellipse', 'Circle / ellipse in your pen colour (Shift = circle)', false], ['triangle', 's_triangle', 'Triangle in your pen colour', false]];
+      const on = ([q, , , dash]) => t === 'shape' && S.shape.kind === (q === 'darrowd' ? 'arrow' : q) && !!S.shape.dash === dash;
+      const open = S.qsOpen !== false, last = all.find(on) || all.find(x => x[0] === S.qsLast) || all[0];
+      const col = lum(penColor()) > 0.85 ? '#8a86a0' : penColor();
+      const btn = x => `<button class="tool qs${on(x) ? ' on' : ''}" data-qs="${x[0]}" title="${x[2]}" style="color:${col}">${icon(x[1])}</button>`;
+      return (open ? all.map(btn).join('') : btn(last)) + `<button class="qs-tog" data-act="qstog" title="${open ? 'Fold the quick shapes' : 'Show all quick shapes'}">${icon(open ? 'left' : 'right')}</button>`;
+    })() +
     '<div class="sep"></div>' +
-    `<button class="tool${t === 'eraser' && S.eraser.mode !== 'partial' ? ' on' : ''}" data-er="stroke" title="Eraser: whole strokes (E) — click again for options">${icon('eraser')}<span class="caret"></span></button>` +
-    `<button class="tool${t === 'eraser' && S.eraser.mode === 'partial' ? ' on' : ''}" data-er="partial" title="Precise eraser: erase part of a stroke or shape (Shift+E)">${icon('eraserp')}</button>` +
+    `<button class="tool${t === 'eraser' ? ' on' : ''}" data-er="any" title="Eraser (E) — click again for whole-stroke / precise (Shift+E)">${icon(S.eraser.mode === 'partial' ? 'eraserp' : 'eraser')}<span class="caret"></span></button>` +
     b('shape', 's_' + S.shape.kind, 'Shapes & arrows (A/R/O/I) — click again for options', '<span class="caret"></span>') +
     `<button class="tool${t === 'sym' ? ' on' : ''}" data-act="phys" title="Shapes & physics library (K)">${icon('atom')}</button>` +
     b('text', 'text', 'Text (T)') +
+    b('cover', 'cover', 'Cover box (J): hide an answer under a box in the page colour. Tap a box to reveal it, tap again to hide') +
     `<button class="tool${S.guide ? ' on' : ''}" data-act="guide" title="Ruler & protractor (G)">${icon('ruler')}<span class="caret"></span></button>` +
     `<button class="tool${typeof timerEl !== 'undefined' && !timerEl.hidden ? ' on' : ''}" data-act="timer" title="Class timer">${icon('timer')}</button>` +
     `<button class="tool${typeof calcEl !== 'undefined' && !calcEl.hidden ? ' on' : ''}" data-act="calc" title="Scientific calculator (C)">${icon('calc')}</button>` +
@@ -1411,7 +1429,7 @@ window.addEventListener('pointerup', e => {
 dock.addEventListener('click', e => {
   if (suppressDockClick) return;
   const el = e.target.closest('button'); if (!el) return;
-  if (el.dataset.er) { if (S.tool === 'eraser' && (S.eraser.mode === 'partial') === (el.dataset.er === 'partial')) return openToolPopover('eraser', el); S.eraser.mode = el.dataset.er; savePrefs(); return setTool('eraser'); }
+  if (el.dataset.er) { if (S.tool === 'eraser') return openToolPopover('eraser', el); return setTool('eraser'); }
   if (el.dataset.tool) {
     const tl = el.dataset.tool;
     if (S.tool === tl && ['eraser', 'shape', 'text', 'laser', 'select'].includes(tl)) return openToolPopover(tl, el);
@@ -1430,6 +1448,7 @@ dock.addEventListener('click', e => {
   else if (el.dataset.act === 'phys') toggleLib();
   else if (el.dataset.act === 'timer') toggleTimer();
   else if (el.dataset.act === 'calc') toggleCalc();
+  else if (el.dataset.act === 'qstog') { S.qsOpen = !S.qsOpen; LS.set('qsOpen', S.qsOpen); renderDock(); }
   else if (el.dataset.act === 'lock') { S.dockLocked = !S.dockLocked; LS.set('dockLocked', S.dockLocked); renderDock(); toast(S.dockLocked ? 'Dock locked' : 'Dock unlocked: drag pens and colours to rearrange', 1600); }
   else if (el.dataset.act === 'undo') undo(); else if (el.dataset.act === 'redo') redo();
 });
@@ -1460,13 +1479,27 @@ function openSettings(anchor) {
       <label class="toggle" style="margin:10px 2px 2px"><input type="checkbox" data-feel ${HAP.feel ? 'checked' : ''}> Paper feel: light ticks while writing</label>
       <div class="note">Short buzzes when a shape snaps, a scribble erases, the page turns or you switch tools.</div>`
     : `<div class="note">Vibration works on Android tablets such as the OnePlus Pad.</div>`;
+  const acct = !CLOUD ? '' : CS.user
+    ? `<div class="lbl">Sync across devices</div><label class="pp-switch"><span><b>Sync my notebooks</b><small>${esc(CS.user.email)} · same account on Mac and tablet</small></span><input type="checkbox" data-sync ${SYNC ? 'checked' : ''}><i></i></label>
+       <div class="menu" style="margin:4px -6px 0"><button data-out>${icon('x')}Sign out</button></div>`
+    : `<div class="lbl">Sync across devices</div><div class="menu" style="margin:0 -6px"><button data-in>${icon('share')}Sign in to sync…</button></div>`;
   openPopover(anchor, `<h4>Settings</h4>
     <div class="menu" style="margin:0 -6px 4px"><button data-tab>${icon('pen')}Pen & tablet settings…</button></div>
-    ${hp}`, el => {
+    ${acct}${hp}`, el => {
+    el.querySelector('[data-in]')?.addEventListener('click', () => { closePopover(); openAccount(); });
+    el.querySelector('[data-out]')?.addEventListener('click', async () => { closePopover(); await CLOUD.signOut(); toast('Signed out', 1200); });
+    el.querySelector('[data-sync]')?.addEventListener('change', e => { SYNC = e.target.checked; LS.set('sync', SYNC); if (SYNC) { watchOwn(S.nb); cloudSoon(true); syncAll(); toast('Syncing your notebooks', 1500); } else { watchOwn(null); toast('Sync off: notebooks stay on this device', 2000); } });
     el.querySelector('[data-tab]').onclick = () => { closePopover(); openTablet(); };
     el.querySelectorAll('[data-hl] button').forEach(b => b.onclick = () => { HAP.level = b.dataset.v; saveHaptics(); el.querySelectorAll('[data-hl] button').forEach(x => x.classList.toggle('on', x === b)); haptic('snap'); });
     const f = el.querySelector('[data-feel]'); if (f) f.onchange = () => { HAP.feel = f.checked; saveHaptics(); };
   });
+}
+// tap a cover box (with the cover tool or the hand) to reveal what is under it; tap again to hide it
+function coverAt(page, x, y) { for (let i = page.items.length - 1; i >= 0; i--) { const o = page.items[i]; if (o.cover && x >= Math.min(o.x1, o.x2) && x <= Math.max(o.x1, o.x2) && y >= Math.min(o.y1, o.y2) && y <= Math.max(o.y1, o.y2)) return o; } return null; }
+function toggleCoverAt(page, x, y) {
+  const o = coverAt(page, x, y); if (!o) return false;
+  const before = page.items; page.items = before.map(q => q === o ? { ...q, open: !q.open } : q); commit(page, before); invalidate('ink'); haptic('tick');
+  return true;
 }
 function setTool(t) {
   if (t !== S.tool) haptic('tick');
@@ -1484,6 +1517,7 @@ function selectPreset(id) {
 }
 function penColor() { return (S.presets.find(p => p.id === S.lastPen && p.kind === 'pen') || S.presets.find(p => p.kind === 'pen') || {}).color || '#111111'; }
 function quickShape(q) {
+  S.qsLast = q; LS.set('qsLast', q);
   const [kind, dash] = q === 'darrowd' ? ['arrow', true] : [q, false], pen = S.presets.find(p => p.id === S.lastPen && p.kind === 'pen');
   Object.assign(S.shape, { kind, dash, color: penColor(), size: Math.max(2, (pen?.size || 2) * 1.15) }); savePrefs(); setTool('shape');
 }
@@ -2035,6 +2069,7 @@ async function openLibrary() {
 }
 async function deleteNotebook(id) {
   const nb = await DB.get('notebooks', id);
+  if (CLOUD?.user && (!nb || !nb.shared)) await CLOUD.delNb(id).catch(() => {});
   if (nb?.file && await fsPerm(false)) { try { await FS.dir.removeEntry(nb.file, { recursive: true }); } catch {} }
   if (nb) {
     const keys = new Set(Object.values(nb.sources || {}).map(s => s.blob));
@@ -2048,7 +2083,7 @@ function openHelp() {
   const K = [['Pen presets', '1 – 9'], ['Last pen / highlighter', 'P / H'], ['Eraser', 'E'], ['Select / lasso', 'V'], ['Text', 'T'], ['Laser pointer', 'L'],
     ['Arrow / Rectangle', 'A / R'], ['Ellipse / Line', 'O / I'], ['Pan', 'Space + drag'], ['Zoom', 'Cmd +/− · pinch'], ['Fit page', 'Cmd 0'], ['Next / previous page', '→ ← · PgDn PgUp'],
     ['New blank page', 'B'], ['Undo / Redo', 'Cmd Z / Cmd ⇧ Z'], ['Copy / Paste / Duplicate', 'Cmd C / V / D'], ['Delete selection', 'Delete'],
-    ['Select all', 'Cmd A'], ['Pen size − / +', '[ / ]'], ['Present (full screen)', 'F'], ['Ruler on/off', 'G'], ['Scribble-to-erase on/off', 'W'], ['Calculator', 'C'], ['Shapes & physics library', 'K'], ['Radial menu', 'Q'], ['Bookmark page', 'M'], ['Notebooks', 'Cmd O'], ['Snap to shape', 'Hold pen still'], ['Straight / square', 'Shift']];
+    ['Select all', 'Cmd A'], ['Pen size − / +', '[ / ]'], ['Present (full screen)', 'F'], ['Ruler on/off', 'G'], ['Scribble-to-erase on/off', 'W'], ['Calculator', 'C'], ['Shapes & physics library', 'K'], ['Radial menu', 'Q'], ['Bookmark page', 'M'], ['Notebooks', 'Cmd O'], ['Snap to shape', 'Hold pen still'], ['Cover box (hide an answer)', 'J'], ['Straight / square', 'Shift']];
   card.innerHTML = `<h2>Shortcuts</h2><div class="sub">Pen side button = eraser. Click the active pen again to edit it, right-click a pen to edit any pen.</div><div class="keys">${K.map(([a, b]) => `<div><span>${a}</span><span>${b.split(' · ').map(x => `<kbd>${x}</kbd>`).join(' ')}</span></div>`).join('')}</div>`;
   card.insertAdjacentHTML('beforeend', `<h2 style="margin-top:26px">Pen tablet lines up wrong?</h2>
     <div class="sub">A Deco tablet maps its whole surface to the whole screen, so the board only matches when the board fills the screen.</div>
@@ -2091,6 +2126,7 @@ async function loadHome() {
   HS.metas = await DB.all('meta');
   HS.perm = FS.dir ? await FS.dir.queryPermission({ mode: 'readwrite' }).catch(() => 'denied') : 'none';
   HS.disk = HS.perm === 'granted' ? await scanFolder() : [];
+  HS.cloud = CLOUD?.user && SYNC ? await Promise.race([CLOUD.listMine().catch(() => []), new Promise(r => setTimeout(() => r(HS.cloud || []), 6000))]) : [];
 }
 function homeEntries() {
   const map = new Map(HS.metas.map(m => [m.id, { ...m }]));
@@ -2099,10 +2135,17 @@ function homeEntries() {
     if (!e) map.set(d.id, { ...d, diskOnly: true });
     else { e.dir = d.dir; e.dirName = d.dirName; if ((d.updated || 0) > (e.updated || 0) + 1000) e.newer = true; }
   }
+  for (const c of HS.cloud || []) {
+    const e = map.get(c.id), at = c.at || c.updated || 0;
+    if (!e) map.set(c.id, { id: c.id, name: c.name, updated: at, pages: (c.order || []).length, kind: c.kind || 'board', cover: c.cover || null, cloudOnly: true });
+    else if (c.dev !== DEV && at > (e.updated || 0) + 2000) e.cloudNewer = true;
+  }
   return [...map.values()];
 }
 function cardBadges(m) {
   const b = [`<span class="badge ${m.kind === 'pdf' ? 'pdf' : ''}">${m.kind === 'pdf' ? 'PDF' : 'Board'}</span>`];
+  if (m.cloudOnly) b.push('<span class="badge cloud">From your other device</span>');
+  else if (m.cloudNewer) b.push('<span class="badge cloud">Updated on other device</span>');
   if (m.diskOnly) b.push('<span class="badge disk">In folder</span>');
   else if (m.newer) b.push('<span class="badge disk">Newer in folder</span>');
   else if (FS.dir && (!m.savedAt || (m.updated || 0) > m.savedAt)) b.push('<span class="badge warn">Unsaved</span>');
@@ -2194,6 +2237,7 @@ function renderHome(focusSearch) {
   home.querySelectorAll('.card').forEach(c => {
     const id = c.dataset.id, m = all.find(x => x.id === id);
     const open = async () => {
+      if (m.cloudOnly) return pullNotebook(id);
       if (m.diskOnly || m.newer) return openFromDisk(m.dir, m.dirName);
       const nb = await DB.get('notebooks', id); closeHome(); if (nb && nb.id !== S.nb?.id) openNotebook(nb);
     };
@@ -3070,7 +3114,7 @@ const canCommentUI = () => !!S.nb && (S.nb.shared ? CS.role !== 'viewer' : !!S.n
 
 initCloud().then(c => {
   CLOUD = c; updateCloudUI(); if (!c) return;
-  c.onAuth(u => { CS.user = u; updateCloudUI(); if (!home.hidden) renderHome(); openSharedFromLink(); if (S.nb && !S.nb.shared) { watchThreads(); watchClassLayers(); if (S.nb.cloud) cloudSoon(true); } });
+  c.onAuth(u => { CS.user = u; updateCloudUI(); if (!home.hidden) loadHome().then(() => renderHome()); openSharedFromLink(); if (S.nb && !S.nb.shared) { watchThreads(); watchClassLayers(); watchOwn(u ? S.nb : null); cloudSoon(true); } if (u) setTimeout(syncAll, 2500); });
 });
 function updateCloudUI() {
   const nb = S.nb, student = !!nb?.shared, role = student ? CS.role : null;
@@ -3092,36 +3136,121 @@ function updateCloudUI() {
   decorateThumbs(); placeChip(); if (CS.panel) renderPanel();
 }
 
-/* ---------- teacher: push changes ---------- */
+/* ---------- push changes: live sharing with students, and your own notebooks to your other devices ---------- */
+const DEV = LS.get('dev', null) || (() => { const d = 'd' + Math.random().toString(36).slice(2, 10); LS.set('dev', d); return d; })();
+let SYNC = LS.get('sync', true);
+const syncable = nb => !!(CLOUD && CS.user && nb && !nb.shared && (SYNC || nb.cloud?.students?.length));
+const untouched = nb => !nb.cloud?.at && nb.pages.length === 1 && !nb.pages[0].items.length && nb.pages[0].kind !== 'pdf';   // empty new boards stay off the cloud until used
+const pageSig = (nb, p, i) => `${p.v || 0}|${pageVisible(nb, p, i)}|${i}|${p.w}|${p.h}|${JSON.stringify(p.bg || '')}|${p.rot || 0}|${p.ocr?.length || 0}`;
+const metaSigOf = nb => JSON.stringify([nb.name, nb.pages.map(p => p.id), nb.cloud?.students || [], nb.cloud?.roles || {}, nb.cloud?.pages || 'all', nb.cloud?.vis || {}, nb.cloud?.upto || 0, nb.cloud?.auto ?? true, Object.keys(nb.sources || {})]);
 function cloudSoon(now) {
-  if (!S.nb?.cloud?.students?.length || S.nb.shared || !CLOUD || !CS.user) return;
-  clearTimeout(CS.t); CS.t = setTimeout(cloudPush, now ? 0 : 450);
+  if (!syncable(S.nb)) return;
+  clearTimeout(CS.t); CS.t = setTimeout(cloudPush, now ? 0 : S.nb.cloud?.students?.length ? 450 : 1500);
 }
 async function cloudPush() {
   if (CS.busy) return cloudSoon();
-  const nb = S.nb; if (!nb?.cloud?.students?.length || !CLOUD?.user || nb.shared) return;
+  const nb = S.nb; if (!syncable(nb) || untouched(nb)) return;
   CS.busy = true;
-  try {
-    const keys = nbKeys(nb);
-    for (const k of keys) if (!CS.blobsUp.has(k)) {
-      if (!(await CLOUD.hasBlob(k))) { const b = await DB.get('blobs', k); if (b) { $('#saveState').textContent = 'Uploading for students…'; await CLOUD.putBlob(nb.id, k, b); } }
-      CS.blobsUp.add(k);
-    }
-    const sig = JSON.stringify([nb.name, nb.pages.map(p => p.id), nb.cloud.students, nb.cloud.roles, Object.keys(nb.sources || {})]);
-    if (sig !== CS.metaSig) {
-      await CLOUD.putMeta(nb, nb.cloud.students, nb.cloud.roles || {});
-      const ids = new Set(nb.pages.map(p => p.id)); for (const id of CS.order) if (!ids.has(id)) await CLOUD.delPage(nb.id, id).catch(() => {});
-      CS.metaSig = sig; CS.order = nb.pages.map(p => p.id);
-    }
-    nb.cloud.pv ||= {};
-    for (let i = 0; i < nb.pages.length; i++) {
-      const p = nb.pages[i], vis = pageVisible(nb, p, i), ps = `${vis ? p.v || 0 : 'hidden'}|${i}|${p.w}|${p.h}|${JSON.stringify(p.bg || '')}`;
-      if (nb.cloud.pv[p.id] === ps) continue;
-      await CLOUD.putPage(nb.id, p, i, vis); nb.cloud.pv[p.id] = ps;
-    }
-    nb.cloud.at = Date.now(); $('#saveState').textContent = 'Live · synced';
-  } catch (e) { console.error(e); toast('Sharing sync failed: ' + e.message, 3000); }
+  try { if (await pushNotebook(nb)) saveSoon(); if (!CS.ownOk && S.nb === nb) { CS.ownFor = null; watchOwn(nb); } /* first upload: (re)start listening */ $('#saveState').textContent = nb.cloud.students?.length ? 'Live · synced' : 'Synced'; }
+  catch (e) { console.error(e); toast('Sync failed: ' + e.message, 3000); }
   CS.busy = false;
+}
+// Upload what changed in one notebook. Returns true when something was sent.
+async function pushNotebook(nb, quiet) {
+  const c = nb.cloud ||= { students: [] }; let sent = false;
+  for (const k of nbKeys(nb)) if (!CS.blobsUp.has(k)) {
+    if (!(await CLOUD.hasBlob(k))) { const b = await DB.get('blobs', k); if (b) { if (!quiet) $('#saveState').textContent = 'Uploading files…'; await CLOUD.putBlob(nb.id, k, b); } }
+    CS.blobsUp.add(k);
+  }
+  const sig = metaSigOf(nb);
+  if (sig !== c.metaSig) {
+    const m = nb === S.nb ? null : await DB.get('meta', nb.id).catch(() => null);
+    c.metaAt = Date.now();
+    await CLOUD.putMeta(nb, c.students || [], c.roles || {}, { dev: DEV, at: c.metaAt, kind: nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: (nb === S.nb ? coverImage() : m?.cover) || null, created: nb.created || Date.now(),
+      share: { pages: c.pages || 'all', vis: c.vis || {}, upto: c.upto || 1, auto: c.auto ?? true } });
+    const ids = new Set(nb.pages.map(p => p.id)); for (const id of c.order || []) if (!ids.has(id)) await CLOUD.delPage(nb.id, id).catch(() => {});
+    c.metaSig = sig; c.order = nb.pages.map(p => p.id); sent = true;
+  }
+  c.pv ||= {};
+  for (let i = 0; i < nb.pages.length; i++) {
+    const p = nb.pages[i], ps = pageSig(nb, p, i);
+    if (c.pv[p.id] === ps) continue;
+    p.mt = Date.now();
+    await CLOUD.putPage(nb.id, p, i, pageVisible(nb, p, i), { dev: DEV }); c.pv[p.id] = ps; sent = true;
+  }
+  c.at = Date.now();
+  return sent;
+}
+// after signing in: send every notebook on this device that changed since it was last synced
+async function syncAll() {
+  if (!CLOUD?.user || !SYNC || CS.syncingAll) return; CS.syncingAll = true;
+  try {
+    for (const m of await DB.all('meta')) {
+      if (!CLOUD?.user || !SYNC) break;
+      if (S.nb?.id === m.id) { cloudSoon(true); continue; }
+      const nb = await DB.get('notebooks', m.id).catch(() => null); if (!nb || nb.shared || untouched(nb)) continue;
+      if (nb.cloud?.at && (nb.updated || 0) <= nb.cloud.at) continue;
+      try { await pushNotebook(nb, true); await DB.put('notebooks', nb); } catch (e) { console.warn('sync', m.name, e); }
+    }
+  } finally { CS.syncingAll = false; }
+}
+// your own notebook, open here and changed on another device: bring those changes in
+function watchOwn(nb) {
+  const key = nb && syncable(nb) ? nb.id : null; if (CS.ownFor === key) return;
+  CS.ownUnsub?.(); CS.ownUnsub = null; CS.ownFor = key; CS.ownMeta = null; CS.ownPages = null; if (!key) return;
+  CS.ownOk = false;
+  const u1 = CLOUD.watchNotebook(nb.id, m => { CS.ownOk = !!m; CS.ownMeta = m; applyOwn(nb); }, () => { CS.ownOk = false; });
+  const u2 = CLOUD.watchPages(nb.id, list => { CS.ownPages = list; applyOwn(nb); }, () => { CS.ownOk = false; }, true);
+  CS.ownUnsub = () => { u1?.(); u2?.(); };
+}
+const remotePage = r => { const { i: _i, vis: _v, dev: _d, d: _dd, n: _n, ...p } = r; return p; };
+async function applyOwn(nb) {
+  if (S.nb !== nb || !CS.ownPages) return;
+  if (drag || S.editingText) { clearTimeout(CS.ownT); CS.ownT = setTimeout(() => applyOwn(nb), 700); return; }
+  const m = CS.ownMeta, byId = new Map(CS.ownPages.map(r => [r.id, r])), c = nb.cloud ||= { students: [] };
+  let changed = false, reorder = false;
+  for (const p of nb.pages) {
+    const r = byId.get(p.id); if (!r || r.dev === DEV || (r.mt || 0) <= (p.mt || 0)) continue;
+    for (const it of r.items) if (it.t === 'img') await ensureBlob(it.key);
+    if (r.bg?.image) await ensureBlob(r.bg.image);
+    const rp = remotePage(r), v = (p.v || 0) + 1; Object.assign(p, rp, { v }); pdfCache.delete(pdfKey(p)); thumbPdf.delete(pdfKey(p)); thumbDirty(p); changed = true;
+  }
+  const missing = m ? (m.order || []).some(id => !byId.has(id) && !nb.pages.some(p => p.id === id)) : false;   // new pages still on their way: wait for them
+  if (m && !missing && m.dev !== DEV && (m.at || 0) > (c.metaAt || 0)) {
+    for (const k of Object.values(m.sources || {}).map(x => x.blob)) await ensureBlob(k);
+    const have = new Map(nb.pages.map(p => [p.id, p]));
+    const pages = (m.order || []).map(id => have.get(id) || (byId.get(id) && remotePage(byId.get(id)))).filter(Boolean);
+    for (const p of pages) if (!have.has(p.id)) for (const it of p.items) if (it.t === 'img') await ensureBlob(it.key);
+    if (pages.length) { reorder = pages.length !== nb.pages.length || pages.some((p, i) => p !== nb.pages[i]); nb.pages = pages; }
+    nb.name = m.name; nb.sources = m.sources || {}; $('#nbName').value = nb.name;
+    Object.assign(c, { students: m.students || [], roles: m.roles || {}, ...(m.share || {}), metaAt: m.at }); c.metaSig = metaSigOf(nb); c.order = nb.pages.map(p => p.id); changed = true;
+  }
+  if (!changed) return;
+  c.pv ||= {}; nb.pages.forEach((p, i) => { c.pv[p.id] = pageSig(nb, p, i); });   // what came in doesn't go back out
+  if (reorder) { const cur = curPage()?.id; buildThumbs(); selectPage(Math.max(0, nb.pages.findIndex(p => p.id === cur))); }
+  invalidate('bg', 'ink'); updatePageUI(); updateCloudUI(); saveSoon();
+  $('#saveState').textContent = 'Updated from your other device';
+}
+// open one of your notebooks that is only in the cloud (made on another device)
+async function pullNotebook(id) {
+  if (!CLOUD?.user) return;
+  toast('Downloading notebook…', 2000);
+  try {
+    const m = await CLOUD.getMeta(id); if (!m) return toast('That notebook is no longer in your cloud', 2500);
+    const list = await new Promise((res, rej) => { let u = null; u = CLOUD.watchPages(id, l => { res(l); setTimeout(() => u?.(), 0); }, rej, true); });
+    const byId = new Map(list.map(r => [r.id, r]));
+    for (const k of Object.values(m.sources || {}).map(x => x.blob)) await ensureBlob(k);
+    const pages = (m.order || list.map(r => r.id)).filter(pid => byId.has(pid)).map(pid => remotePage(byId.get(pid)));
+    for (const p of pages) { if (p.bg?.image) await ensureBlob(p.bg.image); for (const it of p.items) if (it.t === 'img') await ensureBlob(it.key); }
+    const nb = { id, name: m.name, created: m.created || Date.now(), updated: m.at || Date.now(), sources: m.sources || {}, pages: pages.length ? pages : [blankPage()], lastPage: 0,
+      cloud: { students: m.students || [], roles: m.roles || {}, ...(m.share || {}), metaAt: m.at || 0 } };
+    nb.cloud.metaSig = metaSigOf(nb); nb.cloud.order = nb.pages.map(p => p.id); nb.cloud.pv = {}; nb.pages.forEach((p, i) => { nb.cloud.pv[p.id] = pageSig(nb, p, i); }); nb.cloud.at = Date.now();
+    closeHome(); await openNotebook(nb); await saveNow();
+  } catch (e) { console.error(e); toast('Could not download: ' + e.message, 3500); }
+}
+function openAccount() {
+  if (!CLOUD) { card.innerHTML = `<h2>Sync across devices</h2><div class="sub">Syncing needs the one-time Firebase setup in <b>CLOUD-SETUP.md</b>.</div><div class="btnrow"><button class="pbtn" data-x>Close</button></div>`; modal.hidden = false; card.querySelector('[data-x]').onclick = closeModal; return; }
+  if (!CS.user) { card.innerHTML = `<h2>Sync across devices</h2>${signInBlock('Sign in with the same Google account on your Mac and your tablet. Your notebooks then appear on both and stay in sync.')}`; modal.hidden = false; wireSignIn(card, closeModal); return; }
 }
 
 /* ---------- sign in ---------- */
@@ -3199,7 +3328,7 @@ function openShare() {
       if (inp.value.trim()) add();
       for (const e of Object.keys(roles)) if (!list.includes(e)) delete roles[e];
       if (card.querySelector('[data-upto]')) upto = num('[data-upto]', upto);
-      nb.cloud = { ...(nb.cloud || {}), students: list.slice(), roles, pages: mode, vis, upto, auto }; CS.metaSig = ''; markSave(); closeModal();
+      nb.cloud = { ...(nb.cloud || {}), students: list.slice(), roles, pages: mode, vis, upto, auto, metaSig: '' }; markSave(); closeModal();
       toast(list.length ? `Sharing with ${list.length} student${list.length > 1 ? 's' : ''}…` : 'Saved', 1600);
       await cloudPush(); updateCloudUI(); watchThreads(); watchClassLayers(); if (list.length) toast('Shared · your changes now sync live', 2000);
     };
@@ -3231,8 +3360,8 @@ function cloudOnOpen(nb) {
   if (CS.tFor !== key) { CS.tUnsub?.(); CS.tUnsub = null; CS.tFor = null; CS.threads = []; CS.seenT = null; }
   if (CS.sFor !== key) { CS.sUnsub?.(); CS.sUnsub = null; CS.sFor = null; }
   if (!nb.shared) { CS.unsubs.forEach(f => f()); CS.unsubs = []; for (const p of nb.pages) delete p.others; }
-  CS.metaSig = ''; CS.order = nb.cloud ? nb.pages.map(p => p.id) : [];
   updateCloudUI(); placePins(); if (!nb.shared) { watchThreads(); watchClassLayers(); }
+  if (CLOUD) { watchOwn(nb.shared ? null : nb); if (!nb.shared && CS.user) cloudSoon(true); }
 }
 // editors' class writing → page.others (shown to everyone, owned by the student who wrote it)
 function watchClassLayers() {
@@ -3308,6 +3437,12 @@ async function openShared(id) {
   };
   CS.unsubs.push(CLOUD.watchNotebook(id, async m => {
     if (!m) { toast("You don't have access to these notes (ask your teacher to add your email).", 4000); if (S.nb?.shared?.id === id) openHome(); return; }
+    if (m.owner === CS.user.uid) {   // it's your own notebook (opened from its link or on another device): open it as the teacher
+      CS.unsubs.forEach(f => f()); CS.unsubs = [];
+      const local = await DB.get('notebooks', id).catch(() => null);
+      if (local) { closeHome(); await openNotebook(local); } else await pullNotebook(id);
+      return;
+    }
     const role = m.roles?.[CS.user.email] || 'commenter', firstMeta = !meta;
     if (CS.role && CS.role !== role && !firstMeta) toast(`Your access changed to ${roleName(role)}`, 2500);
     CS.role = role; meta = m;
@@ -3742,6 +3877,7 @@ window.addEventListener('keydown', e => {
     case 'k': toggleLib(); break;
     case 'x': setTool('textsel'); break;
     case 'q': openRadial(lastClient.x, lastClient.y); break;
+    case 'j': setTool('cover'); break;
     case 'm': toggleMark(); break;
     case 'b': addBlankPage(S.pageIdx, { bg: curPage().kind === 'blank' && curPage().bg ? curPage().bg : S.defaultBg }); break;
     case 'f': togglePresent(); break;
