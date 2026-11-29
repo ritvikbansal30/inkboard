@@ -442,7 +442,7 @@ const ensurePdfDebounced = debounce((p, s) => ensurePdf(p, s), 160);
 
 /* ================= stage & rendering ================= */
 const stage = $('#stage');
-const C = { bg: $('#bgC'), hl: $('#hlC'), ink: $('#inkC'), live: $('#liveC') };
+const C = { bg: $('#bgC'), obj: $('#objC'), hl: $('#hlC'), ink: $('#inkC'), live: $('#liveC') };
 const X = Object.fromEntries(Object.entries(C).map(([k, c]) => [k, c.getContext('2d')]));
 function resizeCanvases() {
   const w = stage.clientWidth, h = stage.clientHeight, d = DPR();
@@ -588,15 +588,18 @@ function followScroll() {
   }
 }
 
+// Layers, bottom to top: page background → objects (images, shapes, symbols, tables) → highlighter (blended) → pen ink.
+// So a highlight drawn over a box or a picture shows on top of it, while handwriting stays crisp above highlights.
+const UNDER = it => it.t === 'img' || it.t === 'shape' || it.t === 'sym' || it.t === 'table';
 function drawInk() {
-  const p = curPage(), hl = X.hl, ink = X.ink; DARK = isDarkPage(p);
-  for (const c of [hl, ink]) { clearCtx(c); setView(c); c.save(); c.beginPath(); c.rect(0, 0, p.w, p.h); c.clip(); }
+  const p = curPage(), hl = X.hl, ink = X.ink, obj = X.obj; DARK = isDarkPage(p);
+  for (const c of [obj, hl, ink]) { clearCtx(c); setView(c); c.save(); c.beginPath(); c.rect(0, 0, p.w, p.h); c.clip(); }
   const v = S.view, st = stage, vx0 = -v.x / v.scale, vy0 = -v.y / v.scale, vx1 = vx0 + st.clientWidth / v.scale, vy1 = vy0 + st.clientHeight / v.scale;
   const items = p.items;
   const vis = it => { const b = itemBBox(it); return !(b.x > vx1 || b.y > vy1 || b.x + b.w < vx0 || b.y + b.h < vy0) && it.id !== S.hiddenId; };
-  for (const it of items) if (it.t === 'img' && vis(it)) drawItem(ink, it);
-  for (const it of items) if (it.t !== 'img' && vis(it)) drawItem(it.hl ? hl : ink, it);
-  hl.restore(); ink.restore();
+  for (const it of items) if (it.t === 'img' && vis(it)) drawItem(obj, it);
+  for (const it of items) if (it.t !== 'img' && vis(it)) drawItem(it.hl ? hl : UNDER(it) ? obj : ink, it);
+  obj.restore(); hl.restore(); ink.restore();
 }
 function drawLive() {
   DARK = isDarkPage(curPage());
@@ -1828,7 +1831,7 @@ async function exportPdf(onlyAnnotated) {
         pg.drawImage(png, { x: 0, y: 0, width: p.w, height: p.h });
       }
       DARK = isDarkPage(p);
-      const order = [...p.items.filter(i => i.t === 'img'), ...p.items.filter(i => i.t !== 'img' && i.hl), ...p.items.filter(i => i.t !== 'img' && !i.hl)];
+      const order = [...p.items.filter(i => i.t === 'img'), ...p.items.filter(i => i.t !== 'img' && !i.hl && UNDER(i)), ...p.items.filter(i => i.hl), ...p.items.filter(i => !i.hl && !UNDER(i))];
       const exportItem = async it => {
         if (it.t === 'img') { const im = await embedImg(it.key); if (im) pg.drawImage(im, { x: ox + it.x * s, y: oy - (it.y + it.h) * s, width: it.w * s, height: it.h * s }); return; }
         if (it.t === 'text') {
