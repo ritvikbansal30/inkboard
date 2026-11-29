@@ -611,7 +611,18 @@ function followScroll() {
 // Layers, bottom to top: page background → objects (images, shapes, symbols, tables) → highlighter (blended) → pen ink.
 // So a highlight drawn over a box or a picture shows on top of it, while handwriting stays crisp above highlights.
 const allItems = p => (p.base || p.others) ? [...(p.base || []), ...(p.others || []), ...p.items] : p.items;
-const UNDER = it => it.t === 'img' || (it.t === 'shape' && !it.cover) || it.t === 'sym' || it.t === 'table';   // cover boxes sit above ink so they hide it
+// Layers: pictures, diagrams and tables sit under the writing. Shapes and writing stack in the order you drew them,
+// so a filled shape hides what was written before it, and what you write afterwards sits on top.
+const UNDER = it => it.t === 'img' || it.t === 'sym' || it.t === 'table';
+// highlights normally go on their own layer (blended into the page); one drawn over an earlier filled shape joins the stack so it shows on top of the shape
+function lateHighlights(items) {
+  const late = new Set(), boxes = [];
+  for (const it of items) {
+    if (it.t === 'shape' && (it.fill || it.cover)) boxes.push(itemBBox(it));
+    else if (it.hl && boxes.length) { const b = itemBBox(it); if (boxes.some(q => b.x < q.x + q.w && b.x + b.w > q.x && b.y < q.y + q.h && b.y + b.h > q.y)) late.add(it); }
+  }
+  return late;
+}
 function drawInk() {
   const p = curPage(), hl = X.hl, ink = X.ink, obj = X.obj; DARK = isDarkPage(p);
   for (const c of [obj, hl, ink]) { clearCtx(c); setView(c); c.save(); c.beginPath(); c.rect(0, 0, p.w, p.h); c.clip(); }
@@ -619,7 +630,11 @@ function drawInk() {
   const items = allItems(p);
   const vis = it => { const b = itemBBox(it); return !(b.x > vx1 || b.y > vy1 || b.x + b.w < vx0 || b.y + b.h < vy0) && it.id !== S.hiddenId; };
   for (const it of items) if (it.t === 'img' && vis(it)) drawItem(obj, it);
-  for (const it of items) if (it.t !== 'img' && vis(it)) drawItem(it.hl ? hl : UNDER(it) ? obj : ink, it);
+  const late = lateHighlights(items);
+  for (const it of items) if (it.t !== 'img' && vis(it)) {
+    if (late.has(it)) { ink.globalCompositeOperation = DARK ? 'screen' : 'multiply'; drawItem(ink, it); ink.globalCompositeOperation = 'source-over'; }
+    else drawItem(it.hl ? hl : UNDER(it) ? obj : ink, it);
+  }
   obj.restore(); hl.restore(); ink.restore();
 }
 function drawLive() {
@@ -1459,7 +1474,12 @@ dock.addEventListener('click', e => {
   else if (el.dataset.act === 'phys') toggleLib();
   else if (el.dataset.act === 'timer') toggleTimer();
   else if (el.dataset.act === 'calc') toggleCalc();
-  else if (el.dataset.act === 'qsfill') { if (S.shape.fill) return openFillPopover(el); S.shape.fill = true; savePrefs(); renderDock(); toast('Shapes: filled · tap again for fill colour & opacity', 1600); }
+  else if (el.dataset.act === 'qsfill') {
+    const wasShape = S.tool === 'shape';
+    if (!wasShape) quickShape(['rect', 'ellipse', 'triangle', 'diamond'].includes(S.qsLast) ? S.qsLast : 'rect');   // nothing chosen yet: a filled rectangle
+    if (S.shape.fill && wasShape) return openFillPopover(dock.querySelector('[data-act=qsfill]'));
+    S.shape.fill = true; savePrefs(); renderDock(); toast(wasShape ? 'Shapes: filled · tap again for fill colour & opacity' : 'Filled rectangle · tap again for fill colour & opacity', 1600);
+  }
   else if (el.dataset.act === 'qstog') { S.qsOpen = !S.qsOpen; LS.set('qsOpen', S.qsOpen); renderDock(); }
   else if (el.dataset.act === 'lock') { S.dockLocked = !S.dockLocked; LS.set('dockLocked', S.dockLocked); renderDock(); toast(S.dockLocked ? 'Dock locked' : 'Dock unlocked: drag pens and colours to rearrange', 1600); }
   else if (el.dataset.act === 'undo') undo(); else if (el.dataset.act === 'redo') redo();
@@ -2058,7 +2078,7 @@ async function exportPdf(onlyAnnotated, range) {
         pg.drawImage(png, { x: 0, y: 0, width: p.w, height: p.h });
       }
       DARK = isDarkPage(p);
-      const AI = allItems(p), order = [...AI.filter(i => i.t === 'img'), ...AI.filter(i => i.t !== 'img' && !i.hl && UNDER(i)), ...AI.filter(i => i.hl), ...AI.filter(i => !i.hl && !UNDER(i))];
+      const AI = allItems(p), late = lateHighlights(AI), order = [...AI.filter(i => i.t === 'img'), ...AI.filter(i => i.t !== 'img' && !i.hl && UNDER(i)), ...AI.filter(i => i.hl && !late.has(i)), ...AI.filter(i => (!i.hl && !UNDER(i)) || late.has(i))];
       const exportItem = async it => {
         if (it.t === 'img') { const im = await embedImg(it.key); if (im) pg.drawImage(im, { x: ox + it.x * s, y: oy - (it.y + it.h) * s, width: it.w * s, height: it.h * s }); return; }
         if (it.t === 'text') {
@@ -3015,7 +3035,7 @@ function scribbleErase(page, it) {
   const bx0 = x0 - r, by0 = y0 - r, bx1 = x1 + r, by1 = y1 + r;
   const hit = new Set(); let crosses = 0;
   for (const o of page.items) {
-    if (o.t === 'img' || o.t === 'table' || o.id === it.id) continue;
+    if (o.t !== 'ink' || o.id === it.id) continue;   // scribbling only removes handwriting, never shapes, text, pictures or tables
     const b = itemBBox(o); if (b.x > bx1 || b.y > by1 || b.x + b.w < bx0 || b.y + b.h < by0) continue;
     const polys = itemPolys(o), c = polys.reduce((n, P) => n + crossCount(rs, P), 0);
     const touched = c > 0 || rs.some(p => itemHit(o, p[0], p[1], r)); if (!touched) continue;
