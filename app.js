@@ -506,7 +506,8 @@ function drawBg() {
     else { ctx.fillStyle = '#9aa1ad'; ctx.font = `${16 / S.view.scale}px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText('Rendering…', p.w / 2, p.h / 2); ctx.textAlign = 'left'; }
     if (!c) ensurePdf(p, want); else if (c.scale < Math.min(want, maxScale(p)) * 0.9) ensurePdfDebounced(p, want);
   } else drawBoardBg(ctx, p, 1 / S.view.scale);
-  for (const n of visibleNeighbours()) drawNeighbour(ctx, n);
+  const vis = visibleNeighbours(); for (const n of vis) drawNeighbour(ctx, n);
+  if (nbCache.size > vis.length + 2) for (const key of nbCache.keys()) if (!vis.some(n => n.p === key)) nbCache.delete(key);
   C.hl.style.mixBlendMode = isDarkPage(p) ? 'screen' : 'multiply';
 }
 /* continuous scroll: pages above/below the current one, drawn read-only on the bg layer */
@@ -525,19 +526,32 @@ function visibleNeighbours() {
   for (let j = S.pageIdx - 1; j >= 0 && j >= S.pageIdx - 8; j--) { const n = pageOffset(j); if (n.oy + n.p.h * n.f < top) break; out.push(n); }
   return out;
 }
+// Neighbouring pages are drawn once into a cached bitmap and then just blitted while you scroll and pan,
+// instead of re-drawing every stroke of every visible page on each frame.
+const nbCache = new Map();
+function neighbourBitmap(p, k) {          // k = device pixels per page unit
+  k = Math.min(k, 4096 / p.w, 4096 / p.h);
+  const pdf = p.kind === 'pdf' ? pdfCache.get(pdfKey(p)) || null : null, c = nbCache.get(p);
+  if (c && c.items === p.items && c.pdf === pdf && c.bg === p.bg && c.dbg === S.defaultBg && Math.abs(c.k - k) / k < 0.12) return c.cv;
+  const cv = c?.cv || document.createElement('canvas'), W = Math.max(1, Math.ceil(p.w * k)), H = Math.max(1, Math.ceil(p.h * k));
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const x = cv.getContext('2d'); x.setTransform(k, 0, 0, k, 0, 0);
+  x.fillStyle = p.kind === 'pdf' ? '#fff' : pageBg(p).color; x.fillRect(0, 0, p.w, p.h);
+  if (pdf) x.drawImage(pdf.canvas, 0, 0, p.w, p.h); else if (p.kind !== 'pdf') drawBoardBg(x, p, DPR() / k);
+  const dark = DARK; DARK = isDarkPage(p);
+  for (const it of p.items) if (it.t === 'img') drawItem(x, it);
+  for (const it of p.items) if (it.t !== 'img') { if (it.hl) { x.save(); x.globalCompositeOperation = DARK ? 'screen' : 'multiply'; drawItem(x, it); x.restore(); } else drawItem(x, it); }
+  DARK = dark;
+  nbCache.set(p, { cv, k, items: p.items, pdf, bg: p.bg, dbg: S.defaultBg });
+  return cv;
+}
 function drawNeighbour(ctx, n) {
   const p = n.p, sc = S.view.scale * n.f;
   ctx.save(); ctx.translate(n.ox, n.oy); ctx.scale(n.f, n.f);
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 28 * DPR(); ctx.shadowOffsetY = 6 * DPR();
-  ctx.fillStyle = p.kind === 'pdf' ? '#fff' : pageBg(p).color; ctx.fillRect(0, 0, p.w, p.h); ctx.restore();
-  if (p.kind === 'pdf') {
-    const c = pdfCache.get(pdfKey(p)); if (c) ctx.drawImage(c.canvas, 0, 0, p.w, p.h);
-    if (!c || c.scale < Math.min(sc * DPR(), maxScale(p)) * 0.9) setTimeout(() => ensurePdf(p, sc * DPR()), 120);
-  } else drawBoardBg(ctx, p, 1 / sc);
-  ctx.beginPath(); ctx.rect(0, 0, p.w, p.h); ctx.clip();
-  DARK = isDarkPage(p);
-  for (const it of p.items) if (it.t === 'img') drawItem(ctx, it);
-  for (const it of p.items) if (it.t !== 'img') { if (it.hl) { ctx.save(); ctx.globalCompositeOperation = DARK ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.restore(); } else drawItem(ctx, it); }
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, p.w, p.h); ctx.restore();
+  if (p.kind === 'pdf') { const c = pdfCache.get(pdfKey(p)); if (!c || c.scale < Math.min(sc * DPR(), maxScale(p)) * 0.9) setTimeout(() => ensurePdf(p, sc * DPR()), 120); }
+  ctx.drawImage(neighbourBitmap(p, sc * DPR()), 0, 0, p.w, p.h);
   ctx.restore();
 }
 function neighbourAt(x, y) {
@@ -1277,7 +1291,7 @@ function renderDock() {
     `<div class="sizes">${sz.vals.map((v, i) => `<button class="size${Math.abs(sz.cur - v) < 0.01 ? ' on' : ''}" data-size="${v}" title="Size ${v}"><i style="width:${4 + i * 5}px;height:${4 + i * 5}px"></i></button>`).join('')}</div>` +
     '<div class="sep"></div>' +
     `<button class="tool" data-act="undo" title="Undo (Cmd+Z)">${icon('undo')}</button><button class="tool" data-act="redo" title="Redo (Cmd+Shift+Z)">${icon('redo')}</button>` +
-    `<button class="tool lockbtn${S.dockLocked ? ' on' : ''}" data-act="lock" title="${S.dockLocked ? 'Dock locked: always visible, pens can’t be dragged by accident. Click to unlock' : 'Dock unlocked: drag pens/colours to rearrange; hides in full screen. Click to lock'}">${icon(S.dockLocked ? 'lock' : 'unlock')}</button>`;
+    `<button class="tool lockbtn${S.dockLocked ? ' on' : ''}" data-act="lock" title="${S.dockLocked ? 'Dock locked: always visible. Hold a pen or colour for a moment, then drag to rearrange. Click to unlock' : 'Dock unlocked: drag pens/colours straight away; hides in full screen. Click to lock'}">${icon(S.dockLocked ? 'lock' : 'unlock')}</button>`;
   MAG.centres = null; MAG.els = null; fitDock(); dock.classList.toggle('locked', S.dockLocked); document.body.classList.toggle('dock-free', !S.dockLocked);
   stage.className = 't-' + t; updateCursor();
 }
@@ -1294,34 +1308,40 @@ function fitDock() {
 window.addEventListener('resize', () => fitDock());
 function dockMagItems() { return [...dock.querySelectorAll(':scope > button, .sizes > .size')]; }
 function dockMagReset() { if (!MAG.els) return; for (const el of MAG.els) { el.style.transform = ''; el.style.marginLeft = el.style.marginRight = ''; } MAG.els = null; MAG.centres = null; dock.classList.remove('mag'); }
+let magRAF = 0, magX = 0;
 dock.addEventListener('pointermove', e => {
-  if (e.pointerType === 'touch' || dockDrag?.started) return;
+  if (e.pointerType === 'touch' || dockDrag?.started || dockDrag?.lifted) return;
+  magX = e.clientX; if (!magRAF) magRAF = requestAnimationFrame(() => { magRAF = 0; dockMagnify(magX); });
+});
+function dockMagnify(x) {
   if (!MAG.centres) {
     dockMagReset(); MAG.els = dockMagItems();
     if (!dock.classList.contains('fit')) { MAG.els = null; return; }     // dock is scrolling (touch / tiny screen): no zoom
     MAG.centres = MAG.els.map(el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; });
     MAG.w = MAG.els.map(el => el.offsetWidth); dock.classList.add('mag');
   }
-  const R = 130, x = e.clientX;
+  const R = 130;
   MAG.els.forEach((el, i) => {
     const k = Math.max(0, 1 - Math.abs(x - MAG.centres[i]) / R), sm = k * k * (3 - 2 * k), s = 1 + 0.6 * sm;
     el.style.transform = s > 1.001 ? `translateY(${-(s - 1) * 16}px) scale(${s})` : '';
     const m = (s - 1) * MAG.w[i] / 2 + 'px'; el.style.marginLeft = el.style.marginRight = s > 1.001 ? m : '';
   });
-});
-dock.addEventListener('pointerleave', dockMagReset);
+}
+dock.addEventListener('pointerleave', () => { cancelAnimationFrame(magRAF); magRAF = 0; dockMagReset(); });
 /* drag pens and colour swatches to rearrange them */
 let dockDrag = null, suppressDockClick = false;
+// Unlocked dock: just drag. Locked dock: press and hold a pen or colour for a moment, then drag it.
 dock.addEventListener('pointerdown', e => {
-  if (S.dockLocked) return;
   const el = e.target.closest('[data-preset], .sw[data-color]'); if (!el || (e.button !== 0 && e.pointerType === 'mouse')) return;
-  dockDrag = { el, kind: el.dataset.preset ? 'preset' : 'color', id: el.dataset.preset || el.dataset.color, sx: e.clientX, sy: e.clientY, pid: e.pointerId, started: false, idx: null };
+  const d = dockDrag = { el, kind: el.dataset.preset ? 'preset' : 'color', id: el.dataset.preset || el.dataset.color, sx: e.clientX, sy: e.clientY, pid: e.pointerId, started: false, idx: null, armed: !S.dockLocked };
+  if (!d.armed) d.t = setTimeout(() => { if (dockDrag !== d) return; d.armed = true; d.lifted = true; dockMagReset(); el.classList.add('lifted'); navigator.vibrate?.(12); }, 380);
 });
 window.addEventListener('pointermove', e => {
   const d = dockDrag; if (!d || e.pointerId !== d.pid) return;
   if (!d.started) {
     if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 8) return;
-    d.started = true; d.ghost = d.el.cloneNode(true); d.ghost.classList.add('dock-ghost'); document.body.appendChild(d.ghost); d.el.classList.add('dragging');
+    if (!d.armed) { clearTimeout(d.t); dockDrag = null; return; }       // locked and moved before the hold: not a drag
+    dockMagReset(); d.started = true; d.ghost = d.el.cloneNode(true); d.ghost.classList.add('dock-ghost'); d.ghost.style.transform = ''; d.ghost.style.margin = '0'; document.body.appendChild(d.ghost); d.el.classList.add('dragging');
   }
   d.ghost.style.left = e.clientX - d.el.offsetWidth / 2 + 'px'; d.ghost.style.top = e.clientY - d.el.offsetHeight / 2 + 'px';
   const items = [...dock.querySelectorAll(d.kind === 'preset' ? '[data-preset]' : '.sw[data-color]')];
@@ -1329,8 +1349,8 @@ window.addEventListener('pointermove', e => {
   d.idx = idx; items.forEach((it, i) => { it.classList.toggle('drop-before', i === idx); it.classList.toggle('drop-after', idx === items.length && i === items.length - 1); });
 });
 window.addEventListener('pointerup', e => {
-  const d = dockDrag; if (!d || e.pointerId !== d.pid) return; dockDrag = null;
-  if (!d.started) return;
+  const d = dockDrag; if (!d || e.pointerId !== d.pid) return; dockDrag = null; clearTimeout(d.t);
+  if (!d.started) { if (d.lifted) { d.el.classList.remove('lifted'); suppressDockClick = true; setTimeout(() => { suppressDockClick = false; }, 0); toast('Now drag it to a new spot', 1200); } return; }
   d.ghost.remove(); suppressDockClick = true; setTimeout(() => { suppressDockClick = false; }, 0);
   const list = d.kind === 'preset' ? S.presets : S.quick, from = list.findIndex(x => (d.kind === 'preset' ? x.id : x) === d.id);
   if (from >= 0 && d.idx != null) { const [m] = list.splice(from, 1); list.splice(d.idx > from ? d.idx - 1 : d.idx, 0, m); savePrefs(); toast('New order saved', 900); }

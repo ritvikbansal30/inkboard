@@ -439,3 +439,9 @@ kbd{font:600 10px/1 ui-monospace,Menlo,monospace;background:#22262d;border:1px s
 #popover .toggle input[type=checkbox]::before{content:"";position:absolute;top:2.5px;left:2.5px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
 #popover .toggle input[type=checkbox]:checked{background:var(--accent)}
 #popover .toggle input[type=checkbox]:checked::before{transform:translateX(13px)}
+#dock .lifted{transform:translateY(-8px) scale(1.15)!important;filter:drop-shadow(0 6px 10px rgba(0,0,0,.45));transition:transform .15s}
+/* performance: no live blur behind panels that sit over the drawing canvas (blur re-renders on every stroke frame) */
+#dock{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(30,33,40,.97)!important}
+#topbar{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:#16181d!important}
+#calc,#timer,#zoomCtl,#selBar,#updBar,#lib,#radial{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+#calc{background:#181b21!important}
