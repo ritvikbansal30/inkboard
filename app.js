@@ -1722,11 +1722,11 @@ function renderDock() {
       const col = lum(penColor()) > 0.85 ? '#8a86a0' : penColor();
       const btn = x => `<button class="tool qs${on(x) ? ' on' : ''}" data-qs="${x[0]}" title="${x[2]}" style="color:${col}">${icon(x[1])}</button>`;
       const fillBtn = `<button class="tool qs-fill${S.shape.fill ? ' on' : ''}" data-act="qsfill" title="${S.shape.fill ? 'Shapes are filled: tap for fill colour, opacity or no fill' : 'Shapes are outlines: tap to fill them'}"${S.shape.fill ? ` style="--fc:${S.shape.fm === 'pen' ? S.shape.color : S.shape.fm === 'custom' ? (S.shape.fcc || '#fff') : '#ffffff'}"` : ''}>${icon(S.shape.fill ? 'fillon' : 'filloff')}</button>`;
-      return (open ? all.map(btn).join('') : btn(last)) + fillBtn + `<button class="qs-tog" data-act="qstog" title="${open ? 'Fold the quick shapes' : 'Show all quick shapes'}">${icon(open ? 'left' : 'right')}</button>`;
+      const more = `<button class="tool qs-more${t === 'shape' && !all.some(on) ? ' on' : ''}" data-tool="shape" title="More shapes, arrows and shape options (A/R/O/I)">${icon('dots')}</button>`;
+      return (open ? all.map(btn).join('') : btn(last)) + fillBtn + more + `<button class="qs-tog" data-act="qstog" title="${open ? 'Fold the quick shapes' : 'Show all quick shapes'}">${icon(open ? 'left' : 'right')}</button>`;
     })() +
     '<div class="sep"></div>' +
     `<button class="tool${t === 'eraser' ? ' on' : ''}" data-er="any" title="Eraser (E) — click again for whole-stroke / precise (Shift+E)">${icon(S.eraser.mode === 'partial' ? 'eraserp' : 'eraser')}<span class="caret"></span></button>` +
-    b('shape', 's_' + S.shape.kind, 'Shapes & arrows (A/R/O/I) — click again for options', '<span class="caret"></span>') +
     `<button class="tool${t === 'sym' ? ' on' : ''}" data-act="phys" title="Shapes & physics library (K)">${icon('atom')}</button>` +
     b('text', 'text', 'Text (T)') +
     b('cover', 'cover', 'Cover box (J): hide an answer under a box in the page colour. Tap a box to reveal it, tap again to hide') +
@@ -1965,6 +1965,7 @@ function setTool(t) { queueMicrotask(renderTextBar);
   if (PHONE && t !== 'hand' && t !== 'laser') return;   // the phone is for viewing
   if (t !== S.tool) haptic('tick');
   if (S.editingText) finishText();
+  if (t === 'textsel' && S.tool !== 'textsel') { const p = curPage(); toast(p && (p.kind === 'pdf' || p.ocr) ? 'Drag across the text to select it, or tap a word · then copy, highlight or underline' : 'Select text works on PDF pages. This page has none: use the Text tool (T) to edit typed text', 3200); }
   S.tool = t; if (t === 'textsel') loadChars(curPage()); else if (TS) { TS = null; hideTextBar(); invalidate('live'); }
   if (t !== 'select' && S.sel.size) { S.sel.clear(); updateSelBar(); }
   renderDock(); invalidate('live');
@@ -4258,7 +4259,11 @@ function textDown(P, e) {
   drag = { mode: 'tsel' }; invalidate('live');
 }
 function textMove(P) { if (!TS) return; const i = nearestChar(TS.chars, P); if (i < 0) return; TS.a = Math.min(TS.anchor, i); TS.b = Math.max(TS.anchor, i); invalidate('live'); }
-function textUp() { if (!TS) return; TS.dragging = false; if (TS.b > TS.a) showTextBar(); else invalidate('live'); }   // a plain click selects nothing (double-click selects a word)
+function textUp() {
+  if (!TS) return; TS.dragging = false;
+  if (TS.b === TS.a && TS.anchor != null && /\w/.test(TS.chars[TS.a]?.c || '')) { const ch = TS.chars; let a = TS.a, b = TS.a; while (a > 0 && /\w/.test(ch[a - 1].c)) a--; while (b < ch.length - 1 && /\w/.test(ch[b + 1].c)) b++; TS.a = a; TS.b = b; TS.word = true; }   // a tap on a word selects it
+  if (TS.b > TS.a || TS.word) { invalidate('live'); showTextBar(); } else invalidate('live');
+}   // a plain click selects nothing (double-click selects a word)
 const selectedText = () => TS ? TS.chars.slice(TS.a, TS.b + 1).map(c => c.c).join('').replace(/[ \t]+\n/g, '\n').trim() : '';
 function drawTextSel(ctx) {
   if (TS && TS.pid === curPage()?.id && (TS.b > TS.a || TS.word)) { ctx.fillStyle = 'rgba(30,110,255,.28)'; for (const r of charRects(TS.chars, TS.a, TS.b)) ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); }
