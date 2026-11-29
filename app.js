@@ -238,7 +238,7 @@ function shapeOps(s) {
   }
   const { x1, y1, x2, y2, size: w, color, opacity: a, dash, fill, kind } = s;
   const st = { stroke: color, width: w, alpha: a ?? 1, dash: dash ? [w * 2.6, w * 2.2] : null };
-  const fx = fill ? { fill: s.fc || color, fillAlpha: (s.fo ?? 0.22) * (a ?? 1) } : {};
+  const fx = fill ? { fill: s.fc || color, fillAlpha: (s.fo ?? 0.22) * (a ?? 1), ...(s.ns ? { stroke: null } : {}) } : {};
   const ops = [];
   const L = Math.min(x1, x2), R = Math.max(x1, x2), T = Math.min(y1, y2), B = Math.max(y1, y2);
   switch (kind) {
@@ -846,7 +846,7 @@ stage.addEventListener('pointerdown', e => {
     drag = { mode: 'shape', follow: true, s: { t: 'shape', kind: 'rect', cover: true, x1: P.x, y1: P.y, x2: P.x, y2: P.y, color: pc, size: 1, opacity: 1 } };
     if (S.sel.size) { S.sel.clear(); updateSelBar(); }
   } else if (tool === 'shape') {
-    drag = { mode: 'shape', follow: true, s: { t: 'shape', kind: S.shape.kind, x1: P.x, y1: P.y, x2: P.x, y2: P.y, color: S.shape.color, size: r2(S.shape.size * penK()), opacity: 1, dash: S.shape.dash, fill: S.shape.fill, fo: S.shape.fo ?? 1, fc: S.shape.fill ? fillColorFor(page) : undefined } };
+    drag = { mode: 'shape', follow: true, s: { t: 'shape', kind: S.shape.kind, x1: P.x, y1: P.y, x2: P.x, y2: P.y, color: S.shape.color, size: r2(S.shape.size * penK()), opacity: 1, dash: S.shape.dash, fill: S.shape.fill, fo: S.shape.fo ?? 1, fc: S.shape.fill ? fillColorFor(page) : undefined, ns: S.shape.fill && S.shape.ns ? 1 : undefined } };
     if (S.sel.size) { S.sel.clear(); updateSelBar(); }
   } else if (tool === 'eraser') {
     drag = { mode: 'erase', before: page.items, last: P };
@@ -1516,7 +1516,8 @@ function fillCtlHTML() {
   return `<div class="pp-sec">Fill colour</div>
     <div class="seg" data-fm>${[['page', 'Page colour'], ['pen', 'Pen colour'], ['custom', 'Custom']].map(([v, l]) => `<button data-fmv="${v}" class="${m === v ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="fill-sw" ${m === 'custom' ? '' : 'hidden'}>${FILL_SW.map(c => `<button class="sw${(S.shape.fcc || '').toLowerCase() === c ? ' on' : ''}" data-fc="${c}" style="background:${c}"></button>`).join('')}<label class="sw custom" title="Any colour"><input type="color" data-fcc value="${S.shape.fcc || '#ffffff'}"></label></div>
-    ${ppSlider('fo', 'Fill opacity', 0.05, 1, 0.05, fo, Math.round(fo * 100) + '%')}`;
+    ${ppSlider('fo', 'Fill opacity', 0.05, 1, 0.05, fo, Math.round(fo * 100) + '%')}
+    <label class="pp-switch" style="margin-top:8px"><span><b>Outline</b><small>Border line around filled shapes</small></span><input type="checkbox" data-outl ${S.shape.ns ? '' : 'checked'}><i></i></label>`;
 }
 function wireFillCtl(el, after) {
   el.querySelectorAll('[data-fmv]').forEach(b => b.onclick = () => {
@@ -1524,16 +1525,29 @@ function wireFillCtl(el, after) {
     if (S.shape.fm === 'page') S.shape.fo = 1; else if (S.shape.fm === 'pen' && (S.shape.fo ?? 1) > 0.6) S.shape.fo = 0.25;
     const fo = el.querySelector('[data-k=fo]'); fo.value = S.shape.fo; fo.style.setProperty('--p', ((S.shape.fo - 0.05) / 0.95 * 100) + '%'); el.querySelector('[data-v=fo]').textContent = Math.round(S.shape.fo * 100) + '%';
     el.querySelectorAll('[data-fmv]').forEach(x => x.classList.toggle('on', x === b)); el.querySelector('.fill-sw').hidden = S.shape.fm !== 'custom'; savePrefs(); after?.();
+    applyFillToSel({ fc: fillColorFor(curPage()), fo: S.shape.fo });
   });
-  el.querySelectorAll('[data-fc]').forEach(b => b.onclick = () => { S.shape.fcc = b.dataset.fc; S.shape.fill = true; el.querySelectorAll('.fill-sw .sw').forEach(x => x.classList.toggle('on', x === b)); savePrefs(); after?.(); });
-  const cc = el.querySelector('[data-fcc]'); if (cc) cc.oninput = () => { S.shape.fcc = cc.value; S.shape.fill = true; savePrefs(); after?.(); };
+  el.querySelectorAll('[data-fc]').forEach(b => b.onclick = () => { S.shape.fcc = b.dataset.fc; S.shape.fill = true; el.querySelectorAll('.fill-sw .sw').forEach(x => x.classList.toggle('on', x === b)); savePrefs(); after?.(); applyFillToSel({ fc: b.dataset.fc }); });
+  const ol = el.querySelector('[data-outl]'); if (ol) ol.onchange = () => { S.shape.ns = !ol.checked; S.shape.fill = true; savePrefs(); after?.(); applyFillToSel({ ns: S.shape.ns ? 1 : undefined }); };
+  const cc = el.querySelector('[data-fcc]'); if (cc) { cc.oninput = () => { S.shape.fcc = cc.value; S.shape.fill = true; savePrefs(); after?.(); }; cc.onchange = () => applyFillToSel({ fc: cc.value }); }
   el.querySelector('[data-k=fo]').oninput = e => { S.shape.fo = +e.target.value; e.target.style.setProperty('--p', ((S.shape.fo - 0.05) / 0.95 * 100) + '%'); el.querySelector('[data-v=fo]').textContent = Math.round(S.shape.fo * 100) + '%'; S.shape.fill = true; savePrefs(); after?.(); };
+  el.querySelector('[data-k=fo]').onchange = () => applyFillToSel({ fo: S.shape.fo });
+}
+// while shapes are selected, the fill controls change them too
+function applyFillToSel(patch) {
+  if (!S.sel.size) return; const page = curPage(), before = page.items;
+  const ok = i => S.sel.has(i.id) && i.t === 'shape' && !i.cover && !/line|arrow|axes|tick|cross/.test(i.kind);
+  if (!before.some(ok)) return;
+  page.items = before.map(i => ok(i) ? { ...i, fill: true, ...patch } : i); commit(page, before); invalidate('ink');
 }
 function openFillPopover(anchor) {
   openPopover(anchor, `<div class="penpop">${ppHead('Shape fill')}${fillCtlHTML()}
     <div class="btnrow"><button class="pbtn" data-nofill>${icon('filloff')}No fill (outline only)</button></div></div>`, el => {
     wireFillCtl(el, () => { renderDock(); popAnchor = dock.querySelector('[data-act=qsfill]'); });
-    el.querySelector('[data-nofill]').onclick = () => { S.shape.fill = false; savePrefs(); closePopover(); renderDock(); toast('Shapes: outline only', 1000); };
+    el.querySelector('[data-nofill]').onclick = () => {
+      if (S.sel.size) { applyFillToSel({ fill: false }); closePopover(); updateSelBar(); return; }
+      S.shape.fill = false; savePrefs(); closePopover(); renderDock(); toast('Shapes: outline only', 1000);
+    };
   });
 }
 // tap a cover box (with the cover tool or the hand) to reveal what is under it; tap again to hide it
@@ -2834,6 +2848,7 @@ $('#selBar').addEventListener('click', e => {
   else if (act === 'fill') {   // fill on/off for the selected shapes
     const page = curPage(), ids = new Set(its.filter(i => i.t === 'shape' && !i.cover && !/line|arrow|axes/.test(i.kind)).map(i => i.id)); if (!ids.size) return;
     const on = ![...ids].every(id => page.items.find(i => i.id === id)?.fill), before = page.items;
+    if (!on) return openFillPopover(e.target.closest('button'));   // already filled: colour, opacity, outline or no fill
     page.items = before.map(i => ids.has(i.id) ? { ...i, fill: on, ...(on ? { fo: S.shape.fo ?? 1, fc: fillColorFor(page) } : {}) } : i); commit(page, before); invalidate('ink'); updateSelBar();
   }
   else if (/^(row|col)[+-]$|^head$/.test(act) && its.length === 1 && its[0].t === 'table') tableEdit(its[0].id, act);
