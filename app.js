@@ -1186,7 +1186,8 @@ function gotoPage(i) {
 function selectPage(i) {
   if (S.editingText) finishText(); if (cellEd) finishCell();
   S.sel.clear(); $('#selBar').hidden = true; S.laser = [];
-  S.pageIdx = i; S.nb.lastPage = i; updatePageUI(); placePins(); placeChip(); if (CS.panel && !CS.panelAll) renderPanel();
+  S.pageIdx = i; S.nb.lastPage = i; updatePageUI(); placePins(); placeChip();
+  const cc = S.nb.cloud; if (!S.nb.shared && cc?.students?.length && cc.pages === 'upto' && cc.auto && i + 1 > (cc.upto || 1)) { cc.upto = i + 1; markSave(); decorateThumbs(); } if (CS.panel && !CS.panelAll) renderPanel();
   const cur = document.querySelector('.thumb.cur'); cur?.classList.remove('cur');
   const th = document.querySelector(`.thumb[data-i="${i}"]`); if (th) { th.classList.add('cur'); th.scrollIntoView({ block: 'nearest' }); }
   // prefetch neighbours
@@ -1337,8 +1338,8 @@ function fitDock() {
   dock.style.transform = ''; dock.style.maxWidth = ''; dock.classList.remove('fit');
   if (matchMedia('(pointer: coarse)').matches) return;
   dock.style.maxWidth = 'none';
-  const w = dock.offsetWidth, k = Math.min(1, (innerWidth - 120) / w);   // leave room for the zoom to spread icons
-  if (k < 0.62) { dock.style.maxWidth = ''; return; }
+  const avail = innerWidth - (document.body.classList.contains('cpanel-open') ? 330 : 0), w = dock.offsetWidth, k = Math.min(1, (avail - 120) / w);   // leave room for the zoom to spread icons
+  if (k < 0.5) { dock.style.maxWidth = ''; return; }
   dock.classList.add('fit'); if (k < 1) dock.style.transform = `translateX(-50%) scale(${k})`;
 }
 window.addEventListener('resize', () => fitDock());
@@ -2954,7 +2955,7 @@ const shareLink = id => location.origin + location.pathname + '#shared=' + id;
 const ROLES = [['viewer', 'Viewer', 'can only look'], ['commenter', 'Commenter', 'own notes, doubts & comments'], ['editor', 'Editor', 'can also write for the class']];
 const roleName = r => (ROLES.find(x => x[0] === r) || ROLES[1])[1];
 const nbKeys = nb => { const k = new Set(Object.values(nb.sources || {}).map(x => x.blob)); for (const p of nb.pages) { if (p.bg?.image) k.add(p.bg.image); for (const it of p.items) if (it.t === 'img') k.add(it.key); } return k; };
-const pageVisible = (nb, p) => !nb.cloud || nb.cloud.pages !== 'some' || !!nb.cloud.vis?.[p.id];
+const pageVisible = (nb, p, i = nb.pages.indexOf(p)) => !nb.cloud || (nb.cloud.pages === 'some' ? !!nb.cloud.vis?.[p.id] : nb.cloud.pages === 'upto' ? i < (nb.cloud.upto || 1) : true);
 const amOwner = () => S.nb && !S.nb.shared;
 const cloudNbId = () => S.nb?.shared ? S.nb.shared.id : S.nb?.id;
 const canCommentUI = () => !!S.nb && (S.nb.shared ? CS.role !== 'viewer' : !!S.nb.cloud?.students?.length) && !!CLOUD?.user;
@@ -3006,7 +3007,7 @@ async function cloudPush() {
     }
     nb.cloud.pv ||= {};
     for (let i = 0; i < nb.pages.length; i++) {
-      const p = nb.pages[i], vis = pageVisible(nb, p), ps = `${vis ? p.v || 0 : 'hidden'}|${i}|${p.w}|${p.h}|${JSON.stringify(p.bg || '')}`;
+      const p = nb.pages[i], vis = pageVisible(nb, p, i), ps = `${vis ? p.v || 0 : 'hidden'}|${i}|${p.w}|${p.h}|${JSON.stringify(p.bg || '')}`;
       if (nb.cloud.pv[p.id] === ps) continue;
       await CLOUD.putPage(nb.id, p, i, vis); nb.cloud.pv[p.id] = ps;
     }
@@ -3041,7 +3042,8 @@ function openShare() {
   }
   if (!CS.user) { card.innerHTML = `<h2>Share with students</h2>${signInBlock('Sign in first, so students know the notes are from you.')}`; modal.hidden = false; wireSignIn(card, openShare); return; }
   const list = [...(nb.cloud?.students || [])], roles = { ...(nb.cloud?.roles || {}) };
-  let mode = nb.cloud?.pages === 'some' ? 'some' : 'all', vis = { ...(nb.cloud?.vis || {}) }, newRole = 'commenter';
+  let mode = ['some', 'upto'].includes(nb.cloud?.pages) ? nb.cloud.pages : 'all', vis = { ...(nb.cloud?.vis || {}) }, newRole = 'commenter';
+  let upto = nb.cloud?.upto || S.pageIdx + 1, auto = nb.cloud?.auto ?? true;
   const roleSel = (cur, attr) => `<select ${attr}>${ROLES.map(([v, l, d]) => `<option value="${v}" ${cur === v ? 'selected' : ''} title="${d}">${l}</option>`).join('')}</select>`;
   const draw = () => {
     const nVis = nb.pages.filter(p => vis[p.id]).length;
@@ -3050,8 +3052,12 @@ function openShare() {
       <div class="sh-row"><input data-add placeholder="Add student emails (comma or space separated)">${roleSel(newRole, 'data-nr')}<button class="pbtn primary" data-plus>Add</button></div>
       <div class="sh-list">${list.length ? list.map((e, i) => `<div class="sh-st">${icon('share')}<span>${esc(e)}</span>${roleSel(roles[e] || 'commenter', `data-role="${i}"`)}<button data-rm="${i}" title="Remove">${icon('x')}</button></div>`).join('') : '<div class="note">No students yet.</div>'}</div>
       <div class="sh-sec">Pages students can see</div>
-      <div class="seg sh-mode"><button data-pm="all" class="${mode === 'all' ? 'on' : ''}">All pages</button><button data-pm="some" class="${mode === 'some' ? 'on' : ''}">Only pages I choose</button></div>
-      ${mode === 'some' ? `<div class="sh-pages">${nb.pages.map((p, i) => `<button data-pv="${p.id}" class="${vis[p.id] ? 'on' : ''}">${i + 1}</button>`).join('')}</div>
+      <div class="seg sh-mode"><button data-pm="all" class="${mode === 'all' ? 'on' : ''}">All pages</button><button data-pm="upto" class="${mode === 'upto' ? 'on' : ''}">Up to a page</button><button data-pm="some" class="${mode === 'some' ? 'on' : ''}">Pages I choose</button></div>
+      ${mode === 'upto' ? `<div class="sh-upto">Students see pages <b>1</b> to <input type="number" min="1" max="${nb.pages.length}" value="${Math.min(upto, nb.pages.length)}" data-upto> of ${nb.pages.length}
+        <button data-uc>= current page (${S.pageIdx + 1})</button></div>
+        <label class="pp-switch"><span><b>Move forward as I teach</b><small>When you go past page ${Math.min(upto, nb.pages.length)}, students get the new pages too</small></span><input type="checkbox" data-auto ${auto ? 'checked' : ''}><i></i></label>` : ''}
+      ${mode === 'some' ? `<div class="sh-range">Pages <input type="number" min="1" max="${nb.pages.length}" value="1" data-r1> to <input type="number" min="1" max="${nb.pages.length}" value="${S.pageIdx + 1}" data-r2><button data-rs>Show only these</button><button data-ra>+ Add</button></div>
+        <div class="sh-pages">${nb.pages.map((p, i) => `<button data-pv="${p.id}" class="${vis[p.id] ? 'on' : ''}">${i + 1}</button>`).join('')}</div>
         <div class="sh-pgact"><span>${nVis} of ${nb.pages.length} visible</span><button data-pa="all">All</button><button data-pa="none">None</button><button data-pa="cur">+ Current page</button></div>
         <div class="note">Tip: in the page sidebar, click the eye on any page to show or hide it. New pages stay hidden until you show them.</div>` : ''}
       <div class="sh-link"><input readonly value="${esc(shareLink(nb.id))}"><button class="pbtn" data-copy>Copy link</button></div>
@@ -3066,6 +3072,15 @@ function openShare() {
     card.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { delete roles[list[+b.dataset.rm]]; list.splice(+b.dataset.rm, 1); draw(); });
     card.querySelectorAll('[data-pm]').forEach(b => b.onclick = () => { mode = b.dataset.pm; if (mode === 'some' && !Object.values(vis).some(Boolean)) vis[curPage().id] = true; draw(); });
     card.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => { vis[b.dataset.pv] = !vis[b.dataset.pv]; draw(); });
+    const num = (q, d) => { const v = parseInt(card.querySelector(q)?.value, 10); return Number.isFinite(v) ? clamp(v, 1, nb.pages.length) : d; };
+    card.querySelector('[data-upto]')?.addEventListener('change', () => { upto = num('[data-upto]', upto); draw(); });
+    card.querySelector('[data-upto]')?.addEventListener('keydown', e => e.stopPropagation());
+    card.querySelector('[data-uc]')?.addEventListener('click', () => { upto = S.pageIdx + 1; draw(); });
+    card.querySelector('[data-auto]')?.addEventListener('change', e => { auto = e.target.checked; });
+    card.querySelectorAll('[data-r1],[data-r2]').forEach(x => x.addEventListener('keydown', e => e.stopPropagation()));
+    const range = only => { let a = num('[data-r1]', 1), b = num('[data-r2]', S.pageIdx + 1); if (a > b) [a, b] = [b, a]; nb.pages.forEach((p, i) => { if (i >= a - 1 && i <= b - 1) vis[p.id] = true; else if (only) vis[p.id] = false; }); draw(); };
+    card.querySelector('[data-rs]')?.addEventListener('click', () => range(true));
+    card.querySelector('[data-ra]')?.addEventListener('click', () => range(false));
     card.querySelectorAll('[data-pa]').forEach(b => b.onclick = () => { const a = b.dataset.pa; if (a === 'cur') vis[curPage().id] = true; else nb.pages.forEach(p => { vis[p.id] = a === 'all'; }); draw(); });
     card.querySelector('[data-copy]').onclick = () => { navigator.clipboard?.writeText(shareLink(nb.id)); toast('Link copied', 1200); };
     card.querySelector('[data-mail]').onclick = () => {
@@ -3075,7 +3090,8 @@ function openShare() {
     card.querySelector('[data-save]').onclick = async () => {
       if (inp.value.trim()) add();
       for (const e of Object.keys(roles)) if (!list.includes(e)) delete roles[e];
-      nb.cloud = { ...(nb.cloud || {}), students: list.slice(), roles, pages: mode, vis }; CS.metaSig = ''; markSave(); closeModal();
+      if (card.querySelector('[data-upto]')) upto = num('[data-upto]', upto);
+      nb.cloud = { ...(nb.cloud || {}), students: list.slice(), roles, pages: mode, vis, upto, auto }; CS.metaSig = ''; markSave(); closeModal();
       toast(list.length ? `Sharing with ${list.length} student${list.length > 1 ? 's' : ''}…` : 'Saved', 1600);
       await cloudPush(); updateCloudUI(); watchThreads(); watchClassLayers(); if (list.length) toast('Shared · your changes now sync live', 2000);
     };
@@ -3089,10 +3105,11 @@ function openShare() {
 }
 // eye buttons on page thumbnails (teacher, "only pages I choose")
 function decorateThumbs() {
-  const nb = S.nb, on = nb && !nb.shared && nb.cloud?.students?.length && nb.cloud.pages === 'some';
+  const nb = S.nb, shared = nb && !nb.shared && nb.cloud?.students?.length, on = shared && nb.cloud.pages === 'some';
   thumbsEl.classList.toggle('vismode', !!on);
   thumbsEl.querySelectorAll('.thumb').forEach(t => {
     let b = t.querySelector('.veye'); const p = nb?.pages[+t.dataset.i];
+    if (shared && p && nb.cloud.pages === 'upto') { b?.remove(); t.classList.toggle('hiddenpg', !pageVisible(nb, p, +t.dataset.i)); return; }
     if (!on || !p) { b?.remove(); t.classList.remove('hiddenpg'); return; }
     const v = !!nb.cloud.vis?.[p.id];
     if (!b) { b = document.createElement('button'); b.className = 'veye'; t.appendChild(b); b.onclick = e => { e.stopPropagation(); const pg = S.nb.pages[+t.dataset.i]; S.nb.cloud.vis ||= {}; S.nb.cloud.vis[pg.id] = !S.nb.cloud.vis[pg.id]; markSave(); decorateThumbs(); toast(S.nb.cloud.vis[pg.id] ? `Page ${+t.dataset.i + 1} is now visible to students` : `Page ${+t.dataset.i + 1} hidden from students`, 1500); }; }
@@ -3270,8 +3287,8 @@ function placePins() {
   $pins.querySelectorAll('.pin').forEach(b => { b.onpointerdown = e => e.stopPropagation(); b.onclick = e => { e.stopPropagation(); CS.focus = b.dataset.t; openPanel(); }; });
 }
 $('#btnComments').onclick = () => CS.panel ? closePanel() : openPanel();
-function openPanel() { CS.panel = true; $cpanel.hidden = false; document.body.classList.add('cpanel-open'); renderPanel(); placePins(); }
-function closePanel() { CS.panel = false; $cpanel.hidden = true; document.body.classList.remove('cpanel-open'); CS.focus = null; placePins(); }
+function openPanel() { CS.panel = true; $cpanel.hidden = false; document.body.classList.add('cpanel-open'); fitDock(); renderPanel(); placePins(); }
+function closePanel() { CS.panel = false; $cpanel.hidden = true; document.body.classList.remove('cpanel-open'); fitDock(); CS.focus = null; placePins(); }
 function renderPanel() {
   const nb = S.nb; if (!nb) return;
   const owner = amOwner(), me = CS.user?.uid, pg = curPage();

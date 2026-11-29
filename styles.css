@@ -553,5 +553,14 @@ body.viewer #dock [data-preset],body.viewer #dock .sw,body.viewer #dock [data-qs
 .cth-act button:hover{color:#fff}
 .pp-part{display:flex;flex-direction:column;gap:4px}
 .pp-part button{text-align:left;padding:7px 10px}
-body.cpanel-open #dock{left:calc(50% - 165px)}
+body.cpanel-open #dock{left:calc((100% - 330px) / 2)}
 body.cpanel-open #zoomCtl{right:346px}
+.sh-row input{min-width:0}
+.sh-row select,.sh-row .pbtn,.sh-link .pbtn{flex:none}
+.sh-mode button{white-space:nowrap}
+.sh-upto,.sh-range{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:#cfd3db;margin:4px 0 10px}
+.sh-upto input,.sh-range input{width:70px;background:#121418;border:1px solid var(--line);border-radius:8px;color:#fff;padding:6px 8px;font:600 13px/1 ui-monospace,Menlo,monospace}
+.sh-upto button,.sh-range button{padding:6px 10px;border-radius:8px;background:#22262d;color:#cfd3db;font-size:12px}
+.sh-range button[data-rs]{background:rgba(8,189,128,.16);color:#9fdcc6}
+.sh-st select{flex:none}
+#modal .note a{color:#9fdcc6}
