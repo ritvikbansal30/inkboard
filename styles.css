@@ -813,3 +813,30 @@ kbd{background:#fff;color:#4b4566;border:1px solid rgba(90,80,150,.18);border-bo
 .fill-sw .sw{width:24px;height:24px;cursor:pointer}
 .fill-sw .sw.on{box-shadow:0 0 0 2px #fff,0 0 0 3.5px var(--accent)}
 [data-fm]{margin:4px 0 6px}
+
+/* ===== phone (iPhone): viewer ===== */
+body.phone{--sa-t:env(safe-area-inset-top);--sa-b:env(safe-area-inset-bottom)}
+body.phone #topbar{height:auto;min-height:52px;padding:calc(6px + env(safe-area-inset-top)) 8px 6px;flex-wrap:nowrap}
+body.phone #dock,body.phone #sidebar,body.phone #zoomCtl,body.phone #selBar{display:none!important}
+body.phone .tb-right>*:not(#btnSettings):not(#sharedPill){display:none!important}
+body.phone #sharedPill span{display:none}
+body.phone #addPage,body.phone #pageMenu,body.phone #saveState,body.phone #btnSidebar{display:none}
+body.phone .tb-left{flex:1;min-width:0}
+body.phone #nbName{width:auto;flex:1;min-width:0;font-size:14px;pointer-events:none}
+body.phone .tb-center{flex:none;padding:2px 4px}
+body.phone .tb-center .pager{padding:0 6px}
+body.phone #pageInput{width:30px}
+body.phone #stage{margin:0 6px calc(6px + env(safe-area-inset-bottom));border-radius:14px}
+body.phone #home .hm-help,body.phone #home .folderbar,body.phone #home [data-a=import],body.phone #home [data-a=restore],body.phone #home [data-a=pdf],body.phone #home [data-a=board],body.phone #home [data-a=board3],body.phone #home .hm-views [data-v=board]{display:none!important}
+body.phone .hm-side{margin-top:calc(10px + env(safe-area-inset-top))}
+body.phone .hm-head{padding:12px 14px 8px}
+body.phone .hm-head .sub{display:none}
+body.phone .hm-bar{padding:0 14px 10px}
+body.phone .hm-bar #hSearch{max-width:none}
+body.phone .hm-bar .seg{display:none}
+body.phone .hm-body{padding:0 12px 20px}
+body.phone .home-grid{grid-template-columns:1fr 1fr;gap:10px}
+body.phone .hl .card{grid-template-columns:60px 1fr auto}
+body.phone .card .acts{display:none!important}
+body.phone #popover{max-width:calc(100vw - 16px)}
+body.phone #cpanel{width:100%;border-radius:0}

@@ -1306,6 +1306,10 @@ const thumbDirtyAll = debounce(() => { thumbsEl.querySelectorAll('.thumb').forEa
 
 /* ================= dock (toolbar) ================= */
 const dock = $('#dock');
+// Phones (iPhone): a viewer. Read your notes, flip pages, pinch to zoom; no writing tools.
+const PHONE = /iPhone|iPod/.test(navigator.userAgent) || matchMedia('(max-width: 640px) and (pointer: coarse)').matches;
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+if (PHONE) { document.body.classList.add('phone'); S.tool = 'hand'; S.tablet.fingerDraw = false; }
 function nibSVG(p) {
   const c = p.color, edge = lum(c) > 0.82 ? 'rgba(0,0,0,.38)' : 'rgba(0,0,0,.18)';
   if (p.kind === 'laser') return `<svg viewBox="0 0 26 52"><circle cx="13" cy="7" r="6" fill="${c}" opacity=".28"/><circle cx="13" cy="7" r="3" fill="${c}"/><rect x="8" y="14" width="10" height="38" rx="3" fill="#3a3f48"/><rect x="8" y="14" width="3.5" height="38" rx="2" fill="rgba(255,255,255,.12)"/><rect x="8" y="14" width="10" height="4" fill="#9aa1ad"/><circle cx="13" cy="28" r="2.2" fill="${c}"/></svg>`;
@@ -1480,6 +1484,24 @@ function hapticFeel(ev, d) {
   feelD += d; const now = performance.now();
   if (feelD > 18 && now - feelT > 40) { feelD = 0; feelT = now; try { navigator.vibrate(HAP.level === 'strong' ? 6 : 3); } catch {} }
 }
+/* ---------- pen double tap → eraser: learn whatever signal the pen sends this browser ---------- */
+const DTAP = { sig: LS.get('dtapSig', null), learning: false, prev: 'ink' };
+function toggleEraserByPen() {
+  if (S.tool === 'eraser') setTool(DTAP.prev && DTAP.prev !== 'eraser' ? DTAP.prev : 'ink'); else { DTAP.prev = S.tool; setTool('eraser'); }
+  haptic('select'); toast(S.tool === 'eraser' ? 'Eraser' : 'Back to your pen', 700);
+}
+const dtapSigOf = e => e.type === 'keydown' ? 'key:' + (e.code || e.key || e.keyCode) : e.type === 'pointerdown' ? `btn:${e.pointerType}:${e.button}` : null;
+function dtapListen(e) {
+  if (e.type === 'pointerdown' && (e.button === 0 || e.pointerType !== 'pen')) return;   // ordinary writing is not a signal
+  const sig = dtapSigOf(e); if (!sig) return;
+  if (DTAP.learning) { e.preventDefault(); e.stopImmediatePropagation(); DTAP.learning = false; DTAP.sig = sig; LS.set('dtapSig', sig); toast('Got it: the pen\'s double tap now switches to the eraser and back', 3000); return; }
+  if (DTAP.sig && sig === DTAP.sig) { e.preventDefault(); e.stopImmediatePropagation(); toggleEraserByPen(); }
+}
+addEventListener('keydown', dtapListen, true); addEventListener('pointerdown', dtapListen, true);
+function learnDoubleTap() {
+  DTAP.learning = true; toast('Now double-tap the pen (within 8 seconds)…', 8000);
+  setTimeout(() => { if (DTAP.learning) { DTAP.learning = false; toast('Nothing arrived from the pen: OnePlus only sends its double tap to approved apps, not to browsers.', 6000); } }, 8000);
+}
 function openSettings(anchor) {
   const hp = CAN_VIBRATE ? `<div class="lbl">Vibration</div>
       <div class="seg" data-hl>${[['off', 'Off'], ['light', 'Light'], ['strong', 'Strong']].map(([v, l]) => `<button data-v="${v}" class="${HAP.level === v ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -1489,15 +1511,20 @@ function openSettings(anchor) {
     : `<div class="note">Vibration works on Android tablets such as the OnePlus Pad.</div>`;
   const acct = !CLOUD ? '' : CS.user
     ? `<div class="lbl">Sync across devices</div><label class="pp-switch"><span><b>Sync my notebooks</b><small>${esc(CS.user.email)} · same account on Mac and tablet</small></span><input type="checkbox" data-sync ${SYNC ? 'checked' : ''}><i></i></label>
-       <div class="menu" style="margin:4px -6px 0"><button data-out>${icon('x')}Sign out</button></div>`
+       <div class="note" data-sst>${CS.syncStat ? (CS.syncStat.running ? `Syncing… ${CS.syncStat.done} of ${CS.syncStat.total || '?'}` : `Last sync: ${CS.syncStat.done} of ${CS.syncStat.total} notebooks${CS.syncStat.failed.length ? ` · couldn't sync ${CS.syncStat.failed.map(esc).join(', ')}` : ' · all good'}`) : ''}</div>
+       <div class="menu" style="margin:4px -6px 0"><button data-syncnow>${icon('live')}Sync all notebooks now</button><button data-out>${icon('x')}Sign out</button></div>`
     : `<div class="lbl">Sync across devices</div><div class="menu" style="margin:0 -6px"><button data-in>${icon('share')}Sign in to sync…</button></div>`;
   openPopover(anchor, `<h4>Settings</h4>
-    <div class="menu" style="margin:0 -6px 4px"><button data-tab>${icon('pen')}Pen & tablet settings…</button></div>
+    <div class="menu" style="margin:0 -6px 4px"><button data-tab>${icon('pen')}Pen & tablet settings…</button>
+      <button data-dtap>${icon('eraser')}Pen double tap → eraser: ${DTAP.sig ? 'set · learn again' : 'learn…'}</button>${DTAP.sig ? `<button data-dtapx>${icon('x')}Forget pen double tap</button>` : ''}</div>
     ${acct}${hp}`, el => {
     el.querySelector('[data-in]')?.addEventListener('click', () => { closePopover(); openAccount(); });
     el.querySelector('[data-out]')?.addEventListener('click', async () => { closePopover(); await CLOUD.signOut(); toast('Signed out', 1200); });
+    el.querySelector('[data-syncnow]')?.addEventListener('click', () => { closePopover(); syncAll(true); });
     el.querySelector('[data-sync]')?.addEventListener('change', e => { SYNC = e.target.checked; LS.set('sync', SYNC); if (SYNC) { watchOwn(S.nb); cloudSoon(true); syncAll(); toast('Syncing your notebooks', 1500); } else { watchOwn(null); toast('Sync off: notebooks stay on this device', 2000); } });
     el.querySelector('[data-tab]').onclick = () => { closePopover(); openTablet(); };
+    el.querySelector('[data-dtap]').onclick = () => { closePopover(); learnDoubleTap(); };
+    el.querySelector('[data-dtapx]')?.addEventListener('click', () => { DTAP.sig = null; LS.set('dtapSig', null); closePopover(); toast('Forgotten', 1000); });
     el.querySelectorAll('[data-hl] button').forEach(b => b.onclick = () => { HAP.level = b.dataset.v; saveHaptics(); el.querySelectorAll('[data-hl] button').forEach(x => x.classList.toggle('on', x === b)); haptic('snap'); });
     const f = el.querySelector('[data-feel]'); if (f) f.onchange = () => { HAP.feel = f.checked; saveHaptics(); };
     el.querySelector('[data-vtest]')?.addEventListener('click', () => {
@@ -1559,6 +1586,7 @@ function toggleCoverAt(page, x, y) {
   return true;
 }
 function setTool(t) {
+  if (PHONE && t !== 'hand' && t !== 'laser') return;   // the phone is for viewing
   if (t !== S.tool) haptic('tick');
   if (S.editingText) finishText();
   S.tool = t; if (t === 'textsel') loadChars(curPage()); else if (TS) { TS = null; hideTextBar(); invalidate('live'); }
@@ -2161,6 +2189,12 @@ let installEvt = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (!home.hidden) renderHome(); });
 function closeHome() { home.hidden = true; }
 function showInstallHelp() {
+  if (IOS) {
+    card.innerHTML = `<h2>Add Inkboard to your Home Screen</h2>
+      <ol class="tablet-steps"><li>Open Inkboard in <b>Safari</b>.</li><li>Tap the <b>Share</b> button (square with an arrow).</li><li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open it from the new icon and sign in (⚙ or Home → Sign in to sync) with the same account as your Mac.</li></ol>
+      <div class="btnrow"><button class="pbtn primary" data-close>Got it</button></div>`;
+    modal.hidden = false; card.querySelector('[data-close]').onclick = closeModal; return;
+  }
   card.innerHTML = `<h2>Install Inkboard as an app</h2>
     <div class="sub">This browser can't install web apps, so here are two ways to get Inkboard in your Dock.</div>
     <ol class="tablet-steps">
@@ -2177,6 +2211,8 @@ async function openHome() {
   closePopover(); closeModal();
   if (S.nb) await saveNow();
   home.hidden = false; await loadHome(); renderHome();
+  setTimeout(async () => { if (!home.hidden && await saveAllQuiet()) { await loadHome(); renderHome(); } }, 1500);
+  if (CLOUD?.user && SYNC && Date.now() - (CS.syncStat?.at || 0) > 60000) syncAll();
 }
 async function loadHome() {
   HS.metas = await DB.all('meta');
@@ -2222,7 +2258,7 @@ function renderHome(focusSearch) {
     : HS.perm !== 'granted'
       ? `${icon('folder')}<span>Notes folder <b>${esc(FS.dir.name)}</b> needs permission again.</span><button class="pbtn primary" data-a="reconnect">Reconnect folder</button><button class="pbtn" data-a="folder">Change</button>`
       : `${icon('folder')}<span>Notes folder: <b>${esc(FS.dir.name)}</b>${unsaved ? ` · <span class="warnt">${unsaved} with unsaved changes</span>` : ' · everything saved'}</span>${unsaved ? '<button class="pbtn primary" data-a="saveall">Save all</button>' : ''}<button class="pbtn" data-a="folder">Change</button>`;
-  const view = HS.view || (HS.view = LS.get('homeView', 'board'));
+  const view = PHONE ? (HS.view === 'grid' ? 'grid' : 'list') : HS.view || (HS.view = LS.get('homeView', 'board'));
   const nShared = HS.f === 'shared';
   const cnt = k => all.filter(m => k === 'all' || (m.kind || 'board') === k).length;
   const nav = (f, ic, label, n) => `<button class="hm-nav${HS.f === f ? ' on' : ''}" data-f="${f}">${icon(ic)}<span>${label}</span>${n == null ? '' : `<span class="n">${n}</span>`}</button>`;
@@ -2244,7 +2280,7 @@ function renderHome(focusSearch) {
         <div class="kb-list">${buckets[i].length ? buckets[i].map(cardHTML).join('') : `<div class="kb-empty">Nothing here</div>`}</div></div>`).join('')}</div>`;
     } else body = `<div class="${view === 'list' ? 'hl' : 'home-grid'}">${list.map(cardHTML).join('')}</div>`;
   }
-  const folderOK = FS.dir && HS.perm === 'granted' && !unsaved;   // all good: just a quiet line in the sidebar
+  const folderOK = FS.dir && HS.perm === 'granted';   // folder allowed: it saves by itself, so just a quiet line in the sidebar
   const title = { all: 'All notebooks', board: 'Whiteboards', pdf: 'PDFs', shared: 'Shared with me' }[HS.f] || 'Notebooks';
   home.innerHTML = `<aside class="hm-side">
       <div class="hm-brand"><i>${icon('pen')}</i>Inkboard</div>
@@ -2256,7 +2292,7 @@ function renderHome(focusSearch) {
       <button class="hm-nav" data-a="restore">${icon('upload')}<span>Import backup file…</span></button>
       ${CLOUD ? (CS.user ? `<button class="hm-nav" data-a="acct" title="Signed in as ${esc(CS.user.email)}">${icon('live')}<span>Sync on · ${esc(CS.user.email.split('@')[0])}</span></button>` : `<button class="hm-nav" data-a="acct">${icon('share')}<span>Sign in to sync</span></button>`) : ''}
       ${matchMedia('(display-mode: standalone)').matches ? '' : `<button class="hm-nav" data-a="install">${icon('download')}<span>Install as app</span></button>`}
-      ${folderOK ? `<button class="hm-nav hm-folder" data-a="folder" title="Change notes folder">${icon('folder')}<span>${esc(FS.dir.name)}<small>All saved · change</small></span></button>` : ''}
+      ${folderOK ? `<button class="hm-nav hm-folder" data-a="folder" title="Change notes folder">${icon('folder')}<span>${esc(FS.dir.name)}<small>${unsaved ? 'Saving…' : 'All saved'} · change</small></span></button>` : ''}
       <div class="hm-help"><div class="q">?</div><b>Shortcuts & help</b><p>Every tool, key and what's new in Inkboard.</p><button data-a="help">Open help</button></div>
     </aside>
     <main class="hm-main">
@@ -2467,15 +2503,21 @@ async function scanFolder() {
   } catch (e) { console.warn(e); }
   return out;
 }
+// load a notebook saved in the notes folder into the app (without opening it)
+async function readDiskNotebook(dir, dirName) {
+  const data = JSON.parse(await (await (await dir.getFileHandle('notebook.json')).getFile()).text());
+  if (data.format !== 'inkboard' || !data.notebook) throw new Error('not an Inkboard notebook');
+  const nb = data.notebook;
+  try { const fd = await dir.getDirectoryHandle('files'); for await (const [k, h] of fd.entries()) if (h.kind === 'file' && !(await DB.has('blobs', k))) await DB.put('blobs', await h.getFile(), k); } catch {}
+  nb.file = dirName || null; nb.savedAt = dirName ? nb.updated : 0;
+  await DB.put('notebooks', nb);
+  await DB.put('meta', { id: nb.id, name: nb.name, updated: nb.updated, savedAt: nb.savedAt, file: nb.file, pages: nb.pages.length, kind: nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: null });
+  return nb;
+}
 async function openFromDisk(dir, dirName) {
   try {
     toast('Opening…', 8000);
-    const data = JSON.parse(await (await (await dir.getFileHandle('notebook.json')).getFile()).text());
-    if (data.format !== 'inkboard' || !data.notebook) throw new Error('not an Inkboard notebook');
-    const nb = data.notebook;
-    try { const fd = await dir.getDirectoryHandle('files'); for await (const [k, h] of fd.entries()) if (h.kind === 'file' && !(await DB.has('blobs', k))) await DB.put('blobs', await h.getFile(), k); } catch {}
-    nb.file = dirName || null; nb.savedAt = dirName ? nb.updated : 0;
-    await DB.put('notebooks', nb);
+    const nb = await readDiskNotebook(dir, dirName);
     closeHome();
     if (S.nb?.id === nb.id) S.nb = null;
     await openNotebook(nb); await saveNow(); toast('Opened ' + nb.name);
@@ -3261,20 +3303,44 @@ async function pushNotebook(nb, quiet) {
     await CLOUD.putPage(nb.id, p, i, pageVisible(nb, p, i), { dev: DEV }); c.pv[p.id] = ps; sent = true;
   }
   c.at = Date.now();
+  if (sent) await CLOUD.touch(nb.id, { touched: c.at, tdev: DEV }).catch(() => {});
+  c.pulledAt = Math.max(c.pulledAt || 0, c.at);
   return sent;
 }
-// after signing in: send every notebook on this device that changed since it was last synced
-async function syncAll() {
-  if (!CLOUD?.user || !SYNC || CS.syncingAll) return; CS.syncingAll = true;
+// Sync everything both ways: notebooks from the notes folder, uploads of local changes,
+// changes made on your other devices, and notebooks that only exist on the other device.
+async function syncAll(manual) {
+  if (!CLOUD?.user || !SYNC) { if (manual) openAccount(); return; }
+  if (CS.syncingAll) { if (manual) toast('Already syncing…', 1500); return; }
+  CS.syncingAll = true; const st = CS.syncStat = { total: 0, done: 0, failed: [], at: 0, running: true }; const failed = (n, e) => { console.warn('sync', n, e); st.failed.push(n); };
+  if (manual) toast('Syncing all notebooks…', 2500);
   try {
-    for (const m of await DB.all('meta')) {
-      if (!CLOUD?.user || !SYNC) break;
-      if (S.nb?.id === m.id) { cloudSoon(true); continue; }
-      const nb = await DB.get('notebooks', m.id).catch(() => null); if (!nb || nb.shared || untouched(nb)) continue;
-      if (nb.cloud?.at && (nb.updated || 0) <= nb.cloud.at) continue;
-      try { await pushNotebook(nb, true); await DB.put('notebooks', nb); } catch (e) { console.warn('sync', m.name, e); }
+    // notebooks that are only in the notes folder (Mac) come into the app first
+    if (FS.dir && await fsPerm(false)) for (const d of await scanFolder()) {
+      const have = await DB.get('meta', d.id).catch(() => null);
+      if (!have || (d.updated || 0) > (have.updated || 0) + 1000) { try { await readDiskNotebook(d.dir, d.dirName); } catch (e) { failed(d.name, e); } }
     }
-  } finally { CS.syncingAll = false; }
+    const cloud = new Map((await CLOUD.listMine()).map(m => [m.id, m])), locals = (await DB.all('meta')).filter(m => !String(m.id).startsWith('shared-'));
+    st.total = new Set([...locals.map(m => m.id), ...cloud.keys()]).size;
+    for (const lm of locals) {
+      if (!CLOUD?.user || !SYNC) break;
+      const cm = cloud.get(lm.id); cloud.delete(lm.id);
+      if (S.nb?.id === lm.id) { cloudSoon(true); st.done++; continue; }       // the open one syncs live
+      const nb = await DB.get('notebooks', lm.id).catch(() => null); if (!nb || nb.shared) { st.done++; continue; }
+      try {
+        let dirty = false;
+        if (cm && cm.tdev !== DEV && (cm.touched || cm.at || 0) > (nb.cloud?.pulledAt || 0)) { const r = await mergeRemote(nb, cm, await pagesOnce(nb.id)); dirty = r.changed; nb.cloud.pulledAt = cm.touched || cm.at; }
+        if (!untouched(nb) && (!cm || !nb.cloud?.at || (nb.updated || 0) > nb.cloud.at)) { await pushNotebook(nb, true); dirty = true; }
+        if (dirty) { await DB.put('notebooks', nb); await DB.put('meta', { ...lm, name: nb.name, updated: nb.updated, pages: nb.pages.length }); }
+        st.done++;
+      } catch (e) { failed(lm.name || 'Untitled', e); }
+    }
+    for (const [id, cm] of cloud) { if (!CLOUD?.user || !SYNC) break; try { await pullNotebook(id, false); st.done++; } catch (e) { failed(cm.name || 'Untitled', e); } }
+  } catch (e) { console.error(e); st.failed.push('(cloud unreachable: ' + e.message + ')'); }
+  finally { CS.syncingAll = false; st.running = false; st.at = Date.now(); }
+  await saveAllQuiet().catch(() => {});   // what came in from other devices goes to the notes folder too
+  if (!home.hidden) { await loadHome(); renderHome(); }
+  if (manual || st.failed.length) toast(st.failed.length ? `Synced ${st.done} of ${st.total}. Couldn't sync: ${st.failed.slice(0, 3).join(', ')}${st.failed.length > 3 ? '…' : ''}` : `All ${st.total} notebooks synced`, st.failed.length ? 5000 : 2200);
 }
 // your own notebook, open here and changed on another device: bring those changes in
 function watchOwn(nb) {
@@ -3286,49 +3352,59 @@ function watchOwn(nb) {
   CS.ownUnsub = () => { u1?.(); u2?.(); };
 }
 const remotePage = r => { const { i: _i, vis: _v, dev: _d, d: _dd, n: _n, ...p } = r; return p; };
-async function applyOwn(nb) {
-  if (S.nb !== nb || !CS.ownPages) return;
-  if (drag || S.editingText) { clearTimeout(CS.ownT); CS.ownT = setTimeout(() => applyOwn(nb), 700); return; }
-  const m = CS.ownMeta, byId = new Map(CS.ownPages.map(r => [r.id, r])), c = nb.cloud ||= { students: [] };
+// bring another device's changes into a notebook: newer pages win; a newer page order/name/sharing from the other device wins
+async function mergeRemote(nb, m, list) {
+  const byId = new Map(list.map(r => [r.id, r])), c = nb.cloud ||= { students: [] };
   let changed = false, reorder = false;
   for (const p of nb.pages) {
     const r = byId.get(p.id); if (!r || r.dev === DEV || (r.mt || 0) <= (p.mt || 0)) continue;
     for (const it of r.items) if (it.t === 'img') await ensureBlob(it.key);
     if (r.bg?.image) await ensureBlob(r.bg.image);
-    const rp = remotePage(r), v = (p.v || 0) + 1; Object.assign(p, rp, { v }); pdfCache.delete(pdfKey(p)); thumbPdf.delete(pdfKey(p)); thumbDirty(p); changed = true;
+    Object.assign(p, remotePage(r), { v: (p.v || 0) + 1 }); if (nb === S.nb) { pdfCache.delete(pdfKey(p)); thumbPdf.delete(pdfKey(p)); thumbDirty(p); } changed = true;
   }
   const missing = m ? (m.order || []).some(id => !byId.has(id) && !nb.pages.some(p => p.id === id)) : false;   // new pages still on their way: wait for them
   if (m && !missing && m.dev !== DEV && (m.at || 0) > (c.metaAt || 0)) {
     for (const k of Object.values(m.sources || {}).map(x => x.blob)) await ensureBlob(k);
     const have = new Map(nb.pages.map(p => [p.id, p]));
     const pages = (m.order || []).map(id => have.get(id) || (byId.get(id) && remotePage(byId.get(id)))).filter(Boolean);
-    for (const p of pages) if (!have.has(p.id)) for (const it of p.items) if (it.t === 'img') await ensureBlob(it.key);
+    for (const p of pages) if (!have.has(p.id)) { if (p.bg?.image) await ensureBlob(p.bg.image); for (const it of p.items) if (it.t === 'img') await ensureBlob(it.key); }
     if (pages.length) { reorder = pages.length !== nb.pages.length || pages.some((p, i) => p !== nb.pages[i]); nb.pages = pages; }
-    nb.name = m.name; nb.sources = m.sources || {}; $('#nbName').value = nb.name;
+    nb.name = m.name; nb.sources = m.sources || {};
     Object.assign(c, { students: m.students || [], roles: m.roles || {}, ...(m.share || {}), metaAt: m.at }); c.metaSig = metaSigOf(nb); c.order = nb.pages.map(p => p.id); changed = true;
   }
+  if (changed) { c.pv ||= {}; nb.pages.forEach((p, i) => { c.pv[p.id] = pageSig(nb, p, i); }); nb.updated = Math.max(nb.updated || 0, Date.now()); c.at = nb.updated; }   // what came in doesn't go back out
+  return { changed, reorder };
+}
+async function applyOwn(nb) {
+  if (S.nb !== nb || !CS.ownPages) return;
+  if (drag || S.editingText) { clearTimeout(CS.ownT); CS.ownT = setTimeout(() => applyOwn(nb), 700); return; }
+  const { changed, reorder } = await mergeRemote(nb, CS.ownMeta, CS.ownPages);
+  if (CS.ownMeta?.touched) nb.cloud.pulledAt = Math.max(nb.cloud.pulledAt || 0, CS.ownMeta.touched);
   if (!changed) return;
-  c.pv ||= {}; nb.pages.forEach((p, i) => { c.pv[p.id] = pageSig(nb, p, i); });   // what came in doesn't go back out
+  $('#nbName').value = nb.name;
   if (reorder) { const cur = curPage()?.id; buildThumbs(); selectPage(Math.max(0, nb.pages.findIndex(p => p.id === cur))); }
   invalidate('bg', 'ink'); updatePageUI(); updateCloudUI(); saveSoon();
   $('#saveState').textContent = 'Updated from your other device';
 }
 // open one of your notebooks that is only in the cloud (made on another device)
-async function pullNotebook(id) {
+const pagesOnce = id => new Promise((res, rej) => { let u = null, done = false; u = CLOUD.watchPages(id, l => { if (done) return; done = true; res(l); setTimeout(() => u?.(), 0); }, rej, true); });
+async function pullNotebook(id, open = true) {
   if (!CLOUD?.user) return;
-  toast('Downloading notebook…', 2000);
+  if (open) toast('Downloading notebook…', 2000);
   try {
     const m = await CLOUD.getMeta(id); if (!m) return toast('That notebook is no longer in your cloud', 2500);
-    const list = await new Promise((res, rej) => { let u = null; u = CLOUD.watchPages(id, l => { res(l); setTimeout(() => u?.(), 0); }, rej, true); });
+    const list = await pagesOnce(id);
     const byId = new Map(list.map(r => [r.id, r]));
     for (const k of Object.values(m.sources || {}).map(x => x.blob)) await ensureBlob(k);
     const pages = (m.order || list.map(r => r.id)).filter(pid => byId.has(pid)).map(pid => remotePage(byId.get(pid)));
     for (const p of pages) { if (p.bg?.image) await ensureBlob(p.bg.image); for (const it of p.items) if (it.t === 'img') await ensureBlob(it.key); }
     const nb = { id, name: m.name, created: m.created || Date.now(), updated: m.at || Date.now(), sources: m.sources || {}, pages: pages.length ? pages : [blankPage()], lastPage: 0,
       cloud: { students: m.students || [], roles: m.roles || {}, ...(m.share || {}), metaAt: m.at || 0 } };
-    nb.cloud.metaSig = metaSigOf(nb); nb.cloud.order = nb.pages.map(p => p.id); nb.cloud.pv = {}; nb.pages.forEach((p, i) => { nb.cloud.pv[p.id] = pageSig(nb, p, i); }); nb.cloud.at = Date.now();
+    nb.cloud.metaSig = metaSigOf(nb); nb.cloud.order = nb.pages.map(p => p.id); nb.cloud.pv = {}; nb.pages.forEach((p, i) => { nb.cloud.pv[p.id] = pageSig(nb, p, i); }); nb.cloud.at = nb.updated; nb.cloud.pulledAt = m.touched || m.at || 0;
+    if (!open) { await DB.put('notebooks', nb); await DB.put('meta', { id, name: nb.name, updated: nb.updated, savedAt: 0, file: null, pages: nb.pages.length, kind: m.kind || 'board', cover: m.cover || null }); return true; }
     closeHome(); await openNotebook(nb); await saveNow();
-  } catch (e) { console.error(e); toast('Could not download: ' + e.message, 3500); }
+    return true;
+  } catch (e) { console.error(e); if (open) toast('Could not download: ' + e.message, 3500); throw e; }
 }
 function openAccount() {
   if (!CLOUD) { card.innerHTML = `<h2>Sync across devices</h2><div class="sub">Syncing needs the one-time Firebase setup in <b>CLOUD-SETUP.md</b>.</div><div class="btnrow"><button class="pbtn" data-x>Close</button></div>`; modal.hidden = false; card.querySelector('[data-x]').onclick = closeModal; return; }

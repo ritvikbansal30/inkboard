@@ -52,11 +52,13 @@ async function firebaseCloud(cfg) {
     /* teacher */
     async putMeta(nb, students, roles, extra = {}) {
       const u = this.user;
+      if ((extra.cover || '').length > 300000) extra = { ...extra, cover: null };
       await F.setDoc(d('nbs', nb.id), { owner: u.uid, ownerName: u.name, ownerEmail: u.email, name: nb.name, students: students.map(lc), roles: roles || {}, order: nb.pages.map(p => p.id), sources: nb.sources || {}, updated: Date.now(), ...extra });
     },
     // hidden pages are stored too (for your own other devices); the rules only let students read pages with vis == true
     async putPage(nbId, p, i, vis = true, extra = {}) {
       const s = JSON.stringify(p.items), meta = { ...pageDoc(p, i), vis, ...extra }, ref = ['nbs', nbId, 'pages', p.id];
+      if (JSON.stringify(meta).length > 400000) delete meta.ocr;   // recognised text of a scanned page can be redone on the other device
       if (s.length <= CHUNK) return F.setDoc(d(...ref), { ...meta, d: s, n: 0, v: Date.now() });
       const parts = []; for (let k = 0; k < s.length; k += CHUNK) parts.push(s.slice(k, k + CHUNK));
       await writeParts([...ref, 'chunks'], parts, 's');
@@ -79,6 +81,7 @@ async function firebaseCloud(cfg) {
     },
     async getMeta(id) { const s = await F.getDoc(d('nbs', id)); return s.exists() ? { id, ...s.data() } : null; },
     async delNb(id) { await F.deleteDoc(d('nbs', id)); },
+    async touch(id, patch) { await F.updateDoc(d('nbs', id), patch); },
     async unshare(nbId) { await F.updateDoc(d('nbs', nbId), { students: [] }); },
 
     /* student */
@@ -161,6 +164,7 @@ function mockCloud(email) {
     async listMine() { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(K + 'nb.')) { const m = JSON.parse(localStorage.getItem(k)); if (m.owner === user.uid) out.push({ id: k.slice((K + 'nb.').length), ...m }); } } return out; },
     async getMeta(id) { const m = get('nb.' + id); return m ? { id, ...m } : null; },
     async delNb(id) { localStorage.removeItem(K + 'nb.' + id); bump('nb.' + id); },
+    async touch(id, patch) { const m = get('nb.' + id); if (m) set('nb.' + id, { ...m, ...patch }); },
     async delPage(nbId, pid) { localStorage.removeItem(`${K}pg.${nbId}.${pid}`); bump(`pg.${nbId}.${pid}`); },
     async hasBlob(key) { return !!get('blob.' + key); },
     async putBlob(nbId, key, blob) { set('blob.' + key, { nb: nbId, type: blob.type, data: await b64(blob) }); },
