@@ -171,7 +171,7 @@ const S = {
   laserCfg: Object.assign({ mode: 'trail', color: '#ff2d2d', size: 1, fade: 3 }, LS.get('laser', {})),
   penBar: LS.get('penBar', 'pens'),
   dockLocked: LS.get('dockLocked', true),
-  selMode: LS.get('selMode', 'lasso'), selTouch: LS.get('selTouch', false),
+  selMode: LS.get('selMode', 'lasso'), selPart: LS.get('selPart', LS.get('selTouch', false) ? 'touch' : 'cut'),
   tabletKeys: LS.get('tabletKeys', null) || DEFAULT_TKEYS.map(r => ({ ...r })),
   guide: null, laserStroke: 0, panCode: null,
   quick: LS.get('quick', null) || QUICK.slice(),
@@ -536,7 +536,7 @@ const nbCache = new Map();
 function neighbourBitmap(p, k) {          // k = device pixels per page unit
   k = Math.min(k, 4096 / p.w, 4096 / p.h);
   const pdf = p.kind === 'pdf' ? pdfCache.get(pdfKey(p)) || null : null, c = nbCache.get(p);
-  if (c && c.items === p.items && c.base === p.base && c.pdf === pdf && c.bg === p.bg && c.dbg === S.defaultBg && Math.abs(c.k - k) / k < 0.12) return c.cv;
+  if (c && c.items === p.items && c.base === p.base && c.others === p.others && c.pdf === pdf && c.bg === p.bg && c.dbg === S.defaultBg && Math.abs(c.k - k) / k < 0.12) return c.cv;
   const cv = c?.cv || document.createElement('canvas'), W = Math.max(1, Math.ceil(p.w * k)), H = Math.max(1, Math.ceil(p.h * k));
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   const x = cv.getContext('2d'); x.setTransform(k, 0, 0, k, 0, 0);
@@ -546,7 +546,7 @@ function neighbourBitmap(p, k) {          // k = device pixels per page unit
   for (const it of allItems(p)) if (it.t === 'img') drawItem(x, it);
   for (const it of allItems(p)) if (it.t !== 'img') { if (it.hl) { x.save(); x.globalCompositeOperation = DARK ? 'screen' : 'multiply'; drawItem(x, it); x.restore(); } else drawItem(x, it); }
   DARK = dark;
-  nbCache.set(p, { cv, k, items: p.items, base: p.base, pdf, bg: p.bg, dbg: S.defaultBg });
+  nbCache.set(p, { cv, k, items: p.items, base: p.base, others: p.others, pdf, bg: p.bg, dbg: S.defaultBg });
   return cv;
 }
 function drawNeighbour(ctx, n) {
@@ -594,7 +594,7 @@ function followScroll() {
 
 // Layers, bottom to top: page background → objects (images, shapes, symbols, tables) → highlighter (blended) → pen ink.
 // So a highlight drawn over a box or a picture shows on top of it, while handwriting stays crisp above highlights.
-const allItems = p => p.base ? (p.items.length ? p.base.concat(p.items) : p.base) : p.items;
+const allItems = p => (p.base || p.others) ? [...(p.base || []), ...(p.others || []), ...p.items] : p.items;
 const UNDER = it => it.t === 'img' || it.t === 'shape' || it.t === 'sym' || it.t === 'table';
 function drawInk() {
   const p = curPage(), hl = X.hl, ink = X.ink, obj = X.obj; DARK = isDarkPage(p);
@@ -728,7 +728,7 @@ function viewChanged() { placePins(); followScroll(); updateCursor(); if (cellEd
 /* ================= history ================= */
 function commit(page, before) {
   if (before === page.items) return;
-  S.undo.push({ pid: page.id, before, after: page.items }); if (S.undo.length > 400) S.undo.shift(); page.v = (page.v || 0) + 1;
+  markPub(page, before); S.undo.push({ pid: page.id, before, after: page.items }); if (S.undo.length > 400) S.undo.shift(); page.v = (page.v || 0) + 1;
   S.redo = []; markSave(); thumbDirty(page);
 }
 function commitPages(before) { S.undo.push({ type: 'pages', before, after: S.nb.pages.slice(), idx: S.pageIdx }); S.redo = []; markSave(); }
@@ -801,7 +801,8 @@ stage.addEventListener('pointerdown', e => {
   if (act) tool = act;
   else if (e.button !== 0) return;
   const nb = neighbourAt(P.x, P.y); if (nb) { switchToNeighbour(nb); invalidate('bg', 'ink', 'live'); P = evPt(e); S.hover = P; }
-  if (tool === 'doubt') { askDoubt(P); return; }
+  if (tool === 'comment') { newThread(P); return; }
+  if (S.nb?.shared && CS.role === 'viewer' && tool !== 'laser' && !act) { drag = { mode: 'pan', sx: e.clientX, sy: e.clientY, vx: S.view.x, vy: S.view.y }; capture(e); return; }
   capture(e);
   const page = curPage();
   const gh = guideHit(P.x, P.y);
@@ -1079,15 +1080,35 @@ function shapeToInk(s) {
   return { id: uid(), t: 'ink', hl: !!s.hl, color: s.color, size: s.size, opacity: s.opacity ?? 1, style: 'marker', sim: false, pts };
 }
 function topItemAt(x, y) { const r = 5 / S.view.scale; const its = curPage().items; for (let i = its.length - 1; i >= 0; i--) if (itemHit(its[i], x, y, r)) return its[i]; return null; }
+// Lasso / rectangle selection. Items partly inside are handled by S.selPart:
+//   'cut'    — strokes are cut at the lasso edge and only the part inside is selected (default)
+//   'touch'  — anything the lasso touches is selected whole
+//   'mostly' — only items at least 60% inside are selected
 function lassoSelect(poly, add) {
   if (!add) S.sel.clear();
-  for (const it of curPage().items) {
+  const page = curPage(), before = page.items, out = []; let cut = false;
+  for (const it of before) {
+    const splittable = S.selPart === 'cut' && (it.t === 'ink' || (it.t === 'shape' && SPLITTABLE.test(it.kind)));
+    if (splittable) {
+      const src = it.t === 'shape' ? shapeToInk(it) : it, step = Math.max(1.5 / S.view.scale, src.size * 0.6), dense = [];
+      src.pts.forEach((p, k) => { if (k) { const q = src.pts[k - 1], n = Math.floor(Math.hypot(p[0] - q[0], p[1] - q[1]) / step); for (let m = 1; m < n; m++) dense.push([r2(q[0] + (p[0] - q[0]) * m / n), r2(q[1] + (p[1] - q[1]) * m / n), q[2] + (p[2] - q[2]) * m / n]); } dense.push(p); });
+      const ins = dense.map(([x, y]) => inPoly(x, y, poly)), n = ins.filter(Boolean).length;
+      if (!n) { out.push(it); continue; }
+      if (n / dense.length >= 0.9) { out.push(it); S.sel.add(it.id); continue; }
+      // split into runs of inside / outside points; keep each run as its own stroke
+      let run = [dense[0]], state = ins[0]; cut = true;
+      const flush = () => { if (run.length > 1) { const piece = { ...src, id: uid(), pts: run }; out.push(piece); if (state) S.sel.add(piece.id); } };
+      for (let k = 1; k < dense.length; k++) { if (ins[k] !== state) { run.push(dense[k]); flush(); run = [dense[k]]; state = ins[k]; } else run.push(dense[k]); }
+      flush(); continue;
+    }
+    out.push(it);
     let pts = itemPolys(it).flat();
-    if (pts.length > 60) pts = pts.filter((_, i) => i % Math.ceil(pts.length / 60) === 0);
+    if (pts.length > 60) pts = pts.filter((_, k) => k % Math.ceil(pts.length / 60) === 0);
     const inside = pts.filter(([x, y]) => inPoly(x, y, poly)).length;
     const b = itemBBox(it), touches = inside > 0 || poly.some(([x, y]) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
-    if (S.selTouch ? touches : inside / pts.length >= 0.6) S.sel.add(it.id);
+    if (S.selPart === 'touch' ? touches : inside / pts.length >= 0.6) S.sel.add(it.id);
   }
+  if (cut) { page.items = out; commit(page, before); invalidate('ink'); }
 }
 function rotHandle(b) { if (!b) return { x: NaN, y: NaN }; const pad = 6 / S.view.scale; return { x: b.x + b.w / 2, y: b.y - pad - 28 / S.view.scale }; }
 function selItems() { return curPage().items.filter(it => S.sel.has(it.id)); }
@@ -1165,7 +1186,7 @@ function gotoPage(i) {
 function selectPage(i) {
   if (S.editingText) finishText(); if (cellEd) finishCell();
   S.sel.clear(); $('#selBar').hidden = true; S.laser = [];
-  S.pageIdx = i; S.nb.lastPage = i; updatePageUI(); placePins();
+  S.pageIdx = i; S.nb.lastPage = i; updatePageUI(); placePins(); placeChip(); if (CS.panel && !CS.panelAll) renderPanel();
   const cur = document.querySelector('.thumb.cur'); cur?.classList.remove('cur');
   const th = document.querySelector(`.thumb[data-i="${i}"]`); if (th) { th.classList.add('cur'); th.scrollIntoView({ block: 'nearest' }); }
   // prefetch neighbours
@@ -1216,6 +1237,7 @@ function buildThumbs() {
   });
   thumbsEl.appendChild(frag);
   thumbsEl.querySelectorAll('.thumb').forEach(d => io.observe(d));
+  decorateThumbs();
 }
 thumbsEl.addEventListener('click', e => { const t = e.target.closest('.thumb'); if (t) gotoPage(+t.dataset.i); });
 thumbsEl.addEventListener('contextmenu', e => { const t = e.target.closest('.thumb'); if (!t) return; e.preventDefault(); gotoPage(+t.dataset.i); openPageMenu(t); });
@@ -1283,7 +1305,7 @@ function renderDock() {
   const t = S.tool, cc = currentColor(), sz = sizeChoices();
   const b = (id, ic, title, extra = '') => `<button class="tool${t === id ? ' on' : ''}" data-tool="${id}" title="${title}">${icon(ic)}${extra}</button>`;
   dock.innerHTML =
-    b('select', S.selMode === 'rect' ? 'selrect' : S.selMode === 'tap' ? 'select' : 'lasso', 'Select (V) — click again for lasso / rectangle / tap') + b('hand', 'hand', 'Pan (hold Space)') + (S.nb?.shared ? b('doubt', 'doubt', 'Ask a doubt: tap the spot on the page') : '') +
+    b('select', S.selMode === 'rect' ? 'selrect' : S.selMode === 'tap' ? 'select' : 'lasso', 'Select (V) — click again for lasso / rectangle / tap') + b('hand', 'hand', 'Pan (hold Space)') + (canCommentUI() ? b('comment', 'doubt', 'Comment / ask a doubt: tap a spot on the page') : '') +
     '<div class="sep"></div>' +
     penButtons(t) +
     `<button class="addpen" data-act="addpen" title="Save a new pen">${icon('plus')}</button>` +
@@ -1548,10 +1570,11 @@ function openToolPopover(tool, anchor) {
   if (tool === 'select') {
     openPopover(anchor, `<div class="penpop">${ppHead('Select')}
       ${ppModes([['lasso', 'Lasso', 'lasso'], ['rect', 'Rectangle', 'selrect'], ['tap', 'Tap only', 'm_tap']], S.selMode)}
-      ${ppSwitch('touch', 'Grab anything touched', 'Otherwise items must be mostly inside', S.selTouch)}
+      <div class="pp-sec">Strokes partly inside the lasso</div>
+      <div class="seg pp-part">${[['cut', 'Cut — take the part inside'], ['touch', 'Take whole stroke'], ['mostly', 'Only if mostly inside']].map(([v, l]) => `<button data-p="${v}" class="${S.selPart === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="pp-tips"><span><kbd>Shift</kbd> tap to add / remove</span><span><kbd>⟳</kbd> top handle rotates</span><span><kbd>↘</kbd> corner resizes</span><span><kbd>⌘A</kbd> select all</span></div></div>`, el => {
       ppPick(el, '[data-m]', b => { S.selMode = b.dataset.m; LS.set('selMode', S.selMode); renderDock(); popAnchor = dock.querySelector('[data-tool=select]'); });
-      el.querySelector('[data-k=touch]').onchange = e => { S.selTouch = e.target.checked; LS.set('selTouch', S.selTouch); };
+      ppPick(el, '[data-p]', b => { S.selPart = b.dataset.p; LS.set('selPart', S.selPart); });
     });
     return;
   }
@@ -2919,28 +2942,45 @@ function checkForUpdate(manual) {
 }
 
 
-/* ================= students: sharing, live sync, private notes, doubt pins ================= */
+/* ================= students: sharing, roles, visible pages, class writing, comment threads ================= */
 let CLOUD = null;
-const CS = { user: null, t: 0, busy: false, pv: new Map(), metaSig: '', blobsUp: new Set(), unsubs: [], doubts: [], seenDoubts: null, mineSaved: new Map(), order: [] };
+const CS = { user: null, t: 0, busy: false, metaSig: '', blobsUp: new Set(), unsubs: [], threads: [], seenT: null, tUnsub: null, tFor: null,
+  mineSaved: new Map(), order: [], role: null, writeClass: false, sUnsub: null, sFor: null, panel: false, panelAll: false, showResolved: false, focus: null };
 if (location.search.includes('mockcloud')) { window.__CS = CS; window.__S = S; }   // test hook
 const $pins = document.createElement('div'); $pins.id = 'pins'; $('#stage').appendChild($pins);
+const $cpanel = document.createElement('aside'); $cpanel.id = 'cpanel'; $cpanel.hidden = true; $('#main').appendChild($cpanel);
+const $chip = document.createElement('div'); $chip.id = 'classChip'; $chip.hidden = true; $('#stage').appendChild($chip);
 const shareLink = id => location.origin + location.pathname + '#shared=' + id;
+const ROLES = [['viewer', 'Viewer', 'can only look'], ['commenter', 'Commenter', 'own notes, doubts & comments'], ['editor', 'Editor', 'can also write for the class']];
+const roleName = r => (ROLES.find(x => x[0] === r) || ROLES[1])[1];
 const nbKeys = nb => { const k = new Set(Object.values(nb.sources || {}).map(x => x.blob)); for (const p of nb.pages) { if (p.bg?.image) k.add(p.bg.image); for (const it of p.items) if (it.t === 'img') k.add(it.key); } return k; };
+const pageVisible = (nb, p) => !nb.cloud || nb.cloud.pages !== 'some' || !!nb.cloud.vis?.[p.id];
+const amOwner = () => S.nb && !S.nb.shared;
+const cloudNbId = () => S.nb?.shared ? S.nb.shared.id : S.nb?.id;
+const canCommentUI = () => !!S.nb && (S.nb.shared ? CS.role !== 'viewer' : !!S.nb.cloud?.students?.length) && !!CLOUD?.user;
 
 initCloud().then(c => {
   CLOUD = c; updateCloudUI(); if (!c) return;
-  c.onAuth(u => { CS.user = u; updateCloudUI(); if (!home.hidden) renderHome(); openSharedFromLink(); if (S.nb && !S.nb.shared) { watchDoubts(); if (S.nb.cloud) cloudSoon(true); } });
+  c.onAuth(u => { CS.user = u; updateCloudUI(); if (!home.hidden) renderHome(); openSharedFromLink(); if (S.nb && !S.nb.shared) { watchThreads(); watchClassLayers(); if (S.nb.cloud) cloudSoon(true); } });
 });
 function updateCloudUI() {
-  const nb = S.nb, student = !!nb?.shared;
-  if (document.body.classList.contains('student') !== student) { document.body.classList.toggle('student', student); renderDock(); }
+  const nb = S.nb, student = !!nb?.shared, role = student ? CS.role : null;
+  const cls = { student, viewer: role === 'viewer', editor: role === 'editor' };
+  let changed = false; for (const [k, v] of Object.entries(cls)) if (document.body.classList.contains(k) !== v) { document.body.classList.toggle(k, v); changed = true; }
+  if (changed) renderDock();
   $('#btnShare').hidden = student;
   $('#btnShare').classList.toggle('on', !!nb?.cloud?.students?.length);
-  $('#btnDoubts').hidden = !(nb && (student || nb.cloud?.students?.length));
+  $('#btnComments').hidden = !(nb && (student || nb.cloud?.students?.length));
   $('#nbName').readOnly = student;
-  const open = CS.doubts.filter(d => !d.resolved).length;
-  $('#btnDoubts').querySelector('b').textContent = open || ''; $('#btnDoubts').classList.toggle('alert', !student && open > 0);
-  $('#sharedPill').hidden = !student; if (student) $('#sharedPill').innerHTML = `${icon('live')}<span>Live from <b>${esc(nb.shared.ownerName || 'teacher')}</b></span>`;
+  const open = CS.threads.filter(t => !t.resolved), doubts = open.filter(t => t.vis === 'private');
+  $('#btnComments').querySelector('b').textContent = open.length || ''; $('#btnComments').classList.toggle('alert', !student && doubts.length > 0);
+  const pill = $('#sharedPill'); pill.hidden = !student;
+  if (student) {
+    pill.innerHTML = `${icon('live')}<span>Live from <b>${esc(nb.shared.ownerName || 'teacher')}</b> · ${roleName(role)}</span>` +
+      (role === 'editor' ? `<button data-wc class="${CS.writeClass ? 'on' : ''}" title="Where your writing goes">${CS.writeClass ? 'Writing for class' : 'Writing privately'}</button>` : '');
+    pill.querySelector('[data-wc]')?.addEventListener('click', () => { CS.writeClass = !CS.writeClass; toast(CS.writeClass ? 'What you write now is visible to the whole class' : 'What you write now is private to you', 2200); updateCloudUI(); });
+  }
+  decorateThumbs(); placeChip(); if (CS.panel) renderPanel();
 }
 
 /* ---------- teacher: push changes ---------- */
@@ -2950,7 +2990,7 @@ function cloudSoon(now) {
 }
 async function cloudPush() {
   if (CS.busy) return cloudSoon();
-  const nb = S.nb; if (!nb?.cloud?.students?.length || !CLOUD?.user) return;
+  const nb = S.nb; if (!nb?.cloud?.students?.length || !CLOUD?.user || nb.shared) return;
   CS.busy = true;
   try {
     const keys = nbKeys(nb);
@@ -2958,25 +2998,24 @@ async function cloudPush() {
       if (!(await CLOUD.hasBlob(k))) { const b = await DB.get('blobs', k); if (b) { $('#saveState').textContent = 'Uploading for students…'; await CLOUD.putBlob(nb.id, k, b); } }
       CS.blobsUp.add(k);
     }
-    const sig = JSON.stringify([nb.name, nb.pages.map(p => p.id), nb.cloud.students, Object.keys(nb.sources || {})]);
+    const sig = JSON.stringify([nb.name, nb.pages.map(p => p.id), nb.cloud.students, nb.cloud.roles, Object.keys(nb.sources || {})]);
     if (sig !== CS.metaSig) {
-      await CLOUD.putMeta(nb, nb.cloud.students);
+      await CLOUD.putMeta(nb, nb.cloud.students, nb.cloud.roles || {});
       const ids = new Set(nb.pages.map(p => p.id)); for (const id of CS.order) if (!ids.has(id)) await CLOUD.delPage(nb.id, id).catch(() => {});
       CS.metaSig = sig; CS.order = nb.pages.map(p => p.id);
     }
     nb.cloud.pv ||= {};
     for (let i = 0; i < nb.pages.length; i++) {
-      const p = nb.pages[i], ps = `${p.v || 0}|${i}|${p.w}|${p.h}|${JSON.stringify(p.bg || '')}`;
+      const p = nb.pages[i], vis = pageVisible(nb, p), ps = `${vis ? p.v || 0 : 'hidden'}|${i}|${p.w}|${p.h}|${JSON.stringify(p.bg || '')}`;
       if (nb.cloud.pv[p.id] === ps) continue;
-      await CLOUD.putPage(nb.id, p, i); nb.cloud.pv[p.id] = ps;
+      await CLOUD.putPage(nb.id, p, i, vis); nb.cloud.pv[p.id] = ps;
     }
-    nb.cloud.at = Date.now(); if (!S.nb?.shared) $('#saveState').textContent = 'Live · synced';
+    nb.cloud.at = Date.now(); $('#saveState').textContent = 'Live · synced';
   } catch (e) { console.error(e); toast('Sharing sync failed: ' + e.message, 3000); }
   CS.busy = false;
 }
 
-/* ---------- teacher: share dialog ---------- */
-$('#btnShare').onclick = () => openShare();
+/* ---------- sign in ---------- */
 function signInBlock(why) {
   return `<div class="sh-sign"><p>${why}</p>
     <button class="pbtn primary" data-g>${icon('share')}Continue with Google</button>
@@ -2991,38 +3030,54 @@ function wireSignIn(root, after) {
   });
   root.querySelector('[data-em]')?.addEventListener('keydown', e => e.stopPropagation());
 }
+
+/* ---------- teacher: share dialog (students, roles, visible pages) ---------- */
+$('#btnShare').onclick = () => openShare();
 function openShare() {
   const nb = S.nb; if (!nb || nb.shared) return;
   if (!CLOUD) {
-    card.innerHTML = `<h2>Share with students</h2><div class="sub">Sharing needs a free Firebase project (one-time, about 10 minutes). Follow <b>CLOUD-SETUP.md</b> in the Inkboard folder, then paste the config into <b>cloud-config.js</b>.</div>
-      <div class="btnrow"><a class="pbtn primary" href="https://github.com/ritvikbansal30/inkboard/blob/main/CLOUD-SETUP.md" target="_blank">Open setup guide</a><button class="pbtn" data-x>Close</button></div>`;
+    card.innerHTML = `<h2>Share with students</h2><div class="sub">Sharing needs the one-time Firebase setup in <b>CLOUD-SETUP.md</b>.</div><div class="btnrow"><button class="pbtn" data-x>Close</button></div>`;
     modal.hidden = false; card.querySelector('[data-x]').onclick = closeModal; return;
   }
   if (!CS.user) { card.innerHTML = `<h2>Share with students</h2>${signInBlock('Sign in first, so students know the notes are from you.')}`; modal.hidden = false; wireSignIn(card, openShare); return; }
-  const list = [...(nb.cloud?.students || [])];
+  const list = [...(nb.cloud?.students || [])], roles = { ...(nb.cloud?.roles || {}) };
+  let mode = nb.cloud?.pages === 'some' ? 'some' : 'all', vis = { ...(nb.cloud?.vis || {}) }, newRole = 'commenter';
+  const roleSel = (cur, attr) => `<select ${attr}>${ROLES.map(([v, l, d]) => `<option value="${v}" ${cur === v ? 'selected' : ''} title="${d}">${l}</option>`).join('')}</select>`;
   const draw = () => {
+    const nVis = nb.pages.filter(p => vis[p.id]).length;
     card.innerHTML = `<h2>Share “${esc(nb.name)}”</h2>
-      <div class="sub">Students sign in with these emails and see this notebook live as you write. They can add their own private notes and ask doubts; they can't change your pages.</div>
-      <div class="sh-row"><input data-add placeholder="Add student emails (comma or space separated)"><button class="pbtn primary" data-plus>Add</button></div>
-      <div class="sh-list">${list.length ? list.map((e, i) => `<div class="sh-st">${icon('share')}<span>${esc(e)}</span><button data-rm="${i}" title="Remove">${icon('x')}</button></div>`).join('') : '<div class="note">No students yet.</div>'}</div>
+      <div class="sub">Students sign in with these emails. <b>Viewer</b>: only looks · <b>Commenter</b>: own private notes, doubts and comments · <b>Editor</b>: can also write on the board for the whole class.</div>
+      <div class="sh-row"><input data-add placeholder="Add student emails (comma or space separated)">${roleSel(newRole, 'data-nr')}<button class="pbtn primary" data-plus>Add</button></div>
+      <div class="sh-list">${list.length ? list.map((e, i) => `<div class="sh-st">${icon('share')}<span>${esc(e)}</span>${roleSel(roles[e] || 'commenter', `data-role="${i}"`)}<button data-rm="${i}" title="Remove">${icon('x')}</button></div>`).join('') : '<div class="note">No students yet.</div>'}</div>
+      <div class="sh-sec">Pages students can see</div>
+      <div class="seg sh-mode"><button data-pm="all" class="${mode === 'all' ? 'on' : ''}">All pages</button><button data-pm="some" class="${mode === 'some' ? 'on' : ''}">Only pages I choose</button></div>
+      ${mode === 'some' ? `<div class="sh-pages">${nb.pages.map((p, i) => `<button data-pv="${p.id}" class="${vis[p.id] ? 'on' : ''}">${i + 1}</button>`).join('')}</div>
+        <div class="sh-pgact"><span>${nVis} of ${nb.pages.length} visible</span><button data-pa="all">All</button><button data-pa="none">None</button><button data-pa="cur">+ Current page</button></div>
+        <div class="note">Tip: in the page sidebar, click the eye on any page to show or hide it. New pages stay hidden until you show them.</div>` : ''}
       <div class="sh-link"><input readonly value="${esc(shareLink(nb.id))}"><button class="pbtn" data-copy>Copy link</button></div>
       <div class="btnrow"><button class="pbtn primary" data-save>${nb.cloud?.students?.length ? 'Save' : 'Share now'}</button><button class="pbtn" data-mail>${icon('share')}Email students</button>${nb.cloud?.students?.length ? '<button class="pbtn danger" data-stop>Stop sharing</button>' : ''}</div>
       <div class="note">Signed in as ${esc(CS.user.email)} · <a href="#" data-out>sign out</a></div>`;
     const inp = card.querySelector('[data-add]');
+    const add = () => { const v = inp.value; v.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(x => /\S+@\S+\.\S+/.test(x) && !list.includes(x)).forEach(x => { list.push(x); roles[x] = newRole; }); inp.value = ''; draw(); card.querySelector('[data-add]').focus(); };
     inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') add(); };
-    const add = () => { inp.value.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(x => /\S+@\S+\.\S+/.test(x) && !list.includes(x)).forEach(x => list.push(x)); draw(); card.querySelector('[data-add]').focus(); };
+    card.querySelector('[data-nr]').onchange = e => { newRole = e.target.value; };
     card.querySelector('[data-plus]').onclick = add;
-    card.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { list.splice(+b.dataset.rm, 1); draw(); });
+    card.querySelectorAll('[data-role]').forEach(sel => sel.onchange = () => { roles[list[+sel.dataset.role]] = sel.value; });
+    card.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { delete roles[list[+b.dataset.rm]]; list.splice(+b.dataset.rm, 1); draw(); });
+    card.querySelectorAll('[data-pm]').forEach(b => b.onclick = () => { mode = b.dataset.pm; if (mode === 'some' && !Object.values(vis).some(Boolean)) vis[curPage().id] = true; draw(); });
+    card.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => { vis[b.dataset.pv] = !vis[b.dataset.pv]; draw(); });
+    card.querySelectorAll('[data-pa]').forEach(b => b.onclick = () => { const a = b.dataset.pa; if (a === 'cur') vis[curPage().id] = true; else nb.pages.forEach(p => { vis[p.id] = a === 'all'; }); draw(); });
     card.querySelector('[data-copy]').onclick = () => { navigator.clipboard?.writeText(shareLink(nb.id)); toast('Link copied', 1200); };
     card.querySelector('[data-mail]').onclick = () => {
-      const body = `Hi,\n\nI've shared my class notes "${nb.name}" with you on Inkboard. Open this link and sign in with this email address (Google, or a sign-in link):\n\n${shareLink(nb.id)}\n\nYou'll see the notes live during class, can add your own notes, and can ask doubts on any page.`;
+      const body = `Hi,\n\nI've shared my class notes "${nb.name}" with you on Inkboard. Open this link and sign in with this email address (Google, or a sign-in link):\n\n${shareLink(nb.id)}\n\nYou'll see the notes live during class.`;
       location.href = `mailto:?bcc=${encodeURIComponent(list.join(','))}&subject=${encodeURIComponent('Class notes: ' + nb.name)}&body=${encodeURIComponent(body)}`;
     };
     card.querySelector('[data-save]').onclick = async () => {
       if (inp.value.trim()) add();
-      nb.cloud = { ...(nb.cloud || {}), students: list.slice() }; CS.metaSig = ''; markSave(); closeModal();
+      for (const e of Object.keys(roles)) if (!list.includes(e)) delete roles[e];
+      nb.cloud = { ...(nb.cloud || {}), students: list.slice(), roles, pages: mode, vis }; CS.metaSig = ''; markSave(); closeModal();
       toast(list.length ? `Sharing with ${list.length} student${list.length > 1 ? 's' : ''}…` : 'Saved', 1600);
-      await cloudPush(); updateCloudUI(); watchDoubts(); if (list.length) toast('Shared · your changes now sync live', 2000);
+      await cloudPush(); updateCloudUI(); watchThreads(); watchClassLayers(); if (list.length) toast('Shared · your changes now sync live', 2000);
     };
     card.querySelector('[data-stop]')?.addEventListener('click', async () => {
       if (!confirm('Stop sharing? Students lose access to this notebook.')) return;
@@ -3032,26 +3087,60 @@ function openShare() {
   };
   draw(); modal.hidden = false;
 }
+// eye buttons on page thumbnails (teacher, "only pages I choose")
+function decorateThumbs() {
+  const nb = S.nb, on = nb && !nb.shared && nb.cloud?.students?.length && nb.cloud.pages === 'some';
+  thumbsEl.classList.toggle('vismode', !!on);
+  thumbsEl.querySelectorAll('.thumb').forEach(t => {
+    let b = t.querySelector('.veye'); const p = nb?.pages[+t.dataset.i];
+    if (!on || !p) { b?.remove(); t.classList.remove('hiddenpg'); return; }
+    const v = !!nb.cloud.vis?.[p.id];
+    if (!b) { b = document.createElement('button'); b.className = 'veye'; t.appendChild(b); b.onclick = e => { e.stopPropagation(); const pg = S.nb.pages[+t.dataset.i]; S.nb.cloud.vis ||= {}; S.nb.cloud.vis[pg.id] = !S.nb.cloud.vis[pg.id]; markSave(); decorateThumbs(); toast(S.nb.cloud.vis[pg.id] ? `Page ${+t.dataset.i + 1} is now visible to students` : `Page ${+t.dataset.i + 1} hidden from students`, 1500); }; }
+    b.title = v ? 'Visible to students: click to hide' : 'Hidden from students: click to show'; b.innerHTML = v ? '👁' : '⊘'; t.classList.toggle('hiddenpg', !v);
+  });
+}
 
-/* ---------- opening a notebook: teacher (watch doubts) or student (live) ---------- */
+/* ---------- opening notebooks ---------- */
 function cloudOnOpen(nb) {
-  if (CS.dFor !== (nb.shared ? 's:' + nb.shared.id : 'o:' + nb.id)) { CS.dUnsub?.(); CS.dUnsub = null; CS.dFor = null; CS.doubts = []; CS.seenDoubts = null; }
-  if (!nb.shared) { CS.unsubs.forEach(f => f()); CS.unsubs = []; }
-  CS.pv = new Map(); CS.metaSig = ''; CS.order = nb.cloud ? nb.pages.map(p => p.id) : [];
-  updateCloudUI(); placePins(); if (!nb.shared) watchDoubts();
+  const key = nb.shared ? 's:' + nb.shared.id : 'o:' + nb.id;
+  if (CS.tFor !== key) { CS.tUnsub?.(); CS.tUnsub = null; CS.tFor = null; CS.threads = []; CS.seenT = null; }
+  if (CS.sFor !== key) { CS.sUnsub?.(); CS.sUnsub = null; CS.sFor = null; }
+  if (!nb.shared) { CS.unsubs.forEach(f => f()); CS.unsubs = []; for (const p of nb.pages) delete p.others; }
+  CS.metaSig = ''; CS.order = nb.cloud ? nb.pages.map(p => p.id) : [];
+  updateCloudUI(); placePins(); if (!nb.shared) { watchThreads(); watchClassLayers(); }
 }
-function watchDoubts() {
+// editors' class writing → page.others (shown to everyone, owned by the student who wrote it)
+function watchClassLayers() {
   const nb = S.nb; if (!CLOUD || !CS.user || !nb) return;
-  const id = nb.shared ? nb.shared.id : nb.id, owner = !nb.shared; if (owner && !nb.cloud?.students?.length) return;
-  const key = (owner ? 'o:' : 's:') + id; if (CS.dFor === key) return; CS.dUnsub?.(); CS.dFor = key;
-  CS.dUnsub = (CLOUD.watchDoubts(id, owner, list => {
+  const owner = !nb.shared, id = cloudNbId(); if (owner && !nb.cloud?.students?.length) return;
+  const key = (owner ? 'o:' : 's:') + id; if (CS.sFor === key) return; CS.sUnsub?.(); CS.sFor = key;
+  let firstOwn = !owner;
+  CS.sUnsub = CLOUD.watchShared(id, list => {
     if (S.nb !== nb) return;
-    if (owner && CS.seenDoubts) for (const d of list) if (!CS.seenDoubts.has(d.id)) { const pi = nb.pages.findIndex(p => p.id === d.page); toast(`New doubt from ${d.name} on page ${pi + 1}`, 3000); }
-    if (!owner && CS.doubts.length) for (const d of list) { const o = CS.doubts.find(x => x.id === d.id); if (o && d.reply && d.reply !== o.reply) toast('Your teacher answered your doubt', 2500); }
-    CS.seenDoubts = new Set(list.map(d => d.id)); CS.doubts = list; updateCloudUI(); placePins();
-  }));
+    const by = new Map(); for (const L of list) { if (L.uid === CS.user.uid) continue; const a = by.get(L.page) || []; a.push(...L.items.map(it => ({ ...it, by: L.name, byId: L.id }))); by.set(L.page, a); }
+    for (const p of nb.pages) { const o = by.get(p.id) || null; if ((p.others?.length || 0) !== (o?.length || 0) || JSON.stringify(p.others || null) !== JSON.stringify(o)) { p.others = o; thumbDirty(p); } }
+    if (firstOwn) {   // a student's own class writing comes back into their own layer (marked pub)
+      firstOwn = false;
+      for (const L of list) if (L.uid === CS.user.uid) { const p = nb.pages.find(q => q.id === L.page); if (p && !p.items.some(it => it.pub)) { p.items = [...p.items, ...L.items.map(it => ({ ...it, pub: 1 }))]; CS.mineSaved.set(p.id, p.items); } }
+    }
+    CS.layers = list; invalidate('bg', 'ink'); placeChip();
+  });
 }
-
+// teacher: chip to keep or clear what students wrote on this page
+function placeChip() {
+  const p = S.nb && curPage(), others = amOwner() ? p?.others : null;
+  if (!others?.length) { $chip.hidden = true; return; }
+  const names = [...new Set(others.map(o => o.by))];
+  $chip.hidden = false;
+  $chip.innerHTML = `${icon('pen')}<span>Class writing by <b>${esc(names.join(', '))}</b></span><button data-k>Keep on my page</button><button data-c>Clear</button>`;
+  $chip.onpointerdown = e => e.stopPropagation();
+  const ids = () => [...new Set(others.map(o => o.byId))];
+  $chip.querySelector('[data-k]').onclick = async () => {
+    const before = p.items; p.items = [...before, ...others.map(({ by, byId, pub, ...it }) => ({ ...it, id: uid() }))]; commit(p, before); invalidate('ink');
+    for (const id of ids()) await CLOUD.delShared(S.nb.id, id).catch(() => {}); toast('Added to your page', 1400);
+  };
+  $chip.querySelector('[data-c]').onclick = async () => { for (const id of ids()) await CLOUD.delShared(S.nb.id, id).catch(() => {}); toast('Cleared students’ writing on this page', 1400); };
+}
 async function openSharedFromLink() {
   const m = location.hash.match(/shared=([\w-]+)/); if (!m || !CLOUD) return;
   if (!CS.user) { openHome(); return; }
@@ -3065,9 +3154,9 @@ async function ensureBlob(k) {
 async function openShared(id) {
   if (!CLOUD?.user) return openHome();
   toast('Opening shared notes…', 1500);
-  CS.unsubs.forEach(f => f()); CS.unsubs = []; CS.mineSaved = new Map();
-  const mine = await CLOUD.loadMine(id).catch(() => ({}));
-  let nb = null, meta = null, first = true, chain = Promise.resolve();
+  CS.unsubs.forEach(f => f()); CS.unsubs = []; CS.mineSaved = new Map(); CS.writeClass = false;
+  let mine = {};
+  let nb = null, meta = null, first = true, chain = Promise.resolve(), pagesNow = null;
   const apply = list => { chain = chain.then(() => applyNow(list)).catch(e => console.error(e)); };
   const applyNow = async (list) => {
     if (!meta) return;
@@ -3075,7 +3164,7 @@ async function openShared(id) {
     for (const p of list) { if (p.bg?.image) await ensureBlob(p.bg.image); for (const it of p.items) if (it.t === 'img') await ensureBlob(it.key); }
     const old = nb ? new Map(nb.pages.map(p => [p.id, p])) : new Map(), curId = nb?.pages[S.pageIdx]?.id;
     const pages = order.filter(pid => byId.has(pid)).map(pid => {
-      const t = byId.get(pid), o = old.get(pid), { items, i: _i, v: _v, ...pm } = t;
+      const t = byId.get(pid), o = old.get(pid), { items, i: _i, v: _v, vis: _vs, ...pm } = t;
       if (o) { const changed = o.base !== items; Object.assign(o, pm); o.base = items; if (changed) thumbDirty(o); return o; }
       const np = { ...pm, id: pid, base: items, items: mine[pid] || [] }; CS.mineSaved.set(pid, np.items); return np;
     });
@@ -3083,29 +3172,44 @@ async function openShared(id) {
       first = false;
       for (const k of Object.values(meta.sources || {}).map(x => x.blob)) await ensureBlob(k);
       nb = { id: 'shared-' + id, shared: { id, owner: meta.owner, ownerName: meta.ownerName }, name: meta.name, sources: meta.sources || {}, pages, lastPage: 0, created: Date.now(), updated: Date.now() };
-      if (!pages.length) nb.pages = [blankPage()];
-      closeHome(); await openNotebook(nb); watchDoubts(); return;
+      if (!pages.length) { toast('Your teacher hasn’t made any pages visible yet', 3000); nb.pages = [{ ...blankPage(), base: [] }]; }
+      closeHome(); await openNotebook(nb); watchThreads(); watchClassLayers(); return;
     }
     if (S.nb !== nb) return;
     const reorder = pages.length !== nb.pages.length || pages.some((p, i) => p !== nb.pages[i]);
-    nb.pages = pages.length ? pages : nb.pages; nb.name = meta.name; nb.sources = meta.sources || {}; $('#nbName').value = nb.name;
+    if (pages.length) nb.pages = pages; nb.name = meta.name; nb.sources = meta.sources || {}; $('#nbName').value = nb.name;
     if (reorder) { buildThumbs(); const ni = Math.max(0, nb.pages.findIndex(p => p.id === curId)); selectPage(ni); }
-    invalidate('bg', 'ink'); updatePageUI();
+    invalidate('bg', 'ink'); updatePageUI(); placePins();
   };
-  let pagesNow = null;
-  CS.unsubs.push(CLOUD.watchNotebook(id, m => {
+  CS.unsubs.push(CLOUD.watchNotebook(id, async m => {
     if (!m) { toast("You don't have access to these notes (ask your teacher to add your email).", 4000); if (S.nb?.shared?.id === id) openHome(); return; }
-    meta = m; if (pagesNow) apply(pagesNow);
+    const role = m.roles?.[CS.user.email] || 'commenter', firstMeta = !meta;
+    if (CS.role && CS.role !== role && !firstMeta) toast(`Your access changed to ${roleName(role)}`, 2500);
+    CS.role = role; meta = m;
+    if (firstMeta && role !== 'viewer') mine = await CLOUD.loadMine(id).catch(() => ({}));
+    if (role !== 'editor') CS.writeClass = false;
+    updateCloudUI(); if (pagesNow) apply(pagesNow);
   }, e => toast('Could not open: ' + e.message, 4000)));
-  CS.unsubs.push(CLOUD.watchPages(id, list => { pagesNow = list; apply(list); }, e => toast('Could not load pages: ' + e.message, 4000)));
+  CS.unsubs.push(CLOUD.watchPages(id, list => { pagesNow = list; apply(list); }, e => toast('Could not load pages: ' + e.message, 4000), false));
 }
-// a student's own notes: saved to the cloud (only they can read them)
+// a student's own writing: private notes → "mine", class writing (editors) → "shared"
 async function saveMineNow() {
-  const nb = S.nb; if (!nb?.shared || !CLOUD?.user) return;
+  const nb = S.nb; if (!nb?.shared || !CLOUD?.user || CS.role === 'viewer') return;
   try {
-    for (const p of nb.pages) if (CS.mineSaved.get(p.id) !== p.items) { await CLOUD.saveMine(nb.shared.id, p.id, p.items); CS.mineSaved.set(p.id, p.items); }
+    for (const p of nb.pages) {
+      if (CS.mineSaved.get(p.id) === p.items) continue;
+      const priv = p.items.filter(it => !it.pub), pub = p.items.filter(it => it.pub);
+      await CLOUD.saveMine(nb.shared.id, p.id, priv);
+      if (CS.role === 'editor') await CLOUD.saveShared(nb.shared.id, p.id, pub);
+      CS.mineSaved.set(p.id, p.items);
+    }
     $('#saveState').textContent = 'Your notes saved';
   } catch (e) { $('#saveState').textContent = 'Not saved!'; toast('Could not save your notes: ' + e.message, 3000); }
+}
+// editors writing "for class": mark new items so they go to the shared layer
+function markPub(page, before) {
+  if (!S.nb?.shared || !CS.writeClass || CS.role !== 'editor') return;
+  const old = new Set(before); for (const it of page.items) if (!old.has(it)) it.pub = 1;
 }
 
 /* ---------- dashboard: notes shared with me ---------- */
@@ -3121,56 +3225,88 @@ async function fillShared() {
   box.querySelector('[data-out]').onclick = async e => { e.preventDefault(); await CLOUD.signOut(); renderHome(); };
   const list = await CLOUD.listShared().catch(e => { box.querySelector('.sb-list').innerHTML = `<div class="note">Could not load: ${esc(e.message)}</div>`; return null; });
   if (!list) return;
-  box.querySelector('.sb-list').innerHTML = list.length ? list.sort((a, b) => b.updated - a.updated).map(m => `<button class="sb-card" data-sh="${esc(m.id)}">${icon('live')}<span><b>${esc(m.name)}</b><small>from ${esc(m.ownerName || m.ownerEmail)} · ${(m.order || []).length} pages</small></span></button>`).join('')
+  box.querySelector('.sb-list').innerHTML = list.length ? list.sort((a, b) => b.updated - a.updated).map(m => `<button class="sb-card" data-sh="${esc(m.id)}">${icon('live')}<span><b>${esc(m.name)}</b><small>from ${esc(m.ownerName || m.ownerEmail)} · ${roleName(m.roles?.[CS.user.email] || 'commenter')}</small></span></button>`).join('')
     : `<div class="note">Nothing shared with ${esc(CS.user.email)} yet. Ask your teacher to add this email.</div>`;
   box.querySelectorAll('[data-sh]').forEach(b => b.onclick = () => openShared(b.dataset.sh));
 }
 
-/* ---------- doubt pins ---------- */
-function askDoubt(P) {
-  const nb = S.nb, pg = curPage();
-  card.innerHTML = `<h2>Ask a doubt</h2><div class="sub">Pinned to page ${S.pageIdx + 1}. Your teacher sees it live and can answer here.</div>
-    <textarea data-q rows="4" placeholder="Type your question…"></textarea>
-    <div class="btnrow"><button class="pbtn primary" data-send>Pin doubt</button><button class="pbtn" data-x>Cancel</button></div>`;
-  modal.hidden = false; const ta = card.querySelector('[data-q]'); ta.focus(); ta.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(); };
+/* ---------- comment threads (Google Docs style) ---------- */
+function watchThreads() {
+  const nb = S.nb; if (!CLOUD || !CS.user || !nb) return;
+  const owner = !nb.shared, id = cloudNbId(); if (owner && !nb.cloud?.students?.length) return;
+  const key = (owner ? 'o:' : 's:') + id; if (CS.tFor === key) return; CS.tUnsub?.(); CS.tFor = key;
+  CS.tUnsub = CLOUD.watchThreads(id, owner, list => {
+    if (S.nb !== nb) return;
+    const prev = new Map(CS.threads.map(t => [t.id, t]));
+    if (CS.seenT) for (const t of list) {
+      const o = prev.get(t.id), pi = nb.pages.findIndex(p => p.id === t.page) + 1;
+      if (!o && t.uid !== CS.user.uid) toast(`${t.vis === 'private' ? 'New doubt' : 'New comment'} from ${t.name} on page ${pi}`, 3000);
+      else if (o && (t.msgs?.length || 0) > (o.msgs?.length || 0)) { const m = t.msgs[t.msgs.length - 1]; if (m.uid !== CS.user.uid) toast(`${m.name} replied: ${m.text.slice(0, 60)}`, 3000); }
+    }
+    CS.seenT = true; CS.threads = list; updateCloudUI(); placePins();
+  });
+}
+function newThread(P) {
+  const nb = S.nb, pg = curPage(), owner = amOwner();
+  card.innerHTML = `<h2>${owner ? 'Comment for the class' : 'Ask or comment'}</h2><div class="sub">Pinned to page ${S.pageIdx + 1}.</div>
+    ${owner ? '' : `<div class="seg sh-mode"><button data-v="private" class="on">🔒 Private doubt (only teacher)</button><button data-v="class">💬 Comment for the class</button></div>`}
+    <textarea data-q rows="4" placeholder="${owner ? 'Write a note students will see here…' : 'Type your question or comment…'}"></textarea>
+    <div class="btnrow"><button class="pbtn primary" data-send>Post</button><button class="pbtn" data-x>Cancel</button></div>`;
+  modal.hidden = false; let vis = owner ? 'class' : 'private';
+  card.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { vis = b.dataset.v; card.querySelectorAll('[data-v]').forEach(x => x.classList.toggle('on', x === b)); });
+  const ta = card.querySelector('[data-q]'); ta.focus(); ta.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(); };
   const send = async () => {
     const text = ta.value.trim(); if (!text) return ta.focus(); closeModal();
-    try { await CLOUD.addDoubt(nb.shared.id, { page: pg.id, x: r2(P.x), y: r2(P.y), text }); toast('Doubt pinned · your teacher can see it', 1800); setTool('ink'); }
-    catch (e) { toast('Could not send: ' + e.message, 3000); }
+    try { await CLOUD.addThread(cloudNbId(), { page: pg.id, x: r2(P.x), y: r2(P.y), text, vis }); toast(vis === 'private' ? 'Doubt sent to your teacher' : 'Comment posted', 1600); openPanel(); }
+    catch (e) { toast('Could not post: ' + e.message, 3000); }
   };
   card.querySelector('[data-send]').onclick = send; card.querySelector('[data-x]').onclick = closeModal;
 }
+const visibleThreads = () => CS.threads.filter(t => CS.showResolved || !t.resolved);
 function placePins() {
   if (!S.nb) { $pins.innerHTML = ''; return; }
-  const pg = curPage(), v = S.view, list = CS.doubts.filter(d => d.page === pg?.id);
-  $pins.innerHTML = list.map(d => `<button class="pin${d.resolved ? ' done' : d.reply ? ' answered' : ''}" data-d="${d.id}" style="left:${v.x + d.x * v.scale}px;top:${v.y + d.y * v.scale}px" title="${esc(d.name)}: ${esc(d.text)}"><span>${d.resolved ? '✓' : '?'}</span></button>`).join('');
-  $pins.querySelectorAll('.pin').forEach(b => { b.onpointerdown = e => e.stopPropagation(); b.onclick = e => { e.stopPropagation(); openDoubt(CS.doubts.find(d => d.id === b.dataset.d), b); }; });
+  const pg = curPage(), v = S.view, list = visibleThreads().filter(t => t.page === pg?.id).sort((a, b) => a.at - b.at);
+  $pins.innerHTML = list.map((t, i) => `<button class="pin ${t.resolved ? 'done' : t.vis}${CS.focus === t.id ? ' focus' : ''}" data-t="${t.id}" style="left:${v.x + t.x * v.scale}px;top:${v.y + t.y * v.scale}px" title="${esc(t.name)}: ${esc(t.text)}"><span>${t.resolved ? '✓' : i + 1}</span></button>`).join('');
+  $pins.querySelectorAll('.pin').forEach(b => { b.onpointerdown = e => e.stopPropagation(); b.onclick = e => { e.stopPropagation(); CS.focus = b.dataset.t; openPanel(); }; });
 }
-function openDoubt(d, anchor) {
-  if (!d) return; const owner = !S.nb.shared, nbId = S.nb.shared ? S.nb.shared.id : S.nb.id;
-  const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-  openPopover(anchor, `<div class="penpop">${ppHead(owner ? esc(d.name) : 'Your doubt', d.resolved ? '#12a150' : '#e5302f')}
-    <div class="dq">${esc(d.text)}<small>${owner ? esc(d.email) + ' · ' : ''}${when(d.at)}</small></div>
-    ${d.reply ? `<div class="dq ans"><b>${owner ? 'Your answer' : 'Teacher'}</b>${esc(d.reply)}</div>` : ''}
-    ${owner ? `<textarea data-r rows="3" placeholder="${d.reply ? 'Edit your answer…' : 'Type an answer…'}">${esc(d.reply || '')}</textarea>` : ''}
-    <div class="btnrow">${owner ? `<button class="pbtn primary" data-send>Send answer</button><button class="pbtn" data-res>${d.resolved ? 'Reopen' : 'Mark solved'}</button>` : ''}<button class="pbtn danger" data-del>${icon('trash')}Delete</button></div></div>`, el => {
-    el.querySelector('[data-r]')?.addEventListener('keydown', e => e.stopPropagation());
-    el.querySelector('[data-send]')?.addEventListener('click', async () => { await CLOUD.updDoubt(nbId, d.id, { reply: el.querySelector('[data-r]').value.trim() }); closePopover(); toast('Answer sent', 1200); });
-    el.querySelector('[data-res]')?.addEventListener('click', async () => { await CLOUD.updDoubt(nbId, d.id, { resolved: !d.resolved }); closePopover(); });
-    el.querySelector('[data-del]').onclick = async () => { if (confirm('Delete this doubt?')) { await CLOUD.delDoubt(nbId, d.id); closePopover(); } };
+$('#btnComments').onclick = () => CS.panel ? closePanel() : openPanel();
+function openPanel() { CS.panel = true; $cpanel.hidden = false; document.body.classList.add('cpanel-open'); renderPanel(); placePins(); }
+function closePanel() { CS.panel = false; $cpanel.hidden = true; document.body.classList.remove('cpanel-open'); CS.focus = null; placePins(); }
+function renderPanel() {
+  const nb = S.nb; if (!nb) return;
+  const owner = amOwner(), me = CS.user?.uid, pg = curPage();
+  const when = t => new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  const list = visibleThreads().filter(t => CS.panelAll || t.page === pg.id).sort((a, b) => (a.resolved - b.resolved) || b.at - a.at);
+  const canReply = t => owner || t.uid === me || (t.vis === 'class' && CS.role !== 'viewer');
+  const resolvedN = CS.threads.filter(t => t.resolved).length;
+  $cpanel.innerHTML = `<div class="cp-head"><b>Comments</b><button class="cp-x" title="Close">${icon('x')}</button></div>
+    <div class="cp-tools"><div class="seg"><button data-sc="page" class="${CS.panelAll ? '' : 'on'}">This page</button><button data-sc="all" class="${CS.panelAll ? 'on' : ''}">All pages</button></div>
+      <label class="cp-res"><input type="checkbox" data-sr ${CS.showResolved ? 'checked' : ''}> Resolved (${resolvedN})</label></div>
+    ${canCommentUI() ? `<div class="cp-hint">Use the <b>💬</b> tool in the dock, then tap the page to ${owner ? 'pin a note' : 'ask a doubt or comment'}.</div>` : ''}
+    <div class="cp-list">${list.length ? list.map(t => {
+      const pi = nb.pages.findIndex(p => p.id === t.page) + 1;
+      return `<div class="cth ${t.vis}${t.resolved ? ' done' : ''}${CS.focus === t.id ? ' focus' : ''}" data-t="${t.id}">
+        <div class="cth-top"><span class="av">${esc((t.name || '?')[0].toUpperCase())}</span><span class="cth-who"><b>${esc(t.name)}</b><small>${when(t.at)} · page ${pi}</small></span>
+          <span class="tag">${t.vis === 'private' ? '🔒 Doubt' : '💬 Class'}</span></div>
+        ${(t.msgs || [{ name: t.name, text: t.text, at: t.at }]).map((m, k) => `<div class="cmsg${k ? ' reply' : ''}">${k ? `<b>${esc(m.name)}</b> <small>${when(m.at)}</small><br>` : ''}${esc(m.text)}</div>`).join('')}
+        ${!t.resolved && canReply(t) ? `<div class="cth-reply"><input data-r placeholder="Reply…"><button data-send title="Send">➤</button></div>` : ''}
+        <div class="cth-act">${owner || t.uid === me ? `<button data-res>${t.resolved ? 'Reopen' : '✓ Resolve'}</button><button data-del>Delete</button>` : ''}</div>
+      </div>`; }).join('') : `<div class="note">${CS.panelAll ? 'No comments yet.' : 'No comments on this page.'}</div>`}</div>`;
+  $cpanel.querySelector('.cp-x').onclick = closePanel;
+  $cpanel.querySelectorAll('[data-sc]').forEach(b => b.onclick = () => { CS.panelAll = b.dataset.sc === 'all'; renderPanel(); });
+  $cpanel.querySelector('[data-sr]').onchange = e => { CS.showResolved = e.target.checked; renderPanel(); placePins(); };
+  $cpanel.querySelectorAll('.cth').forEach(el => {
+    const t = CS.threads.find(x => x.id === el.dataset.t), id = cloudNbId();
+    el.onclick = e => { if (e.target.closest('input,button')) return; CS.focus = t.id; const pi = nb.pages.findIndex(p => p.id === t.page); if (pi >= 0 && pi !== S.pageIdx) gotoPage(pi); renderPanel(); placePins(); };
+    const inp = el.querySelector('[data-r]');
+    const send = async () => { const v = inp.value.trim(); if (!v) return; inp.value = ''; try { await CLOUD.replyThread(id, t.id, v); } catch (er) { toast('Could not reply: ' + er.message, 3000); } };
+    inp?.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') send(); });
+    el.querySelector('[data-send]')?.addEventListener('click', send);
+    el.querySelector('[data-res]')?.addEventListener('click', () => CLOUD.updThread(id, t.id, { resolved: !t.resolved }));
+    el.querySelector('[data-del]')?.addEventListener('click', () => { if (confirm('Delete this thread?')) CLOUD.delThread(id, t.id); });
   });
+  if (CS.focus) $cpanel.querySelector('.cth.focus')?.scrollIntoView({ block: 'nearest' });
 }
-$('#btnDoubts').onclick = e => {
-  const nb = S.nb, owner = !nb.shared, list = [...CS.doubts].sort((a, b) => (a.resolved - b.resolved) || b.at - a.at);
-  openPopover(e.currentTarget, `<div class="penpop">${ppHead(owner ? 'Doubts from students' : 'My doubts')}
-    ${list.length ? `<div class="dlist">${list.map(d => { const pi = nb.pages.findIndex(p => p.id === d.page); return `<button data-d="${d.id}" class="${d.resolved ? 'done' : ''}"><span class="dpg">p${pi + 1}</span><span class="dtx"><b>${esc(owner ? d.name : d.resolved ? 'Solved' : d.reply ? 'Answered' : 'Waiting')}</b>${esc(d.text)}</span>${d.resolved ? '✓' : d.reply ? '↩' : ''}</button>`; }).join('')}</div>`
-      : `<div class="note">${owner ? 'No doubts yet. Students pin them on a page with the ? tool.' : 'Use the ? tool in the dock and tap a spot on the page to ask.'}</div>`}</div>`, el => {
-    el.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
-      const d = CS.doubts.find(x => x.id === b.dataset.d), pi = nb.pages.findIndex(p => p.id === d.page); closePopover();
-      if (pi >= 0) { gotoPage(pi); setTimeout(() => { const pin = $pins.querySelector(`[data-d="${d.id}"]`); if (pin) openDoubt(d, pin); }, 150); }
-    });
-  });
-};
 
 /* ================= keyboard ================= */
 window.addEventListener('keydown', e => {

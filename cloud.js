@@ -36,7 +36,7 @@ async function firebaseCloud(cfg) {
   }
   const readParts = async (path, n, field) => { const out = []; for (let i = 0; i < n; i++) out.push((await F.getDoc(d(...path, String(i)))).data()?.[field]); return out; };
 
-  const pageDoc = (p, i) => { const { items, base: _b, ...meta } = p; return { ...JSON.parse(JSON.stringify(meta)), i }; };
+  const pageDoc = (p, i) => { const { items, base: _b, others: _o, ...meta } = p; return { ...JSON.parse(JSON.stringify(meta)), i }; };
   return {
     kind: 'firebase',
     get user() { return userOf(auth.currentUser); },
@@ -50,12 +50,13 @@ async function firebaseCloud(cfg) {
     signOut: () => A.signOut(auth),
 
     /* teacher */
-    async putMeta(nb, students) {
+    async putMeta(nb, students, roles) {
       const u = this.user;
-      await F.setDoc(d('nbs', nb.id), { owner: u.uid, ownerName: u.name, ownerEmail: u.email, name: nb.name, students: students.map(lc), order: nb.pages.map(p => p.id), sources: nb.sources || {}, updated: Date.now() }, { merge: true });
+      await F.setDoc(d('nbs', nb.id), { owner: u.uid, ownerName: u.name, ownerEmail: u.email, name: nb.name, students: students.map(lc), roles: roles || {}, order: nb.pages.map(p => p.id), sources: nb.sources || {}, updated: Date.now() });
     },
-    async putPage(nbId, p, i) {
-      const s = JSON.stringify(p.items), meta = pageDoc(p, i), ref = ['nbs', nbId, 'pages', p.id];
+    async putPage(nbId, p, i, vis = true) {
+      const s = JSON.stringify(p.items), meta = { ...pageDoc(p, i), vis }, ref = ['nbs', nbId, 'pages', p.id];
+      if (!vis) return F.setDoc(d(...ref), { ...meta, d: '', n: 0, v: Date.now() });     // hidden pages: no content leaves your computer
       if (s.length <= CHUNK) return F.setDoc(d(...ref), { ...meta, d: s, n: 0, v: Date.now() });
       const parts = []; for (let k = 0; k < s.length; k += CHUNK) parts.push(s.slice(k, k + CHUNK));
       await writeParts([...ref, 'chunks'], parts, 's');
@@ -79,8 +80,9 @@ async function firebaseCloud(cfg) {
       return q.docs.map(x => ({ id: x.id, ...x.data() }));
     },
     watchNotebook: (id, cb, err) => F.onSnapshot(d('nbs', id), s => cb(s.exists() ? { id, ...s.data() } : null), err),
-    watchPages(id, cb, err) {
-      return F.onSnapshot(col('nbs', id, 'pages'), async snap => {
+    watchPages(id, cb, err, owner) {
+      const c = col('nbs', id, 'pages');
+      return F.onSnapshot(owner ? c : F.query(c, F.where('vis', '==', true)), async snap => {
         const pages = await Promise.all(snap.docs.map(async x => {
           const v = x.data(); let s = v.d;
           if (v.n) s = (await readParts(['nbs', id, 'pages', x.id, 'chunks'], v.n, 's')).join('');
@@ -106,14 +108,31 @@ async function firebaseCloud(cfg) {
       await F.setDoc(d('nbs', nbId, 'mine', u.uid + '_' + pid), { uid: u.uid, page: pid, d: s, at: Date.now() });
     },
 
-    /* doubts */
-    watchDoubts(nbId, owner, cb) {
-      const u = this.user, c = col('nbs', nbId, 'doubts');
-      return F.onSnapshot(owner ? c : F.query(c, F.where('uid', '==', u.uid)), s => cb(s.docs.map(x => ({ id: x.id, ...x.data() }))), () => cb([]));
+    /* editors' writing for the whole class: one document per student per page */
+    watchShared(nbId, cb) {
+      return F.onSnapshot(col('nbs', nbId, 'shared'), s => cb(s.docs.map(x => { const v = x.data(); return { id: x.id, uid: v.uid, name: v.name, page: v.page, items: JSON.parse(v.d || '[]') }; })), () => cb([]));
     },
-    addDoubt(nbId, dt) { const u = this.user; return F.addDoc(col('nbs', nbId, 'doubts'), { ...dt, uid: u.uid, email: u.email, name: u.name, at: Date.now(), resolved: false, reply: '' }); },
-    updDoubt: (nbId, id, patch) => F.updateDoc(d('nbs', nbId, 'doubts', id), patch),
-    delDoubt: (nbId, id) => F.deleteDoc(d('nbs', nbId, 'doubts', id)),
+    async saveShared(nbId, pid, items) {
+      const u = this.user, ref = d('nbs', nbId, 'shared', u.uid + '_' + pid);
+      if (!items.length) return F.deleteDoc(ref).catch(() => {});
+      await F.setDoc(ref, { uid: u.uid, name: u.name, page: pid, d: JSON.stringify(items), at: Date.now() });
+    },
+    delShared: (nbId, id) => F.deleteDoc(d('nbs', nbId, 'shared', id)),
+
+    /* comment threads (Google Docs style): private doubts to the teacher, or comments for the class */
+    watchThreads(nbId, owner, cb) {
+      const u = this.user, c = col('nbs', nbId, 'threads');
+      if (owner) return F.onSnapshot(c, s => cb(s.docs.map(x => ({ id: x.id, ...x.data() }))), () => cb([]));
+      let a = [], b = [];
+      const out = () => { const m = new Map(); [...a, ...b].forEach(t => m.set(t.id, t)); cb([...m.values()]); };
+      const u1 = F.onSnapshot(F.query(c, F.where('vis', '==', 'class')), s => { a = s.docs.map(x => ({ id: x.id, ...x.data() })); out(); }, () => {});
+      const u2 = F.onSnapshot(F.query(c, F.where('uid', '==', u.uid)), s => { b = s.docs.map(x => ({ id: x.id, ...x.data() })); out(); }, () => {});
+      return () => { u1(); u2(); };
+    },
+    addThread(nbId, t) { const u = this.user; return F.addDoc(col('nbs', nbId, 'threads'), { ...t, uid: u.uid, email: u.email, name: u.name, at: Date.now(), resolved: false, msgs: [{ uid: u.uid, name: u.name, text: t.text, at: Date.now() }] }); },
+    replyThread(nbId, id, text) { const u = this.user; return F.updateDoc(d('nbs', nbId, 'threads', id), { msgs: F.arrayUnion({ uid: u.uid, name: u.name, text, at: Date.now() }) }); },
+    updThread: (nbId, id, patch) => F.updateDoc(d('nbs', nbId, 'threads', id), patch),
+    delThread: (nbId, id) => F.deleteDoc(d('nbs', nbId, 'threads', id)),
   };
 }
 
@@ -129,25 +148,29 @@ function mockCloud(email) {
     kind: 'mock', user,
     onAuth: cb => { cb(user); return () => {}; },
     signInGoogle: async () => { throw new Error('mock: use ?as=email'); }, sendEmailLink: async () => {}, signOut: async () => {},
-    async putMeta(nb, students) { set('nb.' + nb.id, { owner: user.uid, ownerName: user.name, ownerEmail: user.email, name: nb.name, students: students.map(lc), order: nb.pages.map(p => p.id), sources: nb.sources || {}, updated: Date.now() }); },
-    async putPage(nbId, p, i) { const { items, base, ...meta } = p; set(`pg.${nbId}.${p.id}`, { ...JSON.parse(JSON.stringify(meta)), i, items }); },
+    async putMeta(nb, students, roles) { set('nb.' + nb.id, { owner: user.uid, ownerName: user.name, ownerEmail: user.email, name: nb.name, students: students.map(lc), roles: roles || {}, order: nb.pages.map(p => p.id), sources: nb.sources || {}, updated: Date.now() }); },
+    async putPage(nbId, p, i, vis = true) { const { items, base, others, ...meta } = p; set(`pg.${nbId}.${p.id}`, { ...JSON.parse(JSON.stringify(meta)), i, vis, items: vis ? items : [] }); },
     async delPage(nbId, pid) { localStorage.removeItem(`${K}pg.${nbId}.${pid}`); bump(`pg.${nbId}.${pid}`); },
     async hasBlob(key) { return !!get('blob.' + key); },
     async putBlob(nbId, key, blob) { set('blob.' + key, { nb: nbId, type: blob.type, data: await b64(blob) }); },
     async unshare(nbId) { const m = get('nb.' + nbId); if (m) set('nb.' + nbId, { ...m, students: [] }); },
     async listShared() { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(K + 'nb.')) { const m = JSON.parse(localStorage.getItem(k)); if (m.students.includes(user.email)) out.push({ id: k.slice((K + 'nb.').length), ...m }); } } return out; },
     watchNotebook: (id, cb) => watch(k => k === K + 'nb.' + id, () => { const m = get('nb.' + id); cb(m && (m.students.includes(user.email) || m.owner === user.uid) ? { id, ...m } : null); }),
-    watchPages: (id, cb) => watch(k => k.startsWith(`${K}pg.${id}.`), () => {
-      const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(`${K}pg.${id}.`)) out.push({ id: k.slice(`${K}pg.${id}.`.length), ...JSON.parse(localStorage.getItem(k)) }); }
+    watchPages: (id, cb, err, owner) => watch(k => k.startsWith(`${K}pg.${id}.`), () => {
+      const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(`${K}pg.${id}.`)) { const v = JSON.parse(localStorage.getItem(k)); if (owner || v.vis !== false) out.push({ id: k.slice(`${K}pg.${id}.`.length), ...v }); } }
       cb(out, false);
     }),
     async getBlob(key) { const b = get('blob.' + key); if (!b) return null; const s = atob(b.data), u8 = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i); return new Blob([u8], { type: b.type }); },
     async loadMine(nbId) { return get(`mine.${nbId}.${user.uid}`) || {}; },
     async saveMine(nbId, pid, items) { const m = get(`mine.${nbId}.${user.uid}`) || {}; m[pid] = items; set(`mine.${nbId}.${user.uid}`, m); },
-    watchDoubts: (nbId, owner, cb) => watch(k => k === `${K}dbt.${nbId}`, () => { const all = get('dbt.' + nbId) || []; cb(owner ? all : all.filter(x => x.uid === user.uid)); }),
-    async addDoubt(nbId, dt) { const all = get('dbt.' + nbId) || []; all.push({ ...dt, id: 'd' + Date.now() + Math.random().toString(36).slice(2, 6), uid: user.uid, email: user.email, name: user.name, at: Date.now(), resolved: false, reply: '' }); set('dbt.' + nbId, all); },
-    async updDoubt(nbId, id, patch) { set('dbt.' + nbId, (get('dbt.' + nbId) || []).map(x => x.id === id ? { ...x, ...patch } : x)); },
-    async delDoubt(nbId, id) { set('dbt.' + nbId, (get('dbt.' + nbId) || []).filter(x => x.id !== id)); },
+    watchShared: (nbId, cb) => watch(k => k === `${K}sh.${nbId}`, () => cb(Object.entries(get('sh.' + nbId) || {}).map(([id, v]) => ({ id, ...v })))),
+    async saveShared(nbId, pid, items) { const m = get('sh.' + nbId) || {}, key = user.uid + '_' + pid; if (items.length) m[key] = { uid: user.uid, name: user.name, page: pid, items }; else delete m[key]; set('sh.' + nbId, m); },
+    async delShared(nbId, id) { const m = get('sh.' + nbId) || {}; delete m[id]; set('sh.' + nbId, m); },
+    watchThreads: (nbId, owner, cb) => watch(k => k === `${K}th.${nbId}`, () => { const all = get('th.' + nbId) || []; cb(owner ? all : all.filter(t => t.vis === 'class' || t.uid === user.uid)); }),
+    async addThread(nbId, t) { const all = get('th.' + nbId) || []; all.push({ ...t, id: 't' + Date.now() + Math.random().toString(36).slice(2, 6), uid: user.uid, email: user.email, name: user.name, at: Date.now(), resolved: false, msgs: [{ uid: user.uid, name: user.name, text: t.text, at: Date.now() }] }); set('th.' + nbId, all); },
+    async replyThread(nbId, id, text) { set('th.' + nbId, (get('th.' + nbId) || []).map(t => t.id === id ? { ...t, msgs: [...t.msgs, { uid: user.uid, name: user.name, text, at: Date.now() }] } : t)); },
+    async updThread(nbId, id, patch) { set('th.' + nbId, (get('th.' + nbId) || []).map(t => t.id === id ? { ...t, ...patch } : t)); },
+    async delThread(nbId, id) { set('th.' + nbId, (get('th.' + nbId) || []).filter(t => t.id !== id)); },
   };
 }
 
