@@ -66,6 +66,8 @@ const IC = {
   header: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18" stroke-width="3"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   cover: '<rect x="3.5" y="6" width="17" height="12" rx="2" fill="currentColor" fill-opacity=".18"/><path d="M7 10h6M7 14h9" stroke-dasharray="2 2"/>',
+  fillon: '<rect x="4" y="5" width="16" height="14" rx="2.5" fill="currentColor" fill-opacity=".45"/>',
+  filloff: '<rect x="4" y="5" width="16" height="14" rx="2.5"/>',
   calc: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8 7h8M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 15.5h.01M12 15.5h.01M15.5 15.5h.01M8.5 18.5h.01M12 18.5h.01M15.5 18.5h.01"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
@@ -1150,6 +1152,8 @@ function updateSelBar() {
   const v = S.view, its = selItems(); bar.hidden = false;
   bar.querySelectorAll('.symb').forEach(x => x.hidden = !its.some(i => i.t === 'sym'));
   bar.querySelectorAll('.tbl').forEach(x => x.hidden = !(its.length === 1 && its[0].t === 'table'));
+  const fillable = its.filter(i => i.t === 'shape' && !i.cover && !/line|arrow|axes/.test(i.kind)), fb = bar.querySelector('[data-act=fill]');
+  if (fb) { fb.hidden = !fillable.length; fb.classList.toggle('on', fillable.length > 0 && fillable.every(i => i.fill)); }
   bar.style.left = clamp(v.x + (b.x + b.w / 2) * v.scale, 90, stage.clientWidth - 90) + 'px';
   bar.style.top = Math.max(50, v.y + b.y * v.scale - 50) + 'px';   // above the rotate handle
   invalidate('live');
@@ -1343,7 +1347,8 @@ function renderDock() {
       const open = S.qsOpen !== false, last = all.find(on) || all.find(x => x[0] === S.qsLast) || all[0];
       const col = lum(penColor()) > 0.85 ? '#8a86a0' : penColor();
       const btn = x => `<button class="tool qs${on(x) ? ' on' : ''}" data-qs="${x[0]}" title="${x[2]}" style="color:${col}">${icon(x[1])}</button>`;
-      return (open ? all.map(btn).join('') : btn(last)) + `<button class="qs-tog" data-act="qstog" title="${open ? 'Fold the quick shapes' : 'Show all quick shapes'}">${icon(open ? 'left' : 'right')}</button>`;
+      const fillBtn = `<button class="tool qs-fill${S.shape.fill ? ' on' : ''}" data-act="qsfill" title="${S.shape.fill ? 'Shapes are filled: tap for outline only' : 'Shapes are outlines: tap to fill them'}">${icon(S.shape.fill ? 'fillon' : 'filloff')}</button>`;
+      return (open ? all.map(btn).join('') : btn(last)) + fillBtn + `<button class="qs-tog" data-act="qstog" title="${open ? 'Fold the quick shapes' : 'Show all quick shapes'}">${icon(open ? 'left' : 'right')}</button>`;
     })() +
     '<div class="sep"></div>' +
     `<button class="tool${t === 'eraser' ? ' on' : ''}" data-er="any" title="Eraser (E) — click again for whole-stroke / precise (Shift+E)">${icon(S.eraser.mode === 'partial' ? 'eraserp' : 'eraser')}<span class="caret"></span></button>` +
@@ -1448,6 +1453,7 @@ dock.addEventListener('click', e => {
   else if (el.dataset.act === 'phys') toggleLib();
   else if (el.dataset.act === 'timer') toggleTimer();
   else if (el.dataset.act === 'calc') toggleCalc();
+  else if (el.dataset.act === 'qsfill') { S.shape.fill = !S.shape.fill; savePrefs(); renderDock(); toast(S.shape.fill ? 'Shapes: filled' : 'Shapes: outline only', 1000); }
   else if (el.dataset.act === 'qstog') { S.qsOpen = !S.qsOpen; LS.set('qsOpen', S.qsOpen); renderDock(); }
   else if (el.dataset.act === 'lock') { S.dockLocked = !S.dockLocked; LS.set('dockLocked', S.dockLocked); renderDock(); toast(S.dockLocked ? 'Dock locked' : 'Dock unlocked: drag pens and colours to rearrange', 1600); }
   else if (el.dataset.act === 'undo') undo(); else if (el.dataset.act === 'redo') redo();
@@ -2788,6 +2794,11 @@ $('#selBar').addEventListener('click', e => {
   const act = e.target.closest('button')?.dataset.act; if (!act) return;
   const its = selItems();
   if (act === 'rotl') rotSel(-15); else if (act === 'rotr') rotSel(15); else if (act === 'flip') flipSel();
+  else if (act === 'fill') {   // fill on/off for the selected shapes
+    const page = curPage(), ids = new Set(its.filter(i => i.t === 'shape' && !i.cover && !/line|arrow|axes/.test(i.kind)).map(i => i.id)); if (!ids.size) return;
+    const on = ![...ids].every(id => page.items.find(i => i.id === id)?.fill), before = page.items;
+    page.items = before.map(i => ids.has(i.id) ? { ...i, fill: on, fo: i.fo ?? S.shape.fo ?? 0.22 } : i); commit(page, before); invalidate('ink'); updateSelBar();
+  }
   else if (/^(row|col)[+-]$|^head$/.test(act) && its.length === 1 && its[0].t === 'table') tableEdit(its[0].id, act);
 });
 

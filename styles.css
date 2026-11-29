@@ -783,3 +783,4 @@ kbd{background:#fff;color:#4b4566;border:1px solid rgba(90,80,150,.18);border-bo
 .qs-tog svg.i{width:14px;height:14px}
 #stage.t-cover{cursor:crosshair}
 .card .badge.cloud{background:rgba(133,118,230,.16);color:#5a4cc8}
+#selBar button.on{background:rgba(133,118,230,.16);color:var(--accent2)}
