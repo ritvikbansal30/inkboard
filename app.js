@@ -627,25 +627,25 @@ function drawLive() {
   else if (!drag && S.hover && S.tool === 'sym' && SYMS[S.sym.kind]) { const g0 = newSym(S.sym.kind, 0, 0); g0.x = S.hover.x - g0.w / 2; g0.y = S.hover.y - g0.h / 2; drawOps(ctx, symOps(g0), 0.4); }
   if (drag?.mode === 'lasso' && drag.pts.length > 1) {
     ctx.beginPath(); drag.pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
-    ctx.fillStyle = 'rgba(139,108,255,.08)'; ctx.fill(); ctx.setLineDash([6 / sc, 5 / sc]); ctx.lineWidth = 1.5 / sc; ctx.strokeStyle = '#8b6cff'; ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(143,132,232,.08)'; ctx.fill(); ctx.setLineDash([6 / sc, 5 / sc]); ctx.lineWidth = 1.5 / sc; ctx.strokeStyle = '#8f84e8'; ctx.stroke(); ctx.setLineDash([]);
   }
   if (S.sel.size && drag?.mode !== 'lasso') {
     const b = drag?.mode === 'rotate' ? null : selBBox();
     if (drag?.mode === 'rotate') {   // show the angle while rotating
-      ctx.fillStyle = 'rgba(139,108,255,.95)'; const t = Math.round(drag.deg) + '°', fz = 13 / sc;
+      ctx.fillStyle = 'rgba(143,132,232,.95)'; const t = Math.round(drag.deg) + '°', fz = 13 / sc;
       ctx.font = `600 ${fz}px ${FONT}`; const w = ctx.measureText(t).width + 12 / sc;
       ctx.beginPath(); ctx.roundRect(drag.cx - w / 2, drag.cy - 11 / sc, w, 22 / sc, 6 / sc); ctx.fill();
       ctx.fillStyle = '#06281c'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t, drag.cx, drag.cy); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     }
     if (b) {
       const rh = rotHandle(b), pd = 6 / sc;
-      ctx.beginPath(); ctx.moveTo(rh.x, b.y - pd); ctx.lineTo(rh.x, rh.y); ctx.lineWidth = 1.3 / sc; ctx.strokeStyle = '#8b6cff'; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(rh.x, b.y - pd); ctx.lineTo(rh.x, rh.y); ctx.lineWidth = 1.3 / sc; ctx.strokeStyle = '#8f84e8'; ctx.stroke();
       ctx.beginPath(); ctx.arc(rh.x, rh.y, 7 / sc, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 2 / sc; ctx.stroke();
       ctx.beginPath(); ctx.arc(rh.x, rh.y, 3.2 / sc, -2.2, 1.4); ctx.lineWidth = 1.4 / sc; ctx.stroke();
       const pad = 6 / sc;
-      ctx.setLineDash([5 / sc, 4 / sc]); ctx.lineWidth = 1.3 / sc; ctx.strokeStyle = '#8b6cff';
+      ctx.setLineDash([5 / sc, 4 / sc]); ctx.lineWidth = 1.3 / sc; ctx.strokeStyle = '#8f84e8';
       ctx.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2); ctx.setLineDash([]);
-      const hs = 9 / sc; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#8b6cff'; ctx.lineWidth = 2 / sc;
+      const hs = 9 / sc; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#8f84e8'; ctx.lineWidth = 2 / sc;
       ctx.beginPath(); ctx.arc(b.x + b.w + pad, b.y + b.h + pad, hs / 1.6, 0, 7); ctx.fill(); ctx.stroke();
     }
   }
@@ -2453,7 +2453,7 @@ function drawGuide(ctx, sc) {
   const norm = d => { d = Math.round(d) % 360; if (d > 180) d -= 360; if (d <= -180) d += 360; return d; };
   ctx.save(); ctx.translate(g.x, g.y); ctx.rotate(g.a);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  const ink = 'rgba(20,24,30,.62)', acc = '#8b6cff';
+  const ink = 'rgba(20,24,30,.62)', acc = '#8f84e8';
   if (g.kind === 'ruler') {
     const W = RULER_W / sc, hl = g.len / 2;
     ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 16 * DPR(); ctx.shadowOffsetY = 3 * DPR();
@@ -2466,7 +2466,7 @@ function drawGuide(ctx, sc) {
     for (let i = Math.ceil(-hl / step / 10) * 10; i * step <= hl; i += 10) ctx.fillText(String(Math.abs(i / 10)), i * step, 32 / sc);
     ctx.fillStyle = acc; ctx.font = `600 ${15 / sc}px ${FONT}`; ctx.fillText(`${norm(g.a * 180 / Math.PI)}°`, 0, W * 0.7);
     const kx = hl - W * 0.5, ky = W * 0.5;
-    ctx.beginPath(); ctx.arc(kx, ky, W * 0.26, 0, 7); ctx.fillStyle = 'rgba(139,108,255,.16)'; ctx.fill(); ctx.strokeStyle = acc; ctx.lineWidth = 1.5 / sc; ctx.stroke();
+    ctx.beginPath(); ctx.arc(kx, ky, W * 0.26, 0, 7); ctx.fillStyle = 'rgba(143,132,232,.16)'; ctx.fill(); ctx.strokeStyle = acc; ctx.lineWidth = 1.5 / sc; ctx.stroke();
     ctx.beginPath(); ctx.arc(kx, ky, W * 0.13, -2.4, 1.4); ctx.stroke();
     ctx.lineWidth = 2 / sc; ctx.beginPath(); ctx.moveTo(-hl, 0); ctx.lineTo(hl, 0); ctx.stroke();
   } else {
@@ -2490,7 +2490,7 @@ function drawGuide(ctx, sc) {
       }
     }
     ctx.fillStyle = 'rgba(20,24,30,.5)'; ctx.font = `${11 / sc}px ${FONT}`; ctx.fillText(`rotation ${norm(g.a * 180 / Math.PI)}°`, 0, -r * 0.62);
-    ctx.beginPath(); ctx.arc(r + 22 / sc, 0, 13 / sc, 0, 7); ctx.fillStyle = 'rgba(139,108,255,.18)'; ctx.fill(); ctx.strokeStyle = acc; ctx.lineWidth = 1.5 / sc; ctx.stroke();
+    ctx.beginPath(); ctx.arc(r + 22 / sc, 0, 13 / sc, 0, 7); ctx.fillStyle = 'rgba(143,132,232,.18)'; ctx.fill(); ctx.strokeStyle = acc; ctx.lineWidth = 1.5 / sc; ctx.stroke();
     ctx.beginPath(); ctx.arc(r + 22 / sc, 0, 6 / sc, -2.4, 1.4); ctx.stroke();
   }
   ctx.restore();
@@ -2562,11 +2562,11 @@ function runKeyBinding(e) {
 }
 function decoSVG() {
   return `<svg viewBox="0 0 300 186" class="deco" aria-label="Deco Mini 7 layout"><rect x="1" y="1" width="298" height="184" rx="14" fill="#23262d" stroke="#3a3f48"/>
-    ${S.tabletKeys.map((r, i) => `<rect x="14" y="${16 + i * 19.5}" width="34" height="15" rx="4" fill="${r.combo ? '#8b6cff' : '#3a3f48'}"/><text x="31" y="${26.5 + i * 19.5}" text-anchor="middle" font-size="9" font-family="sans-serif" fill="${r.combo ? '#ffffff' : '#cfd3db'}">${i + 1}</text>`).join('')}
+    ${S.tabletKeys.map((r, i) => `<rect x="14" y="${16 + i * 19.5}" width="34" height="15" rx="4" fill="${r.combo ? '#8f84e8' : '#3a3f48'}"/><text x="31" y="${26.5 + i * 19.5}" text-anchor="middle" font-size="9" font-family="sans-serif" fill="${r.combo ? '#ffffff' : '#cfd3db'}">${i + 1}</text>`).join('')}
     <rect x="66" y="16" width="218" height="136" rx="4" fill="#1a1c21" stroke="#4a515b" stroke-dasharray="4 3"/>
     <text x="175" y="82" text-anchor="middle" font-size="11" font-family="sans-serif" fill="#9aa1ad">Active area 7 × 4.37 in</text>
     <text x="175" y="98" text-anchor="middle" font-size="10" font-family="sans-serif" fill="#6c7380">16:10 · maps to your screen</text>
-    <circle cx="150" cy="170" r="3" fill="#8b6cff"/></svg>`;
+    <circle cx="150" cy="170" r="3" fill="#8f84e8"/></svg>`;
 }
 function wireKeyMap(card) {
   const km = card.querySelector('.kmap'), dz = card.querySelector('.decobox');
