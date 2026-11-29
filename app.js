@@ -64,6 +64,7 @@ const IC = {
   rowplus: '<rect x="3" y="3" width="18" height="11" rx="2"/><path d="M12 16.5v5M9.5 19h5"/>', rowminus: '<rect x="3" y="3" width="18" height="11" rx="2"/><path d="M9.5 19h5"/>',
   colplus: '<rect x="3" y="3" width="11" height="18" rx="2"/><path d="M16.5 12h5M19 9.5v5"/>', colminus: '<rect x="3" y="3" width="11" height="18" rx="2"/><path d="M16.5 12h5"/>',
   header: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18" stroke-width="3"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   calc: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8 7h8M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 15.5h.01M12 15.5h.01M15.5 15.5h.01M8.5 18.5h.01M12 18.5h.01M15.5 18.5h.01"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
@@ -750,7 +751,7 @@ function applyHist(h, which) {
   if (i !== S.pageIdx) gotoPage(i); else { invalidate('ink', 'live'); updateSelBar(); }
   markSave(); thumbDirty(S.nb.pages[i]);
 }
-function undo() { if (S.editingText) finishText(); const h = S.undo.pop(); if (!h) return toast('Nothing to undo'); applyHist(h, 'before'); S.redo.push(h); }
+function undo() { if (S.editingText) finishText(); const h = S.undo.pop(); if (!h) return toast('Nothing to undo'); haptic('undo'); applyHist(h, 'before'); S.redo.push(h); }
 function redo() { const h = S.redo.pop(); if (!h) return; applyHist(h, 'after'); S.undo.push(h); }
 
 /* ================= persistence ================= */
@@ -882,6 +883,7 @@ stage.addEventListener('pointermove', e => {
     case 'ink': {
       const pr = activePreset();
       for (const ev of evs.length ? evs : [e]) { const q = evPt(ev), [qx, qy] = drag.snap ? guideSnap(q.x, q.y, drag.item.size) : [q.x, q.y]; drag.item.pts.push([r2(qx), r2(qy), pressureOf(ev, pr)]); }
+      if (HAP.feel) { const n = drag.item.pts.length; if (n > 1) { const A = drag.item.pts[n - 2], B = drag.item.pts[n - 1]; hapticFeel(e, Math.hypot(B[0] - A[0], B[1] - A[1]) * S.view.scale); } }
       drag.pred = null;
       if (drag.snap) drag.pred = [];
       if (drag.straight) { const a = drag.item.pts[0], y = Math.abs(P.y - a[1]) < Math.abs(P.x - a[0]) * 0.3 ? a[1] : P.y; drag.item.pts = [a, [r2(P.x), r2(y), a[2]]]; drag.pred = []; }
@@ -1017,7 +1019,7 @@ function holdSnap() {
   if (rec.kind === 'arrow') drag.resize = { fx: 'x2', fy: 'y2', ox: L[0] - rec.x2, oy: L[1] - rec.y2 };   // the tip keeps following the pen
   else if (rec.kind !== 'line') { const s = drag.s, c = [['x1', 'y1'], ['x2', 'y1'], ['x1', 'y2'], ['x2', 'y2']].map(([fx, fy]) => [fx, fy, Math.hypot(s[fx] - L[0], s[fy] - L[1])]).sort((a, b) => a[2] - b[2])[0]; drag.resize = { fx: c[0], fy: c[1], ox: L[0] - s[c[0]], oy: L[1] - s[c[1]] }; }
   drag.snapped = true; drag.lastP = { x: L[0], y: L[1] }; drag.anc = null;
-  navigator.vibrate?.(15); invalidate('live');
+  haptic('snap'); invalidate('live');
 }
 // while still holding a snapped shape: hold still again to switch between resizing and moving it
 function toggleShapeMove() {
@@ -1193,7 +1195,7 @@ function blankPage(bg = S.defaultBg, w = 1600, h = 900) { return { id: uid(), ki
 function newNotebook(name, pages) { return { id: uid(), name, created: Date.now(), updated: Date.now(), sources: {}, pages: pages || [blankPage()], lastPage: 0 }; }
 function gotoPage(i) {
   if (S.editingText) finishText(); if (cellEd) finishCell();
-  i = clamp(i, 0, S.nb.pages.length - 1);
+  i = clamp(i, 0, S.nb.pages.length - 1); if (i !== S.pageIdx) haptic('page');
   selectPage(i); fitPage();
 }
 function selectPage(i) {
@@ -1324,7 +1326,7 @@ function renderDock() {
     penButtons(t) +
     `<button class="addpen" data-act="addpen" title="Save a new pen">${icon('plus')}</button>` +
     '<div class="sep"></div>' +
-    [['line', 's_line', 'Straight line in your pen colour', false], ['arrow', 's_arrow', 'Arrow in your pen colour', false], ['darrowd', 's_darrowd', 'Dashed arrow in your pen colour', true], ['rect', 's_rect', 'Rectangle in your pen colour (Shift = square)', false], ['ellipse', 's_ellipse', 'Circle / ellipse in your pen colour (Shift = circle)', false], ['triangle', 's_triangle', 'Triangle in your pen colour', false]].map(([q, ic, tt, dash]) => `<button class="tool qs${t === 'shape' && S.shape.kind === (q === 'darrowd' ? 'arrow' : q) && !!S.shape.dash === dash ? ' on' : ''}" data-qs="${q}" title="${tt}" style="color:${lum(penColor()) < 0.3 ? '#e9ebf0' : penColor()}">${icon(ic)}</button>`).join('') +
+    [['line', 's_line', 'Straight line in your pen colour', false], ['arrow', 's_arrow', 'Arrow in your pen colour', false], ['darrowd', 's_darrowd', 'Dashed arrow in your pen colour', true], ['rect', 's_rect', 'Rectangle in your pen colour (Shift = square)', false], ['ellipse', 's_ellipse', 'Circle / ellipse in your pen colour (Shift = circle)', false], ['triangle', 's_triangle', 'Triangle in your pen colour', false]].map(([q, ic, tt, dash]) => `<button class="tool qs${t === 'shape' && S.shape.kind === (q === 'darrowd' ? 'arrow' : q) && !!S.shape.dash === dash ? ' on' : ''}" data-qs="${q}" title="${tt}" style="color:${lum(penColor()) > 0.85 ? '#8a86a0' : penColor()}">${icon(ic)}</button>`).join('') +
     '<div class="sep"></div>' +
     `<button class="tool${t === 'eraser' && S.eraser.mode !== 'partial' ? ' on' : ''}" data-er="stroke" title="Eraser: whole strokes (E) — click again for options">${icon('eraser')}<span class="caret"></span></button>` +
     `<button class="tool${t === 'eraser' && S.eraser.mode === 'partial' ? ' on' : ''}" data-er="partial" title="Precise eraser: erase part of a stroke or shape (Shift+E)">${icon('eraserp')}</button>` +
@@ -1433,7 +1435,41 @@ dock.addEventListener('click', e => {
 });
 dock.addEventListener('dblclick', e => { const el = e.target.closest('[data-preset]'); if (el) openPenPopover(el); });
 dock.addEventListener('contextmenu', e => { const el = e.target.closest('[data-preset]'); if (el) { e.preventDefault(); selectPreset(el.dataset.preset); openPenPopover(el); } });
+/* ================= haptics (Android tablets such as the OnePlus Pad; does nothing on Mac/iPad) =================
+   Web pages can only use the tablet's own vibration motor (navigator.vibrate). The motor inside the
+   OnePlus Stylo 2 is driven by OnePlus's own apps and cannot be reached from a browser. */
+const HAP = Object.assign({ level: 'light', feel: false }, LS.get('haptics', {}));
+const CAN_VIBRATE = typeof navigator.vibrate === 'function' && /Android/i.test(navigator.userAgent);
+const HAP_P = { tick: [8], snap: [16], erase: [12, 45, 14], page: [10], select: [10], undo: [6], feel: [3] };
+function haptic(kind) {
+  if (!CAN_VIBRATE || HAP.level === 'off') return;
+  const k = HAP.level === 'strong' ? 2 : 1, p = (HAP_P[kind] || [8]).map((v, i) => i % 2 ? v : v * k);
+  try { navigator.vibrate(p); } catch {}
+}
+function saveHaptics() { LS.set('haptics', HAP); }
+// "paper feel": tiny ticks while the pen moves, spaced by distance on screen so fast strokes tick faster
+let feelD = 0, feelT = 0;
+function hapticFeel(ev, d) {
+  if (!HAP.feel || !CAN_VIBRATE || HAP.level === 'off' || ev.pointerType !== 'pen') return;
+  feelD += d; const now = performance.now();
+  if (feelD > 18 && now - feelT > 40) { feelD = 0; feelT = now; try { navigator.vibrate(HAP.level === 'strong' ? 6 : 3); } catch {} }
+}
+function openSettings(anchor) {
+  const hp = CAN_VIBRATE ? `<div class="lbl">Vibration</div>
+      <div class="seg" data-hl>${[['off', 'Off'], ['light', 'Light'], ['strong', 'Strong']].map(([v, l]) => `<button data-v="${v}" class="${HAP.level === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <label class="toggle" style="margin:10px 2px 2px"><input type="checkbox" data-feel ${HAP.feel ? 'checked' : ''}> Paper feel: light ticks while writing</label>
+      <div class="note">Short buzzes when a shape snaps, a scribble erases, the page turns or you switch tools.</div>`
+    : `<div class="note">Vibration works on Android tablets such as the OnePlus Pad.</div>`;
+  openPopover(anchor, `<h4>Settings</h4>
+    <div class="menu" style="margin:0 -6px 4px"><button data-tab>${icon('pen')}Pen & tablet settings…</button></div>
+    ${hp}`, el => {
+    el.querySelector('[data-tab]').onclick = () => { closePopover(); openTablet(); };
+    el.querySelectorAll('[data-hl] button').forEach(b => b.onclick = () => { HAP.level = b.dataset.v; saveHaptics(); el.querySelectorAll('[data-hl] button').forEach(x => x.classList.toggle('on', x === b)); haptic('snap'); });
+    const f = el.querySelector('[data-feel]'); if (f) f.onchange = () => { HAP.feel = f.checked; saveHaptics(); };
+  });
+}
 function setTool(t) {
+  if (t !== S.tool) haptic('tick');
   if (S.editingText) finishText();
   S.tool = t; if (t === 'textsel') loadChars(curPage()); else if (TS) { TS = null; hideTextBar(); invalidate('live'); }
   if (t !== 'select' && S.sel.size) { S.sel.clear(); updateSelBar(); }
@@ -1550,7 +1586,7 @@ function openPenPopover(anchor) {
     const samples = () => el.querySelectorAll('.pp-styles canvas').forEach(c => {
       const ctx = c.getContext('2d'), st = c.parentElement.dataset.style; ctx.clearRect(0, 0, 120, 44);
       const pts = []; for (let i = 0; i <= 30; i++) { const t = i / 30; pts.push([14 + t * 92, 22 + Math.sin(t * Math.PI * 2) * 9, 0.3 + 0.6 * Math.sin(t * Math.PI)]); }
-      drawOps(ctx, computeOps({ t: 'ink', pts, size: 4.2, color: lum(p.color) < 0.18 ? '#e8eaee' : p.color, opacity: 1, style: st }));
+      drawOps(ctx, computeOps({ t: 'ink', pts, size: 4.2, color: lum(p.color) > 0.85 ? '#8a86a0' : p.color, opacity: 1, style: st }));
     });
     prev(); samples(); el.querySelectorAll('input[type=range]').forEach(fill);
     const upd = () => { savePrefs(); renderDock(); prev(); samples(); el.querySelector('.pp-dot').style.background = p.color; const a = dock.querySelector(`[data-preset="${p.id}"]`); if (a) popAnchor = a; };
@@ -2407,7 +2443,7 @@ function openTablet() {
   card.querySelector('[data-scrib]').onchange = e => { T.scribble = e.target.checked; savePrefs(); };
   card.querySelector('[data-finger]').onchange = e => { T.fingerDraw = e.target.checked; savePrefs(); };
 }
-$('#btnTablet').onclick = openTablet;
+$('#btnSettings').onclick = e => openSettings(e.currentTarget);
 
 /* ================= ruler & protractor (Drawboard-style) ================= */
 const RULER_W = 84;
@@ -2814,7 +2850,7 @@ function scribbleErase(page, it) {
   }
   if (!hit.size || (!dense && crosses < 3)) return false;
   const before = page.items; page.items = before.filter(o => !hit.has(o.id)); commit(page, before);
-  navigator.vibrate?.(12); toast(`Scribble erased ${hit.size} item${hit.size > 1 ? 's' : ''} · Cmd/Ctrl Z to undo`, 1600);
+  haptic('erase'); toast(`Scribble erased ${hit.size} item${hit.size > 1 ? 's' : ''} · Cmd/Ctrl Z to undo`, 1600);
   return true;
 }
 
