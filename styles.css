@@ -818,7 +818,7 @@ kbd{background:#fff;color:#4b4566;border:1px solid rgba(90,80,150,.18);border-bo
 body.phone{--sa-t:env(safe-area-inset-top);--sa-b:env(safe-area-inset-bottom)}
 body.phone #topbar{height:auto;min-height:52px;padding:calc(6px + env(safe-area-inset-top)) 8px 6px;flex-wrap:nowrap}
 body.phone #dock,body.phone #sidebar,body.phone #zoomCtl,body.phone #selBar{display:none!important}
-body.phone .tb-right>*:not(#btnSettings):not(#sharedPill){display:none!important}
+body.phone .tb-right>*:not(#btnSettings):not(#sharedPill):not(#btnPreview){display:none!important}
 body.phone #sharedPill span{display:none}
 body.phone #addPage,body.phone #pageMenu,body.phone #saveState,body.phone #btnSidebar{display:none}
 body.phone .tb-left{flex:1;min-width:0}

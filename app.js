@@ -1326,6 +1326,14 @@ const dock = $('#dock');
 const PHONE = /iPhone|iPod/.test(navigator.userAgent) || matchMedia('(max-width: 640px) and (pointer: coarse)').matches;
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 if (PHONE) { document.body.classList.add('phone'); S.tool = 'hand'; S.tablet.fingerDraw = false; }
+// iPhone: open the notebook as a PDF in iOS's own viewer (smooth zoom, search, Share → Files/Books/Print)
+async function openInPreview() {
+  if (!S.nb) return; toast('Making PDF…', 4000);
+  const blob = await new Promise(res => { window.__pdfSink = (b, n) => res(new File([b], n, { type: 'application/pdf' })); exportPdf(false); });
+  try { if (navigator.canShare?.({ files: [blob] })) { await navigator.share({ files: [blob], title: S.nb.name }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  location.href = URL.createObjectURL(blob);   // fallback: Safari's built-in PDF viewer
+}
+if (PHONE) { const b = document.createElement('button'); b.className = 'tbtn'; b.id = 'btnPreview'; b.innerHTML = icon('file') + 'PDF'; b.title = 'Open in the iPhone PDF viewer'; b.onclick = openInPreview; $('.tb-right').prepend(b); }
 function nibSVG(p) {
   const c = p.color, edge = lum(c) > 0.82 ? 'rgba(0,0,0,.38)' : 'rgba(0,0,0,.18)';
   if (p.kind === 'laser') return `<svg viewBox="0 0 26 52"><circle cx="13" cy="7" r="6" fill="${c}" opacity=".28"/><circle cx="13" cy="7" r="3" fill="${c}"/><rect x="8" y="14" width="10" height="38" rx="3" fill="#3a3f48"/><rect x="8" y="14" width="3.5" height="38" rx="2" fill="rgba(255,255,255,.12)"/><rect x="8" y="14" width="10" height="4" fill="#9aa1ad"/><circle cx="13" cy="28" r="2.2" fill="${c}"/></svg>`;
@@ -2024,6 +2032,7 @@ function pasteItems() {
 /* ================= export ================= */
 const NATIVE = window.InkboardNative || null;   // running inside the Inkboard Android app
 function download(blob, name) {
+  if (window.__pdfSink) { const f = window.__pdfSink; window.__pdfSink = null; return f(blob, name); }
   if (NATIVE?.saveFile) { const r = new FileReader(); r.onload = () => NATIVE.saveFile(name, blob.type || 'application/octet-stream', String(r.result).split(',')[1]); r.readAsDataURL(blob); return; } const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 const safeName = () => (S.nb.name || 'Inkboard').replace(/[\\/:*?"<>|]+/g, '-');
 async function renderPageImage(p, scale) {
