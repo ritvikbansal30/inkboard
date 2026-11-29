@@ -1,0 +1,24 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'app.inkboard'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'app.inkboard'
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+        // OnePlus/Oppo pen permission: paste the approval code Oppo gives you here (OCS IPE_PENCIL_CLIENT).
+        manifestPlaceholders = [ocsAuthCode: (System.getenv('OCS_AUTH_CODE') ?: '')]
+    }
+    signingConfigs {
+        release {
+            storeFile file(System.getenv('KEYSTORE_FILE') ?: 'release.jks')
+            storePassword System.getenv('KEYSTORE_PASS')
+            keyAlias 'inkboard'
+            keyPassword System.getenv('KEYSTORE_PASS')
+        }
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

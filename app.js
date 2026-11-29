@@ -1490,11 +1490,12 @@ dock.addEventListener('contextmenu', e => { const el = e.target.closest('[data-p
    Web pages can only use the tablet's own vibration motor (navigator.vibrate). The motor inside the
    OnePlus Stylo 2 is driven by OnePlus's own apps and cannot be reached from a browser. */
 const HAP = Object.assign({ level: 'light', feel: false }, LS.get('haptics', {}));
-const CAN_VIBRATE = typeof navigator.vibrate === 'function' && (/Android/i.test(navigator.userAgent) || navigator.userAgentData?.platform === 'Android' || (navigator.maxTouchPoints > 0 && !/Macintosh|Mac OS X|iPhone|iPad|Windows/i.test(navigator.userAgent)));
+const CAN_VIBRATE = !!window.InkboardNative || typeof navigator.vibrate === 'function' && (/Android/i.test(navigator.userAgent) || navigator.userAgentData?.platform === 'Android' || (navigator.maxTouchPoints > 0 && !/Macintosh|Mac OS X|iPhone|iPad|Windows/i.test(navigator.userAgent)));
 const HAP_P = { tick: [8], snap: [16], erase: [12, 45, 14], page: [10], select: [10], undo: [6], feel: [3] };
 function haptic(kind) {
   if (!CAN_VIBRATE || HAP.level === 'off') return;
   const k = HAP.level === 'strong' ? 2 : 1, p = (HAP_P[kind] || [8]).map((v, i) => i % 2 ? v : v * k);
+  if (window.InkboardNative) { try { window.InkboardNative.vibrate(p[0]); } catch {} return; }
   try { navigator.vibrate(p); } catch {}
 }
 function saveHaptics() { LS.set('haptics', HAP); }
@@ -1503,7 +1504,7 @@ let feelD = 0, feelT = 0;
 function hapticFeel(ev, d) {
   if (!HAP.feel || !CAN_VIBRATE || HAP.level === 'off' || ev.pointerType !== 'pen') return;
   feelD += d; const now = performance.now();
-  if (feelD > 18 && now - feelT > 40) { feelD = 0; feelT = now; try { navigator.vibrate(HAP.level === 'strong' ? 6 : 3); } catch {} }
+  if (feelD > 18 && now - feelT > 40) { feelD = 0; feelT = now; const ms = HAP.level === 'strong' ? 6 : 3; try { window.InkboardNative ? window.InkboardNative.vibrate(ms) : navigator.vibrate(ms); } catch {} }
 }
 /* ---------- pen double tap → eraser: learn whatever signal the pen sends this browser ---------- */
 const DTAP = { sig: LS.get('dtapSig', null), learning: false, prev: 'ink' };
@@ -1518,6 +1519,7 @@ function dtapListen(e) {
   if (DTAP.learning) { e.preventDefault(); e.stopImmediatePropagation(); DTAP.learning = false; DTAP.sig = sig; LS.set('dtapSig', sig); toast('Got it: the pen\'s double tap now switches to the eraser and back', 3000); return; }
   if (DTAP.sig && sig === DTAP.sig) { e.preventDefault(); e.stopImmediatePropagation(); toggleEraserByPen(); }
 }
+window.__penDoubleTap = () => toggleEraserByPen();   // called by the Android app when OnePlus sends the pen's double tap
 addEventListener('keydown', dtapListen, true); addEventListener('pointerdown', dtapListen, true);
 function learnDoubleTap() {
   DTAP.learning = true; toast('Now double-tap the pen (within 8 seconds)…', 8000);
@@ -1549,7 +1551,7 @@ function openSettings(anchor) {
     el.querySelectorAll('[data-hl] button').forEach(b => b.onclick = () => { HAP.level = b.dataset.v; saveHaptics(); el.querySelectorAll('[data-hl] button').forEach(x => x.classList.toggle('on', x === b)); haptic('snap'); });
     const f = el.querySelector('[data-feel]'); if (f) f.onchange = () => { HAP.feel = f.checked; saveHaptics(); };
     el.querySelector('[data-vtest]')?.addEventListener('click', () => {
-      let ok = false; try { ok = navigator.vibrate([60, 80, 60]); } catch {}
+      let ok = false; try { ok = window.InkboardNative ? window.InkboardNative.vibrate(80) : navigator.vibrate([60, 80, 60]); } catch {}
       el.querySelector('[data-vnote]').innerHTML = ok
         ? 'Sent a buzz. Felt nothing? Turn on <b>Settings → Sound &amp; vibration → Touch feedback / Haptics</b> on the tablet, and check it isn\'t on silent or Do Not Disturb. Some tablets have no vibration motor in the body at all.'
         : 'This browser refused to vibrate. Use <b>Google Chrome</b> (not Samsung/OnePlus browser), and tap the page once first.';
@@ -2020,7 +2022,9 @@ function pasteItems() {
 }
 
 /* ================= export ================= */
-function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+const NATIVE = window.InkboardNative || null;   // running inside the Inkboard Android app
+function download(blob, name) {
+  if (NATIVE?.saveFile) { const r = new FileReader(); r.onload = () => NATIVE.saveFile(name, blob.type || 'application/octet-stream', String(r.result).split(',')[1]); r.readAsDataURL(blob); return; } const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 const safeName = () => (S.nb.name || 'Inkboard').replace(/[\\/:*?"<>|]+/g, '-');
 async function renderPageImage(p, scale) {
   const cv = document.createElement('canvas'); cv.width = Math.round(p.w * scale); cv.height = Math.round(p.h * scale);
