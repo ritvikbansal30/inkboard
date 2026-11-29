@@ -1761,17 +1761,31 @@ window.addEventListener('drop', async e => {
   } else if (f.type.startsWith('image/')) { const P = evPt(e); insertImage(f, { x: P.x, y: P.y }); }
   else if (/\.inkboard$/i.test(f.name)) importBackup(f);
 });
+// Copy puts the items in Inkboard's own clipboard and a marker on the system clipboard. Cmd+V then pastes the items,
+// unless something newer (e.g. a screenshot) was copied since — then that gets pasted instead.
+let clip = [], clipTag = '', clipOk = false, pasteWait = 0;
 window.addEventListener('paste', e => {
   if (S.editingText || e.target.matches?.('input,textarea')) return;
-  const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
-  if (f) { e.preventDefault(); insertImage(f); }
+  clearTimeout(pasteWait); pasteWait = 0;
+  const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/')), txt = e.clipboardData?.getData('text/plain') || '';
+  if (clip.length && (!clipOk || txt === clipTag || (!f && !txt))) { e.preventDefault(); pasteItems(); }
+  else if (f) { e.preventDefault(); insertImage(f); }
   else if (clip.length) { e.preventDefault(); pasteItems(); }
 });
-let clip = [];
-function copySel() { clip = selItems().map(it => ({ ...it })); if (clip.length) toast(`Copied ${clip.length} item${clip.length > 1 ? 's' : ''}`); }
+function copySel() {
+  clip = selItems().map(it => ({ ...it })); if (!clip.length) return;
+  clipTag = 'inkboard-items:' + uid(); clipOk = false; navigator.clipboard?.writeText(clipTag).then(() => { clipOk = true; }, () => { clipOk = false; });
+  toast(`Copied ${clip.length} item${clip.length > 1 ? 's' : ''} · Cmd/Ctrl V to paste`);
+}
 function pasteItems() {
   const p = curPage(), before = p.items, nsel = new Set();
-  const copies = clip.map(it => { const c = transformItem(it, (x, y) => [x + 20, y + 20]); c.id = uid(); nsel.add(c.id); return c; });
+  // paste where the pointer is (if it is over the page), otherwise just next to the original
+  let dx = 20, dy = 20; const H = S.hover;
+  if (H && H.x >= 0 && H.y >= 0 && H.x <= p.w && H.y <= p.h) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const it of clip) { const b = itemBBox(it); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
+    const nx = H.x - (x0 + x1) / 2, ny = H.y - (y0 + y1) / 2; if (Math.hypot(nx, ny) > 12 / S.view.scale) { dx = nx; dy = ny; }
+  }
+  const copies = clip.map(it => { const c = transformItem(it, (x, y) => [x + dx, y + dy]); c.id = uid(); nsel.add(c.id); return c; });
   clip = copies.map(c => ({ ...c }));
   p.items = [...before, ...copies]; commit(p, before); setTool('select'); S.sel = nsel; updateSelBar(); invalidate('ink');
 }
@@ -2902,6 +2916,7 @@ window.addEventListener('keydown', e => {
     else if (k === 'y') { e.preventDefault(); redo(); }
     else if (k === 'd') { e.preventDefault(); if (S.sel.size) duplicateSel(); }
     else if (k === 'c') { if (S.sel.size) { e.preventDefault(); copySel(); } }
+    else if (k === 'v') { if (clip.length) { clearTimeout(pasteWait); pasteWait = setTimeout(() => { pasteWait = 0; pasteItems(); }, 120); } }   // fallback if the browser sends no paste event
     else if (k === 'x') { if (S.sel.size) { e.preventDefault(); copySel(); deleteSel(); } }
     else if (k === 'a') { e.preventDefault(); setTool('select'); S.sel = new Set(curPage().items.map(i => i.id)); updateSelBar(); }
     else if (k === '0') { e.preventDefault(); fitPage(); }
