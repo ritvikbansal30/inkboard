@@ -295,9 +295,14 @@ function symCorners(it) {
   return [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([p, q]) => { const dx = p * it.w / 2, dy = q * it.h / 2; return [cx + dx * c - dy * s, cy + dx * s + dy * c]; });
 }
 function textLines(it) { return it.text.split('\n'); }
-function measureText(text, fs) {
+// text style: font family, bold, italic, underline, alignment (stored on the item only when set)
+const FONTS = { sans: ['Sans', FONT], outfit: ['Outfit', '"Outfit", ' + FONT], serif: ['Serif', 'Georgia, "Times New Roman", "Noto Serif", serif'], mono: ['Mono', 'Menlo, Consolas, "Roboto Mono", "Courier New", monospace'], hand: ['Handwriting', '"Bradley Hand", "Segoe Print", "Chalkboard SE", "Comic Sans MS", cursive'] };
+const TSTYLE = ['font', 'b', 'i', 'u', 'al'];
+const styleOf = o => { const s = {}; for (const k of TSTYLE) if (o?.[k]) s[k] = o[k]; return s; };
+const textFont = (st, fs) => `${st?.i ? 'italic ' : ''}${st?.b ? '700 ' : ''}${fs}px ${(FONTS[st?.font] || FONTS.sans)[1]}`;
+function measureText(text, fs, st) {
   const c = measureText.c || (measureText.c = document.createElement('canvas').getContext('2d'));
-  c.font = `${fs}px ${FONT}`; const lines = text.split('\n');
+  c.font = textFont(st, fs); const lines = text.split('\n');
   return { w: Math.max(4, ...lines.map(l => c.measureText(l).width)), h: lines.length * fs * 1.25 };
 }
 const TWO_PT = /^(line|arrow|darrow|darrowd)$/;
@@ -323,8 +328,11 @@ function drawItem(ctx, it) {
 }
 function drawItemRaw(ctx, it) {
   if (it.t === 'text') {
-    ctx.fillStyle = fixC(it.color); ctx.font = `${it.fs}px ${FONT}`; ctx.textBaseline = 'top';
-    textLines(it).forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.fs * 1.25 + it.fs * 0.1));
+    ctx.fillStyle = fixC(it.color); ctx.font = textFont(it, it.fs); ctx.textBaseline = 'top';
+    textLines(it).forEach((l, i) => {
+      const y = it.y + i * it.fs * 1.25 + it.fs * 0.1, lw = it.al || it.u ? ctx.measureText(l).width : 0, x = it.x + (it.al === 'c' ? (it.w - lw) / 2 : it.al === 'r' ? it.w - lw : 0);
+      ctx.fillText(l, x, y); if (it.u && lw) ctx.fillRect(x, y + it.fs * 1.02, lw, Math.max(1 / S.view.scale, it.fs * 0.06));
+    });
   } else if (it.t === 'img') {
     const im = getImage(it.key); if (im) ctx.drawImage(im, it.x, it.y, it.w, it.h);
     else { ctx.fillStyle = 'rgba(128,128,128,.2)'; ctx.fillRect(it.x, it.y, it.w, it.h); }
@@ -758,8 +766,15 @@ function zoomAt(f, sx, sy) {
 function viewChanged() { placePins(); followScroll(); updateCursor(); if (cellEd) finishCell(); invalidate('bg', 'ink', 'live'); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%'; if (S.editingText) positionTextEditor(); }
 
 /* ================= history ================= */
+// writing added on this device since the page was last uploaded: kept if a newer copy of the page arrives from another device first
+function trackAdded(page, before) {
+  if (!S.nb || S.nb.shared) return;
+  const old = new Set(before.map(it => it.id));
+  for (const it of page.items) if (it.id && !old.has(it.id)) (page.la ||= []).push(it.id);
+}
 function commit(page, before) {
   if (before === page.items) return;
+  trackAdded(page, before);
   markPub(page, before); S.undo.push({ pid: page.id, before, after: page.items }); if (S.undo.length > 400) S.undo.shift(); page.v = (page.v || 0) + 1;
   S.redo = []; markSave(); thumbDirty(page);
 }
@@ -1165,10 +1180,12 @@ function selBBox() {
 }
 function updateSelBar() {
   const bar = $('#selBar'); const b = S.sel.size && !drag && selBBox();
+  renderTextBar();
   if (!b) { bar.hidden = true; invalidate('live'); return; }
   const v = S.view, its = selItems(); bar.hidden = false;
   bar.querySelectorAll('.symb').forEach(x => x.hidden = !its.some(i => i.t === 'sym'));
   bar.querySelectorAll('.tbl').forEach(x => x.hidden = !(its.length === 1 && its[0].t === 'table'));
+  bar.querySelectorAll('.imgb').forEach(x => x.hidden = !(its.length === 1 && its[0].t === 'img'));
   const fillable = its.filter(i => i.t === 'shape' && !i.cover && !/line|arrow|axes/.test(i.kind)), fb = bar.querySelector('[data-act=fill]');
   if (fb) { fb.hidden = !fillable.length; fb.classList.toggle('on', fillable.length > 0 && fillable.every(i => i.fill)); }
   bar.style.left = clamp(v.x + (b.x + b.w / 2) * v.scale, 90, stage.clientWidth - 90) + 'px';
@@ -1177,7 +1194,7 @@ function updateSelBar() {
 }
 $('#selBar').addEventListener('click', e => {
   const act = e.target.closest('button')?.dataset.act; if (!act) return;
-  const fn = ({ dup: duplicateSel, del: deleteSel, front: () => reorderSel(true), back: () => reorderSel(false) })[act]; if (fn) fn();
+  const fn = ({ dup: duplicateSel, del: deleteSel, front: () => reorderSel(true), back: () => reorderSel(false), ocr: () => { const it = selItems()[0]; if (it?.t === 'img') imageToText(it); } })[act]; if (fn) fn();
 });
 function deleteSel() { const p = curPage(), before = p.items; p.items = before.filter(it => !S.sel.has(it.id)); S.sel.clear(); commit(p, before); invalidate('ink'); updateSelBar(); }
 function duplicateSel() {
@@ -1195,20 +1212,21 @@ function recolorSel(color) {
 function startText(x, y, existing) {
   const ta = document.createElement('textarea'); ta.className = 'text-editor'; ta.spellcheck = false;
   const fs = existing ? existing.fs : r2(S.text.fs * penK()), color = existing ? existing.color : S.text.color;
-  S.editingText = { ta, x, y, fs, color, existing, fresh: !existing };
+  S.editingText = { ta, x, y, fs, color, existing, fresh: !existing, st: styleOf(existing || S.text) };
   if (existing) { ta.value = existing.text; S.hiddenId = existing.id; invalidate('ink'); }
   ta.style.color = (DARK = isDarkPage(curPage()), fixC(color));
   stage.appendChild(ta); positionTextEditor();
   ta.addEventListener('input', positionTextEditor);
   ta.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); finishText(); } });
-  ta.addEventListener('blur', () => setTimeout(() => { if (S.editingText?.ta === ta) finishText(); }, 0));
-  setTimeout(() => ta.focus(), 0);
+  ta.addEventListener('blur', () => setTimeout(() => { if (S.editingText?.ta === ta && !document.activeElement?.closest?.('#fmtBar')) finishText(); }, 0));
+  setTimeout(() => ta.focus(), 0); renderTextBar();
 }
 function positionTextEditor() {
   const t = S.editingText; if (!t) return; const v = S.view, ta = t.ta;
   ta.style.left = v.x + t.x * v.scale + 'px'; ta.style.top = v.y + t.y * v.scale + 'px';
   ta.style.fontSize = t.fs * v.scale + 'px'; DARK = isDarkPage(curPage()); ta.style.color = fixC(t.color);
-  const m = measureText(ta.value || 'M', t.fs);
+  const st = t.st || {}; ta.style.fontFamily = (FONTS[st.font] || FONTS.sans)[1]; ta.style.fontWeight = st.b ? 700 : 400; ta.style.fontStyle = st.i ? 'italic' : 'normal'; ta.style.textDecoration = st.u ? 'underline' : 'none'; ta.style.textAlign = st.al === 'c' ? 'center' : st.al === 'r' ? 'right' : 'left';
+  const m = measureText(ta.value || 'M', t.fs, st);
   ta.style.width = (m.w + t.fs) * v.scale + 'px'; ta.style.height = (m.h + t.fs * 0.3) * v.scale + 'px';
 }
 function finishText() {
@@ -1216,10 +1234,77 @@ function finishText() {
   const text = t.ta.value.replace(/\s+$/, ''); t.ta.remove();
   const page = curPage(), before = page.items;
   let items = t.existing ? before.filter(i => i.id !== t.existing.id) : before.slice();
-  if (text.trim()) { const m = measureText(text, t.fs); const it = { id: t.existing?.id || uid(), t: 'text', x: t.x, y: t.y, text, color: t.color, fs: t.fs, w: m.w, h: m.h };
+  if (text.trim()) { const m = measureText(text, t.fs, t.st); const it = { id: t.existing?.id || uid(), t: 'text', x: t.x, y: t.y, text, color: t.color, fs: t.fs, w: m.w, h: m.h, ...t.st };
     if (t.existing) { const idx = before.findIndex(i => i.id === t.existing.id); items.splice(idx, 0, it); } else items.push(it); }
-  if (text !== (t.existing?.text ?? '')) { page.items = items; commit(page, before); }
-  invalidate('ink');
+  if (text !== (t.existing?.text ?? '') || (t.dirty && t.existing)) { page.items = items; commit(page, before); }
+  invalidate('ink'); renderTextBar();
+}
+/* ---- text bar: font, size, bold / italic / underline, alignment, colour, image. Works on the text being typed, on selected text, and sets the style of the next text ---- */
+const $fbar = document.createElement('div'); $fbar.id = 'fmtBar'; $fbar.hidden = true; document.body.appendChild($fbar);
+const TB_COLORS = ['#000000', '#ffffff', '#e5302f', '#ff6b35', '#ffb000', '#1e9e55', '#2a6df4', '#8576e6'];
+const alIcon = a => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">${[[4, 20], a === 'c' ? [7, 17] : a === 'r' ? [10, 20] : [4, 14], [4, 20], a === 'c' ? [8, 16] : a === 'r' ? [12, 20] : [4, 12]].map(([x0, x1], i) => `<path d="M${x0} ${6 + i * 4}H${x1}"/>`).join('')}</svg>`;
+function renderTextBar() {
+  const t = S.editingText, sel = !t && S.nb && S.sel.size ? selItems().filter(it => it.t === 'text') : [];
+  const ok = S.nb && !document.body.classList.contains('phone') && !document.body.classList.contains('viewer') && !S.present && (t || sel.length || S.tool === 'text');
+  if (!ok) { $fbar.hidden = true; return; }
+  const cur = t ? { ...t.st, fs: t.fs, color: t.color } : sel.length ? sel[0] : { ...styleOf(S.text), fs: S.text.fs * penK(), color: S.text.color };
+  const on = v => v ? ' class="on"' : '', col = String(cur.color || '').toLowerCase();
+  $fbar.innerHTML = Object.entries(FONTS).map(([k, [name, fam]]) => `<button data-font="${k}" title="${name}" style="font-family:${esc(fam)}"${on((cur.font || 'sans') === k)}>Aa</button>`).join('') +
+    `<i class="sep"></i><button data-sz="-1" title="Smaller">−</button><span class="sz" title="Text size">${Math.round(cur.fs / penK())}</span><button data-sz="1" title="Larger">+</button><i class="sep"></i>` +
+    `<button data-tg="b" title="Bold" style="font-weight:700"${on(cur.b)}>B</button><button data-tg="i" title="Italic" style="font-style:italic;font-family:Georgia,serif"${on(cur.i)}>I</button><button data-tg="u" title="Underline" style="text-decoration:underline"${on(cur.u)}>U</button><i class="sep"></i>` +
+    ['', 'c', 'r'].map(a => `<button data-al="${a}" title="${a === 'c' ? 'Centre' : a === 'r' ? 'Align right' : 'Align left'}"${on((cur.al || '') === a)}>${alIcon(a)}</button>`).join('') + '<i class="sep"></i>' +
+    TB_COLORS.map(c => `<button class="dot${c === col ? ' on' : ''}" data-c="${c}" style="background:${c}" title="Colour"></button>`).join('') + `<input type="color" data-custom value="${/^#[0-9a-f]{6}$/.test(col) ? col : '#000000'}" title="Any colour">` +
+    `<i class="sep"></i><button data-img title="Add an image">${icon('image')}</button>`;
+  const r = stage.getBoundingClientRect(); $fbar.style.left = r.left + 10 + 'px'; $fbar.style.top = r.top + 8 + 'px'; $fbar.style.maxWidth = Math.max(200, r.width - 20) + 'px'; $fbar.hidden = false;
+}
+function restyleSel(fn) {
+  if (!S.nb || !S.sel.size) return false; const p = curPage(), before = p.items; let n = 0;
+  p.items = before.map(it => { if (!S.sel.has(it.id) || it.t !== 'text') return it; n++; const c = fn(it); for (const k of TSTYLE) if (!c[k]) delete c[k]; const m = measureText(c.text, c.fs, c); return { ...c, w: m.w, h: m.h }; });
+  if (!n) { p.items = before; return false; }
+  commit(p, before); invalidate('ink'); updateSelBar(); return true;
+}
+function textStyle(patch) {
+  const t = S.editingText, { color, ...st } = patch;
+  Object.assign(S.text, st); if (color) S.text.color = color; savePrefs();
+  if (t) { Object.assign(t.st, st); for (const k of TSTYLE) if (!t.st[k]) delete t.st[k]; if (color) t.color = color; t.dirty = true; positionTextEditor(); }
+  else restyleSel(it => ({ ...it, ...patch }));
+  if (color && S.tool === 'text') renderDock();
+  renderTextBar();
+}
+function textSize(dir) {
+  const f = dir > 0 ? 1.15 : 1 / 1.15, t = S.editingText;
+  if (t) { t.fs = r2(clamp(t.fs * f, 4, 800)); t.dirty = true; S.text.fs = clamp(Math.round(t.fs / penK()), 10, 160); positionTextEditor(); }
+  else if (!restyleSel(it => ({ ...it, fs: r2(clamp(it.fs * f, 4, 800)) }))) S.text.fs = clamp(Math.round(S.text.fs * f + dir * 0.5), 10, 160);
+  savePrefs(); renderTextBar();
+}
+for (const ev of ['pointerdown', 'mousedown']) $fbar.addEventListener(ev, e => { e.stopPropagation(); if (!e.target.closest('input')) e.preventDefault(); });   // keep the cursor in the text
+$fbar.addEventListener('click', e => {
+  const d = e.target.closest('button')?.dataset; if (!d) return;
+  if (d.font) textStyle({ font: d.font === 'sans' ? '' : d.font });
+  else if (d.tg) { const t = S.editingText, sel = !t && S.sel.size ? selItems().find(it => it.t === 'text') : null; textStyle({ [d.tg]: !(t ? t.st : sel || S.text)[d.tg] }); }
+  else if (d.al != null) textStyle({ al: d.al });
+  else if (d.sz) textSize(+d.sz);
+  else if (d.c) textStyle({ color: d.c });
+  else if (d.img != null) { if (S.editingText) finishText(); pickFile('#fileImg', f => insertImage(f)); return; }
+  S.editingText?.ta.focus();
+});
+$fbar.addEventListener('input', e => { if (e.target.matches('[data-custom]')) textStyle({ color: e.target.value }); });
+$fbar.addEventListener('change', () => S.editingText?.ta.focus());
+addEventListener('resize', () => { if (!$fbar.hidden) renderTextBar(); });
+// the text in a picture (a photo of a question, a screenshot): recognised and added as real, editable text under the image
+async function imageToText(it) {
+  toast('Reading the text in this image…', 60000);
+  try {
+    const blob = await DB.get('blobs', it.key); if (!blob) throw new Error('image not found');
+    const w = await getOCR(), { data } = await w.recognize(blob);
+    const text = (data.text || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (!text) return toast('No text found in this image', 2200);
+    const p = curPage(), before = p.items, lines = text.split('\n').length, fs = r2(clamp(it.h / lines * 0.7, 10, 40)), st = styleOf(S.text), m = measureText(text, fs, st);
+    const ti = { id: uid(), t: 'text', x: it.x, y: it.y + it.h + fs * 0.5, text, color: S.text.color, fs, w: m.w, h: m.h, ...st };
+    p.items = [...before, ti]; commit(p, before); S.sel = new Set([ti.id]); invalidate('ink'); updateSelBar();
+    navigator.clipboard?.writeText(text).catch(() => {});
+    toast('Text added under the image and copied', 2500);
+  } catch (e) { console.error(e); toast('Could not read the text: ' + e.message, 3000); }
 }
 
 /* ================= pages ================= */
@@ -1327,13 +1412,43 @@ const PHONE = /iPhone|iPod/.test(navigator.userAgent) || matchMedia('(max-width:
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 if (PHONE) { document.body.classList.add('phone'); S.tool = 'hand'; S.tablet.fingerDraw = false; }
 // iPhone: open the notebook as a PDF in iOS's own viewer (smooth zoom, search, Share → Files/Books/Print)
-async function openInPreview() {
-  if (!S.nb) return; toast('Making PDF…', 4000);
-  const blob = await new Promise(res => { window.__pdfSink = (b, n) => res(new File([b], n, { type: 'application/pdf' })); exportPdf(false); });
-  try { if (navigator.canShare?.({ files: [blob] })) { await navigator.share({ files: [blob], title: S.nb.name }); return; } } catch (e) { if (e.name === 'AbortError') return; }
-  location.href = URL.createObjectURL(blob);   // fallback: Safari's built-in PDF viewer
+const STANDALONE = !!navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+const pdfMade = new Map();   // notebook id -> { key, file, url }: opening the same notes again is instant
+// Safari on iOS only opens a new tab during the tap itself, so the tab is opened first and gets the PDF when it's ready
+function previewWin() {
+  if (!IOS || STANDALONE) return null;
+  const w = window.open('', '_blank');
+  try { w?.document.write('<meta name="viewport" content="width=device-width,initial-scale=1"><title>Inkboard</title><p style="font:17px -apple-system,system-ui;color:#5d5878;padding:28px 22px">Making PDF…</p>'); } catch {}
+  return w;
 }
-if (PHONE) { const b = document.createElement('button'); b.className = 'tbtn'; b.id = 'btnPreview'; b.innerHTML = icon('file') + 'PDF'; b.title = 'Open in the iPhone PDF viewer'; b.onclick = openInPreview; $('.tb-right').prepend(b); }
+async function openInPreview(win) {
+  const nb = S.nb; if (!nb) { win?.close(); return; }
+  const key = `${nb.updated || 0}|${nb.pages.length}`; let hit = pdfMade.get(nb.id);
+  if (hit?.key !== key) {
+    const file = await new Promise(res => {
+      window.__pdfSink = (b, n) => res(new File([b], n.replace(' (annotated)', ''), { type: 'application/pdf' }));
+      exportPdf(false).catch(() => {}).then(() => { if (window.__pdfSink) { window.__pdfSink = null; res(null); } });
+    });
+    if (!file) { win?.close(); return; }
+    if (hit) URL.revokeObjectURL(hit.url);
+    hit = { key, file, url: URL.createObjectURL(file) }; pdfMade.delete(nb.id); pdfMade.set(nb.id, hit);
+    if (pdfMade.size > 3) { const [id, o] = pdfMade.entries().next().value; URL.revokeObjectURL(o.url); pdfMade.delete(id); }
+  }
+  toast('PDF ready', 900);
+  if (win && !win.closed) { try { win.location.replace(hit.url); return; } catch {} }
+  pdfSheet(hit);
+}
+// Home Screen app (and when a new tab wasn't allowed): one tap opens the finished PDF in the system viewer
+function pdfSheet({ file, url }) {
+  const tab = IOS && !STANDALONE, share = (() => { try { return !!navigator.canShare?.({ files: [file] }); } catch { return false; } })();
+  card.innerHTML = `<h2>${esc(file.name)}</h2><div class="sub">Your notes are ready as a PDF.</div>
+    <div class="btnrow"><a class="pbtn primary" data-o href="${url}" ${tab ? 'target="_blank"' : `download="${esc(file.name)}"`}>${icon('file')}Open</a>${share ? `<button class="pbtn" data-sh>${icon('share')}Share or save</button>` : ''}<button class="pbtn" data-x>Close</button></div>`;
+  modal.hidden = false;
+  card.querySelector('[data-x]').onclick = closeModal;
+  card.querySelector('[data-o]').onclick = () => setTimeout(closeModal, 400);
+  card.querySelector('[data-sh]')?.addEventListener('click', async () => { try { await navigator.share({ files: [file], title: file.name }); } catch {} });
+}
+if (PHONE) { const b = document.createElement('button'); b.className = 'tbtn'; b.id = 'btnPreview'; b.innerHTML = icon('file') + 'PDF'; b.title = 'Open in the iPhone PDF viewer'; b.onclick = () => openInPreview(previewWin()); $('.tb-right').prepend(b); }
 function nibSVG(p) {
   const c = p.color, edge = lum(c) > 0.82 ? 'rgba(0,0,0,.38)' : 'rgba(0,0,0,.18)';
   if (p.kind === 'laser') return `<svg viewBox="0 0 26 52"><circle cx="13" cy="7" r="6" fill="${c}" opacity=".28"/><circle cx="13" cy="7" r="3" fill="${c}"/><rect x="8" y="14" width="10" height="38" rx="3" fill="#3a3f48"/><rect x="8" y="14" width="3.5" height="38" rx="2" fill="rgba(255,255,255,.12)"/><rect x="8" y="14" width="10" height="4" fill="#9aa1ad"/><circle cx="13" cy="28" r="2.2" fill="${c}"/></svg>`;
@@ -1552,7 +1667,7 @@ function openSettings(anchor) {
     el.querySelector('[data-in]')?.addEventListener('click', () => { closePopover(); openAccount(); });
     el.querySelector('[data-out]')?.addEventListener('click', async () => { closePopover(); await CLOUD.signOut(); toast('Signed out', 1200); });
     el.querySelector('[data-syncnow]')?.addEventListener('click', () => { closePopover(); syncAll(true); });
-    el.querySelector('[data-sync]')?.addEventListener('change', e => { SYNC = e.target.checked; LS.set('sync', SYNC); if (SYNC) { watchOwn(S.nb); cloudSoon(true); syncAll(); toast('Syncing your notebooks', 1500); } else { watchOwn(null); toast('Sync off: notebooks stay on this device', 2000); } });
+    el.querySelector('[data-sync]')?.addEventListener('change', e => { SYNC = e.target.checked; LS.set('sync', SYNC); watchMineList(); if (SYNC) { watchOwn(S.nb); cloudSoon(true); syncAll(); toast('Syncing your notebooks', 1500); } else { watchOwn(null); toast('Sync off: notebooks stay on this device', 2000); } });
     el.querySelector('[data-tab]').onclick = () => { closePopover(); openTablet(); };
     el.querySelector('[data-dtap]').onclick = () => { closePopover(); learnDoubleTap(); };
     el.querySelector('[data-dtapx]')?.addEventListener('click', () => { DTAP.sig = null; LS.set('dtapSig', null); closePopover(); toast('Forgotten', 1000); });
@@ -1616,7 +1731,7 @@ function toggleCoverAt(page, x, y) {
   const before = page.items; page.items = before.map(q => q === o ? { ...q, open: !q.open } : q); commit(page, before); invalidate('ink'); haptic('tick');
   return true;
 }
-function setTool(t) {
+function setTool(t) { queueMicrotask(renderTextBar);
   if (PHONE && t !== 'hand' && t !== 'laser') return;   // the phone is for viewing
   if (t !== S.tool) haptic('tick');
   if (S.editingText) finishText();
@@ -2061,7 +2176,7 @@ async function exportPdf(onlyAnnotated, range) {
     const srcDocs = {};
     const font = await out.embedFont(StandardFonts.Helvetica), fontB = await out.embedFont(StandardFonts.HelveticaBold);
     const col = h => { const [r, g, b] = hexToRgb(h); return rgb(r / 255, g / 255, b / 255); };
-    const embedded = new Map();
+    const embedded = new Map(), tfonts = {};
     const embedImg = async key => {
       if (embedded.has(key)) return embedded.get(key);
       const blob = await DB.get('blobs', key); if (!blob) return null;
@@ -2095,7 +2210,13 @@ async function exportPdf(onlyAnnotated, range) {
       const exportItem = async it => {
         if (it.t === 'img') { const im = await embedImg(it.key); if (im) pg.drawImage(im, { x: ox + it.x * s, y: oy - (it.y + it.h) * s, width: it.w * s, height: it.h * s }); return; }
         if (it.t === 'text') {
-          textLines(it).forEach((line, i) => { try { pg.drawText(line, { x: ox + it.x * s, y: oy - (it.y + i * it.fs * 1.25 + it.fs * 0.92) * s, size: it.fs * s, font, color: col(fixC(it.color)) }); } catch (e) { console.warn('text', e); } });
+          const fam = it.font === 'serif' ? 'TimesRoman' : it.font === 'mono' ? 'Courier' : 'Helvetica', nm = fam + (it.b ? 'Bold' : '') + (it.i ? (fam === 'TimesRoman' ? 'Italic' : 'Oblique') : '');
+          const fnt = nm === 'Helvetica' ? font : (tfonts[nm] ||= await out.embedFont(StandardFonts[nm])), fz = it.fs * s, color = col(fixC(it.color));
+          textLines(it).forEach((line, i) => { try {
+            const t = pdfSafe(line), lw = it.al || it.u ? fnt.widthOfTextAtSize(t, fz) : 0, X = ox + it.x * s + (it.al === 'c' ? (it.w * s - lw) / 2 : it.al === 'r' ? it.w * s - lw : 0), Y = oy - (it.y + i * it.fs * 1.25 + it.fs * 0.92) * s;
+            pg.drawText(t, { x: X, y: Y, size: fz, font: fnt, color });
+            if (it.u && lw) pg.drawLine({ start: { x: X, y: Y - fz * 0.12 }, end: { x: X + lw, y: Y - fz * 0.12 }, thickness: Math.max(0.5, fz * 0.06), color });
+          } catch (e) { console.warn('text', e); } });
           return;
         }
         for (const op of itemOps(it)) {
@@ -2304,7 +2425,7 @@ function renderHome(focusSearch) {
       <div class="cov" style="${m.cover ? `background-image:url(${m.cover})` : ''}">${m.cover ? '' : icon('page')}</div>
       <div class="meta"><div class="t">${esc(m.name || 'Untitled')}</div><div class="d">${cardBadges(m)}${view === 'board' ? '' : `${m.pages || 0} page${m.pages === 1 ? '' : 's'} · ${new Date(m.updated || Date.now()).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`}</div></div>
       ${view === 'board' ? `<div class="foot"><span>${icon('page')}${m.pages || 0}</span><span class="when">${icon('clock')}${when(m.updated)}</span></div>` : ''}
-      ${m.diskOnly ? '' : `<div class="acts"><button data-ren title="Rename">${icon('text')}</button><button data-del title="Delete">${icon('trash')}</button></div>`}</div>`;
+      ${m.diskOnly ? '' : `<div class="acts"><button data-ren title="Rename">${icon('text')}</button><button data-del title="Delete">${icon('trash')}</button></div>`}${PHONE && !m.diskOnly ? '<button class="inapp" data-inapp title="Open in Inkboard instead of the PDF viewer">View here</button>' : ''}</div>`;
   let body = '';
   if (!nShared) {
     if (!list.length) body = `<div class="empty">${all.length ? 'No notebooks match.' : 'No notebooks yet. Start a whiteboard or open a PDF.'}</div>`;
@@ -2327,7 +2448,7 @@ function renderHome(focusSearch) {
       <button class="hm-nav" data-a="pdf">${icon('file')}<span>Open PDF…</span></button>
       <button class="hm-nav" data-a="import">${icon('folder')}<span>Import notes…</span></button>
       <button class="hm-nav" data-a="restore">${icon('upload')}<span>Import backup file…</span></button>
-      ${CLOUD ? (CS.user ? `<button class="hm-nav" data-a="acct" title="Signed in as ${esc(CS.user.email)}">${icon('live')}<span>Sync on · ${esc(CS.user.email.split('@')[0])}</span></button>` : `<button class="hm-nav" data-a="acct">${icon('share')}<span>Sign in to sync</span></button>`) : ''}
+      ${CLOUD ? (CS.user ? `<button class="hm-nav" data-a="acct" title="Signed in as ${esc(CS.user.email)}">${icon('live')}<span>${esc(syncLabel())}</span></button>` : `<button class="hm-nav" data-a="acct">${icon('share')}<span>Sign in to sync</span></button>`) : ''}
       ${matchMedia('(display-mode: standalone)').matches ? '' : `<button class="hm-nav" data-a="install">${icon('download')}<span>Install as app</span></button>`}
       ${folderOK ? `<button class="hm-nav hm-folder" data-a="folder" title="Change notes folder">${icon('folder')}<span>${esc(FS.dir.name)}<small>${unsaved ? 'Saving…' : 'All saved'} · change</small></span></button>` : ''}
       <div class="hm-help"><div class="q">?</div><b>Shortcuts & help</b><p>Every tool, key and what's new in Inkboard.</p><button data-a="help">Open help</button></div>
@@ -2358,7 +2479,7 @@ function renderHome(focusSearch) {
   const mkBoard = async () => { closeHome(); await openNotebook(newNotebook('Untitled board')); saveNow(); };
   on('board', mkBoard); on('board2', mkBoard); on('board3', mkBoard);
   on('help', openHelp);
-  on('acct', () => CS.user ? openSettings(home.querySelector('[data-a=acct]')) : openAccount());
+  on('acct', () => !CS.user ? openAccount() : CS.syncStat?.failed.length && SYNC ? syncAll(true) : openSettings(home.querySelector('[data-a=acct]')));
   on('pdf', () => pickFile('#filePdf', f => { closeHome(); importPdf(f, false); }));
   on('restore', () => pickFile('#fileBackup', f => { closeHome(); importBackup(f); }));
   on('import', importNotesFolder);
@@ -2371,9 +2492,14 @@ function renderHome(focusSearch) {
     const open = async () => {
       if (m.cloudOnly) return pullNotebook(id);
       if (m.diskOnly || m.newer) return openFromDisk(m.dir, m.dirName);
-      const nb = await DB.get('notebooks', id); closeHome(); if (nb && nb.id !== S.nb?.id) openNotebook(nb);
+      const nb = await DB.get('notebooks', id); closeHome(); if (nb && nb.id !== S.nb?.id) await openNotebook(nb);
     };
-    c.onclick = e => { if (e.target.closest('.acts,input')) return; open(); };
+    c.onclick = e => {
+      if (e.target.closest('.acts,input')) return;
+      if (!PHONE || e.target.closest('[data-inapp]')) return open();
+      const win = previewWin();   // phone: a tap opens the notes in the system PDF viewer
+      Promise.resolve(open()).then(() => S.nb?.id === id ? openInPreview(win) : win?.close(), () => win?.close());
+    };
     c.onkeydown = e => { if (e.key === 'Enter' && e.target === c) open(); };
     c.querySelector('[data-del]')?.addEventListener('click', async e => {
       e.stopPropagation();
@@ -3282,7 +3408,7 @@ const canCommentUI = () => !!S.nb && (S.nb.shared ? CS.role !== 'viewer' : !!S.n
 
 initCloud().then(c => {
   CLOUD = c; updateCloudUI(); if (!c) return;
-  c.onAuth(u => { CS.user = u; updateCloudUI(); if (!home.hidden) loadHome().then(() => renderHome()); openSharedFromLink(); if (S.nb && !S.nb.shared) { watchThreads(); watchClassLayers(); watchOwn(u ? S.nb : null); cloudSoon(true); } if (u) setTimeout(syncAll, 2500); });
+  c.onAuth(u => { CS.user = u; updateCloudUI(); if (!home.hidden) loadHome().then(() => renderHome()); openSharedFromLink(); if (S.nb && !S.nb.shared) { watchThreads(); watchClassLayers(); watchOwn(u ? S.nb : null); cloudSoon(true); } watchMineList(); if (u) setTimeout(syncAll, 2500); });
 });
 function updateCloudUI() {
   const nb = S.nb, student = !!nb?.shared, role = student ? CS.role : null;
@@ -3343,8 +3469,9 @@ async function pushNotebook(nb, quiet) {
   for (let i = 0; i < nb.pages.length; i++) {
     const p = nb.pages[i], ps = pageSig(nb, p, i);
     if (c.pv[p.id] === ps) continue;
-    p.mt = Date.now();
-    await CLOUD.putPage(nb.id, p, i, pageVisible(nb, p, i), { dev: DEV }); c.pv[p.id] = ps; sent = true;
+    p.mt = Date.now(); const nla = p.la?.length || 0;
+    await CLOUD.putPage(nb.id, nla ? { ...p, la: undefined } : p, i, pageVisible(nb, p, i), { dev: DEV }); c.pv[p.id] = ps; sent = true;
+    if (nla) { p.la.splice(0, nla); if (!p.la.length) delete p.la; }
   }
   c.at = Date.now();
   if (sent) await CLOUD.touch(nb.id, { touched: c.at, tdev: DEV }).catch(() => {});
@@ -3358,6 +3485,7 @@ async function syncAll(manual) {
   if (CS.syncingAll) { if (manual) toast('Already syncing…', 1500); return; }
   CS.syncingAll = true; const st = CS.syncStat = { total: 0, done: 0, failed: [], at: 0, running: true }; const failed = (n, e) => { console.warn('sync', n, e); st.failed.push(n); };
   if (manual) toast('Syncing all notebooks…', 2500);
+  const tick = setInterval(syncUI, 600);
   try {
     // notebooks that are only in the notes folder (Mac) come into the app first
     if (FS.dir && await fsPerm(false)) for (const d of await scanFolder()) {
@@ -3373,16 +3501,16 @@ async function syncAll(manual) {
       if (S.nb?.id === lm.id) { cloudSoon(true); st.done++; continue; }       // the open one syncs live
       const nb = await DB.get('notebooks', lm.id).catch(() => null); if (!nb || nb.shared) { st.done++; continue; }
       try {
-        let dirty = false;
-        if (cm && cm.tdev !== DEV && (cm.touched || cm.at || 0) > (nb.cloud?.pulledAt || 0)) { const r = await mergeRemote(nb, cm, await pagesOnce(nb.id)); dirty = r.changed; nb.cloud.pulledAt = cm.touched || cm.at; }
-        if (!untouched(nb) && (!cm || !nb.cloud?.at || (nb.updated || 0) > nb.cloud.at)) { await pushNotebook(nb, true); dirty = true; }
+        let dirty = false, kept = false;
+        if (cm && cm.tdev !== DEV && (cm.touched || cm.at || 0) > (nb.cloud?.pulledAt || 0)) { const r = await mergeRemote(nb, cm, await pagesOnce(nb.id)); dirty = r.changed; kept = r.kept; nb.cloud.pulledAt = cm.touched || cm.at; }
+        if (!untouched(nb) && (kept || !cm || !nb.cloud?.at || (nb.updated || 0) > nb.cloud.at)) { await pushNotebook(nb, true); dirty = true; }
         if (dirty) { await DB.put('notebooks', nb); await DB.put('meta', { ...lm, name: nb.name, updated: nb.updated, pages: nb.pages.length }); }
         st.done++;
       } catch (e) { failed(lm.name || 'Untitled', e); }
     }
     for (const [id, cm] of cloud) { if (!CLOUD?.user || !SYNC) break; if (cm.deleted) { st.total--; continue; } try { await pullNotebook(id, false); st.done++; } catch (e) { failed(cm.name || 'Untitled', e); } }
   } catch (e) { console.error(e); st.failed.push('(cloud unreachable: ' + e.message + ')'); }
-  finally { CS.syncingAll = false; st.running = false; st.at = Date.now(); }
+  finally { clearInterval(tick); CS.syncingAll = false; st.running = false; st.at = Date.now(); syncUI(); }
   await saveAllQuiet().catch(() => {});   // what came in from other devices goes to the notes folder too
   if (!home.hidden) { await loadHome(); renderHome(); }
   if (manual || st.failed.length) toast(st.failed.length ? `Synced ${st.done} of ${st.total}. Couldn't sync: ${st.failed.slice(0, 3).join(', ')}${st.failed.length > 3 ? '…' : ''}` : `All ${st.total} notebooks synced`, st.failed.length ? 5000 : 2200);
@@ -3399,16 +3527,18 @@ function watchOwn(nb) {
   const u2 = CLOUD.watchPages(nb.id, list => { CS.ownPages = list; applyOwn(nb); }, () => { CS.ownOk = false; }, true);
   CS.ownUnsub = () => { u1?.(); u2?.(); };
 }
-const remotePage = r => { const { i: _i, vis: _v, dev: _d, d: _dd, n: _n, ...p } = r; return p; };
+const remotePage = r => { const { i: _i, vis: _v, dev: _d, d: _dd, n: _n, la: _la, ...p } = r; return p; };
 // bring another device's changes into a notebook: newer pages win; a newer page order/name/sharing from the other device wins
 async function mergeRemote(nb, m, list) {
   const byId = new Map(list.map(r => [r.id, r])), c = nb.cloud ||= { students: [] };
-  let changed = false, reorder = false;
+  let changed = false, reorder = false; const keep = new Set();
   for (const p of nb.pages) {
     const r = byId.get(p.id); if (!r || r.dev === DEV || (r.mt || 0) <= (p.mt || 0)) continue;
+    const rid = new Set(r.items.map(it => it.id)), mine = p.la?.length ? p.items.filter(it => p.la.includes(it.id) && !rid.has(it.id)) : [];   // written here and not uploaded yet
     for (const it of r.items) if (it.t === 'img') await ensureBlob(it.key);
     if (r.bg?.image) await ensureBlob(r.bg.image);
     Object.assign(p, remotePage(r), { v: (p.v || 0) + 1 }); if (nb === S.nb) { pdfCache.delete(pdfKey(p)); thumbPdf.delete(pdfKey(p)); thumbDirty(p); } changed = true;
+    if (mine.length) { p.items = [...p.items, ...mine]; p.la = mine.map(it => it.id); keep.add(p.id); } else delete p.la;
   }
   const missing = m ? (m.order || []).some(id => !byId.has(id) && !nb.pages.some(p => p.id === id)) : false;   // new pages still on their way: wait for them
   if (m && !missing && m.dev !== DEV && (m.at || 0) > (c.metaAt || 0)) {
@@ -3420,20 +3550,47 @@ async function mergeRemote(nb, m, list) {
     nb.name = m.name; nb.sources = m.sources || {};
     Object.assign(c, { students: m.students || [], roles: m.roles || {}, ...(m.share || {}), metaAt: m.at }); c.metaSig = metaSigOf(nb); c.order = nb.pages.map(p => p.id); changed = true;
   }
-  if (changed) { c.pv ||= {}; nb.pages.forEach((p, i) => { c.pv[p.id] = pageSig(nb, p, i); }); nb.updated = Math.max(nb.updated || 0, Date.now()); c.at = nb.updated; }   // what came in doesn't go back out
-  return { changed, reorder };
+  if (changed) { c.pv ||= {}; nb.pages.forEach((p, i) => { c.pv[p.id] = keep.has(p.id) ? '' : pageSig(nb, p, i); }); nb.updated = Math.max(nb.updated || 0, Date.now()); c.at = nb.updated; }   // what came in doesn't go back out (pages with writing kept from this device do)
+  return { changed, reorder, kept: keep.size > 0 };
 }
 async function applyOwn(nb) {
   if (S.nb !== nb || !CS.ownPages) return;
   if (drag || S.editingText) { clearTimeout(CS.ownT); CS.ownT = setTimeout(() => applyOwn(nb), 700); return; }
-  const { changed, reorder } = await mergeRemote(nb, CS.ownMeta, CS.ownPages);
+  const { changed, reorder, kept } = await mergeRemote(nb, CS.ownMeta, CS.ownPages);
   if (CS.ownMeta?.touched) nb.cloud.pulledAt = Math.max(nb.cloud.pulledAt || 0, CS.ownMeta.touched);
   if (!changed) return;
   $('#nbName').value = nb.name;
   if (reorder) { const cur = curPage()?.id; buildThumbs(); selectPage(Math.max(0, nb.pages.findIndex(p => p.id === cur))); }
   invalidate('bg', 'ink'); updatePageUI(); updateCloudUI(); saveSoon();
   $('#saveState').textContent = 'Updated from your other device';
+  if (kept) cloudSoon(true);
 }
+// changes to any of your notebooks on another device (new, edited, deleted) start a sync here within seconds
+function watchMineList() {
+  CS.mineUnsub?.(); CS.mineUnsub = null; CS.mineSeen = null;
+  if (!CLOUD?.user || !SYNC || !CLOUD.watchMine) return;
+  CS.mineUnsub = CLOUD.watchMine(list => {
+    const seen = new Map(list.map(m => [m.id, `${m.touched || 0}|${m.at || 0}|${!!m.deleted}`])), old = CS.mineSeen; CS.mineSeen = seen;
+    if (!old) return;   // first answer: the sync at sign-in covers it
+    if (list.some(m => old.get(m.id) !== seen.get(m.id) && (m.tdev || m.dev) !== DEV && m.id !== S.nb?.id)) syncSoon(1500);
+  }, () => {});
+}
+function syncSoon(ms = 0) { clearTimeout(CS.syncT); CS.syncT = setTimeout(() => { if (CS.syncingAll) return syncSoon(3000); syncAll(); }, ms); }
+// back in the app, or back online: send what's waiting and catch up
+const resync = () => { if (!CLOUD?.user || !SYNC || document.hidden) return; syncUI(); cloudSoon(true); if (Date.now() - (CS.syncStat?.at || 0) > 20000) syncSoon(800); };
+document.addEventListener('visibilitychange', resync); addEventListener('online', resync); addEventListener('offline', () => syncUI()); addEventListener('pageshow', e => { if (e.persisted) resync(); });
+const agoText = t => { const s = (Date.now() - t) / 1000; return s < 60 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : new Date(t).toLocaleDateString([], { dateStyle: 'medium' }); };
+function syncLabel() {
+  const st = CS.syncStat;
+  if (!SYNC) return 'Sync is off';
+  if (!navigator.onLine) return 'Offline · syncs when back online';
+  if (st?.running) return `Syncing… ${st.done} of ${st.total || '?'}`;
+  if (st?.failed.length) return `Sync problem · tap to retry`;
+  if (st?.at) return 'Synced · ' + agoText(st.at);
+  return 'Sync on · ' + (CS.user?.email || '').split('@')[0];
+}
+function syncUI() { const el = home.querySelector('[data-a=acct] span'); if (el && CS.user) el.textContent = syncLabel(); }
+setInterval(() => { if (!home.hidden) syncUI(); }, 20000);
 // open one of your notebooks that is only in the cloud (made on another device)
 const pagesOnce = id => new Promise((res, rej) => { let u = null, done = false; u = CLOUD.watchPages(id, l => { if (done) return; done = true; res(l); setTimeout(() => u?.(), 0); }, rej, true); });
 async function pullNotebook(id, open = true) {

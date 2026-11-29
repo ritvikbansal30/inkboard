@@ -34,7 +34,7 @@ async function firebaseCloud(cfg) {
       await b.commit();
     }
   }
-  const readParts = async (path, n, field) => { const out = []; for (let i = 0; i < n; i++) out.push((await F.getDoc(d(...path, String(i)))).data()?.[field]); return out; };
+  const readParts = async (path, n, field) => { const out = []; for (let i = 0; i < n; i += 6) out.push(...await Promise.all(Array.from({ length: Math.min(6, n - i) }, (_, k) => F.getDoc(d(...path, String(i + k))).then(s => s.data()?.[field])))); return out; };   // six parts at a time: big PDFs arrive much faster
 
   const pageDoc = (p, i) => { const { items, base: _b, others: _o, ...meta } = p; return { ...JSON.parse(JSON.stringify(meta)), i }; };
   return {
@@ -79,6 +79,7 @@ async function firebaseCloud(cfg) {
       const q = await F.getDocs(F.query(col('nbs'), F.where('owner', '==', u.uid)));
       return q.docs.map(x => ({ id: x.id, ...x.data() }));
     },
+    watchMine(cb, err) { const u = this.user; if (!u) return () => {}; return F.onSnapshot(F.query(col('nbs'), F.where('owner', '==', u.uid)), s => cb(s.docs.map(x => ({ id: x.id, ...x.data() }))), err); },
     async getMeta(id) { const s = await F.getDoc(d('nbs', id)); return s.exists() ? { id, ...s.data() } : null; },
     // keep a small "deleted" marker so your other devices remove their copy too; the pages go
     async delNb(id, dev) {
@@ -167,6 +168,7 @@ function mockCloud(email) {
     async putMeta(nb, students, roles, extra = {}) { set('nb.' + nb.id, { owner: user.uid, ownerName: user.name, ownerEmail: user.email, name: nb.name, students: students.map(lc), roles: roles || {}, order: nb.pages.map(p => p.id), sources: nb.sources || {}, updated: Date.now(), ...extra }); },
     async putPage(nbId, p, i, vis = true, extra = {}) { const { items, base, others, ...meta } = p; set(`pg.${nbId}.${p.id}`, { ...JSON.parse(JSON.stringify(meta)), i, vis, ...extra, items: JSON.parse(JSON.stringify(items)) }); },
     async listMine() { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(K + 'nb.')) { const m = JSON.parse(localStorage.getItem(k)); if (m.owner === user.uid) out.push({ id: k.slice((K + 'nb.').length), ...m }); } } return out; },
+    watchMine(cb) { return watch(k => k.startsWith(K + 'nb.'), async () => cb(await this.listMine())); },
     async getMeta(id) { const m = get('nb.' + id); return m ? { id, ...m } : null; },
     async delNb(id, dev) { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k.startsWith(`${K}pg.${id}.`)) localStorage.removeItem(k); } set('nb.' + id, { owner: user.uid, deleted: true, dev: dev || '', at: Date.now(), name: '', students: [], roles: {}, order: [] }); },
     async touch(id, patch) { const m = get('nb.' + id); if (m) set('nb.' + id, { ...m, ...patch }); },

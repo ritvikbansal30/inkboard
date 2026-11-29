@@ -55,6 +55,8 @@ Claude sessions push with the git credentials the session provides. Commit messa
 - **Layers:** `objC` holds images, physics symbols and tables. Shapes and ink stack **in drawing order** on `inkC` (a filled shape hides earlier writing; later writing sits on top). Highlights go on `hlC` (multiply), except highlights drawn over an earlier filled shape (`lateHighlights()`), which join the ink stack.
 - **Cover box** (`J`): a shape with `cover: true` in the page colour; tap it with the hand or cover tool to reveal or hide.
 - **Shape fill:** `S.shape.fm` = `page` | `pen` | `custom`, `fo` opacity, `ns` no outline. Items store `fill`, `fc`, `fo`, `ns`.
+- **Text:** items may carry `font` (key of `FONTS`), `b`, `i`, `u`, `al` (`c`/`r`). The formatting bar is `#fmtBar` (`renderTextBar`, `textStyle`, `textSize`); it acts on the text being typed, on selected text, or sets the next text's style. PDF export maps fonts to Helvetica / Times / Courier. `imageToText()` (selection bar on an image) runs OCR and adds editable text.
+- **iPhone:** tapping a notebook on Home opens it as a PDF in the system viewer (`previewWin` + `openInPreview`; Safari gets a new tab, the Home Screen app gets a sheet with Open / Share). "View here" on the card opens the in-app viewer.
 - **Notes folder** (Mac, File System Access API): autosaves in the background (`folderSoon`, `saveAllQuiet`). Reconnects on first click after a restart.
 
 ## 5. Cloud: sharing and sync
@@ -68,6 +70,9 @@ Claude sessions push with the git credentials the session provides. Commit messa
   - **Deletion** writes a tombstone (`deleted: true`) so other devices delete too.
   - Each device has an id: `DEV`.
 - If the owner opens his own share link, it opens as the owner, not as a student.
+- `watchMineList()` listens to the owner's notebook list (`CLOUD.watchMine`); a change from another device starts `syncAll()` within seconds. `resync()` also runs on returning to the app and on coming back online.
+- **Writing kept on conflict:** `page.la` lists item ids added on this device since the page's last upload (`trackAdded` in `commit`). When a newer copy of the page arrives, `mergeRemote` keeps those items and re-uploads the page. `la` is never uploaded.
+- Home shows the sync state on the account button (`syncLabel()`).
 
 ## 6. Testing (how earlier sessions verified work)
 

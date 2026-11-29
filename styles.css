@@ -838,5 +838,20 @@ body.phone .hm-body{padding:0 12px 20px}
 body.phone .home-grid{grid-template-columns:1fr 1fr;gap:10px}
 body.phone .hl .card{grid-template-columns:60px 1fr auto}
 body.phone .card .acts{display:none!important}
+.card .inapp{margin-right:10px;padding:7px 11px;border-radius:999px;font:500 12px Outfit,system-ui,sans-serif;color:#6a5bd0;background:rgba(133,118,230,.13);white-space:nowrap}
+body.phone .home-grid .card .inapp{position:absolute;right:6px;top:6px;margin:0;background:rgba(255,255,255,.92);box-shadow:0 2px 6px rgba(60,45,130,.18)}
+/* text formatting bar */
+#fmtBar{position:fixed;z-index:8;display:flex;align-items:center;gap:2px;padding:5px 8px;background:rgba(255,255,255,.94);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 22px rgba(60,45,130,.16);max-width:calc(100vw - 16px);overflow-x:auto;white-space:nowrap}
+#fmtBar[hidden],body:has(#home:not([hidden])) #fmtBar,body:has(#modal:not([hidden])) #fmtBar{display:none}
+#fmtBar button{flex:none;min-width:32px;height:32px;padding:0 7px;border-radius:9px;font-size:15px;color:#312d46;display:grid;place-items:center;background:none;border:0;cursor:pointer}
+#fmtBar button:hover{background:rgba(133,118,230,.1)}
+#fmtBar button.on{background:rgba(133,118,230,.22);color:#5b4bd0}
+#fmtBar button svg{width:18px;height:18px}
+#fmtBar .sep{flex:none;width:1px;height:20px;background:var(--line);margin:0 4px}
+#fmtBar .sz{flex:none;min-width:30px;text-align:center;font-size:13px;color:#4b4566}
+#fmtBar .dot{width:22px;height:22px;min-width:22px;margin:0 2px;border-radius:50%;padding:0;border:1.5px solid rgba(0,0,0,.16)}
+#fmtBar .dot.on{box-shadow:0 0 0 2px #fff,0 0 0 4px #8576e6}
+#fmtBar input[type=color]{flex:none;width:26px;height:26px;border:0;padding:0;background:none;cursor:pointer}
+a.pbtn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
 body.phone #popover{max-width:calc(100vw - 16px)}
 body.phone #cpanel{width:100%;border-radius:0}
