@@ -74,6 +74,11 @@ const IC = {
   share: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9" r="2.4"/><path d="M16 14.2a5 5 0 0 1 6 4.8"/>',
   doubt: '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><path d="M10.2 8.4a1.9 1.9 0 1 1 2.6 1.8c-.6.3-.8.6-.8 1.3"/><path d="M12 14h.01"/>',
   live: '<circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 16.2a6 6 0 0 0 0-8.4M5 5a10 10 0 0 0 0 14M19 19a10 10 0 0 0 0-14"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+  textsel: '<path d="M9 4h6M9 20h6M12 4v16"/><path d="M4 9l-2 3 2 3M20 9l2 3-2 3" opacity=".5"/>',
+  rotate: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  toc: '<path d="M4 6h2M9 6h11M4 12h2M9 12h11M4 18h2M9 18h11"/>',
+  ocr: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 9h8M8 12h8M8 15h5"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
   play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>', pause: '<path d="M7 5v14M17 5v14" stroke-width="3"/>',
   eraserp: '<path d="M7 18l-4.3-4.3a2.4 2.4 0 0 1 0-3.4l6.6-6.6a2.4 2.4 0 0 1 3.4 0l5.6 5.6a2.4 2.4 0 0 1 0 3.4L13 18"/><path d="M3 22h2.5M8.5 22H11M14 22h2.5M19.5 22H21"/>',
@@ -418,13 +423,13 @@ const pdfKey = p => p.src + ':' + p.idx;
 function maxScale(p) { return Math.sqrt(14e6 / (p.w * p.h)); }
 async function renderPdfToCanvas(p, scale) {
   const doc = await getPdfDoc(p.src);
-  const pg = await doc.getPage(p.idx + 1);
-  const vp1 = pg.getViewport({ scale: 1 });
+  const pg = await doc.getPage(p.idx + 1), rot = (pg.rotate + (p.rot || 0)) % 360;
+  const vp1 = pg.getViewport({ scale: 1, rotation: rot });
   if (Math.abs(vp1.width - p.w) > 0.5 || Math.abs(vp1.height - p.h) > 0.5) {
     p.w = vp1.width; p.h = vp1.height; markSave();
     if (curPage() === p) fitPage();
   }
-  const vp = pg.getViewport({ scale });
+  const vp = pg.getViewport({ scale, rotation: rot });
   const cv = document.createElement('canvas'); cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
   const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
   await pg.render({ canvasContext: ctx, viewport: vp }).promise;
@@ -612,6 +617,7 @@ function drawLive() {
   const ctx = X.live; clearCtx(ctx); setView(ctx);
   const sc = S.view.scale;
   drawGuide(ctx, sc);
+  drawTextSel(ctx);
   if (drag?.mode === 'ink') drawLiveInk(ctx, drag.item, drag.pred);
   if (drag?.mode === 'shape') drawOps(ctx, computeOps(drag.s));
   if (drag?.mode === 'sym') { if (drag.s.w > 2) drawOps(ctx, symOps(drag.s)); }
@@ -793,6 +799,7 @@ stage.addEventListener('pointerdown', e => {
   if (act === 'none') return;
   if (act === 'undo') { e.preventDefault(); undo(); return; }
   if (act === 'radial') { e.preventDefault(); openRadial(e.clientX, e.clientY); return; }
+  if (!act && (S.tool === 'hand' || S.tool === 'textsel' || e.metaKey || e.ctrlKey)) { const L = linkAt(P); if (L) { followLink(L); return; } }
   if (act === 'pan' || spaceDown || S.tool === 'hand') {
     drag = { mode: 'pan', sx: e.clientX, sy: e.clientY, vx: S.view.x, vy: S.view.y };
     capture(e); stage.classList.add('panning'); return;
@@ -802,6 +809,7 @@ stage.addEventListener('pointerdown', e => {
   else if (e.button !== 0) return;
   const nb = neighbourAt(P.x, P.y); if (nb) { switchToNeighbour(nb); invalidate('bg', 'ink', 'live'); P = evPt(e); S.hover = P; }
   if (tool === 'comment') { newThread(P); return; }
+  if (tool === 'textsel') { capture(e); textDown(P, e); return; }
   if (S.nb?.shared && CS.role === 'viewer' && tool !== 'laser' && !act) { drag = { mode: 'pan', sx: e.clientX, sy: e.clientY, vx: S.view.x, vy: S.view.y }; capture(e); return; }
   capture(e);
   const page = curPage();
@@ -907,6 +915,7 @@ stage.addEventListener('pointermove', e => {
       for (const s of [0, 45, 90, 135, 180, -45, -90, -135, -180]) if (Math.abs(deg - s) < 2) deg = s;
       g.a = deg * Math.PI / 180; break;
     }
+    case 'tsel': textMove(P); break;
     case 'lasso': if (drag.rect) { const [ax, ay] = drag.a; drag.pts = [[ax, ay], [P.x, ay], [P.x, P.y], [ax, P.y]]; } else drag.pts.push([P.x, P.y]); break;
     case 'rotate': {
       let deg = (Math.atan2(P.y - drag.cy, P.x - drag.cx) - drag.a0) * 180 / Math.PI;
@@ -937,6 +946,7 @@ const endDrag = e => {
   const d = drag; drag = null; const page = curPage();
   stage.classList.remove('panning');
   switch (d.mode) {
+    case 'tsel': textUp(); break;
     case 'ink': {
       clearTimeout(d.holdT);
       const it = { ...d.item, id: uid() };
@@ -1186,7 +1196,7 @@ function gotoPage(i) {
 function selectPage(i) {
   if (S.editingText) finishText(); if (cellEd) finishCell();
   S.sel.clear(); $('#selBar').hidden = true; S.laser = [];
-  S.pageIdx = i; S.nb.lastPage = i; updatePageUI(); placePins(); placeChip();
+  S.pageIdx = i; S.nb.lastPage = i; updatePageUI(); placePins(); placeChip(); if (S.tool === 'textsel') loadChars(curPage());
   const cc = S.nb.cloud; if (!S.nb.shared && cc?.students?.length && cc.pages === 'upto' && cc.auto && i + 1 > (cc.upto || 1)) { cc.upto = i + 1; markSave(); decorateThumbs(); } if (CS.panel && !CS.panelAll) renderPanel();
   const cur = document.querySelector('.thumb.cur'); cur?.classList.remove('cur');
   const th = document.querySelector(`.thumb[data-i="${i}"]`); if (th) { th.classList.add('cur'); th.scrollIntoView({ block: 'nearest' }); }
@@ -1306,7 +1316,7 @@ function renderDock() {
   const t = S.tool, cc = currentColor(), sz = sizeChoices();
   const b = (id, ic, title, extra = '') => `<button class="tool${t === id ? ' on' : ''}" data-tool="${id}" title="${title}">${icon(ic)}${extra}</button>`;
   dock.innerHTML =
-    b('select', S.selMode === 'rect' ? 'selrect' : S.selMode === 'tap' ? 'select' : 'lasso', 'Select (V) — click again for lasso / rectangle / tap') + b('hand', 'hand', 'Pan (hold Space)') + (canCommentUI() ? b('comment', 'doubt', 'Comment / ask a doubt: tap a spot on the page') : '') +
+    b('select', S.selMode === 'rect' ? 'selrect' : S.selMode === 'tap' ? 'select' : 'lasso', 'Select (V) — click again for lasso / rectangle / tap') + b('textsel', 'textsel', 'Select text in PDFs: copy, highlight, underline (X)') + b('hand', 'hand', 'Pan (hold Space)') + (canCommentUI() ? b('comment', 'doubt', 'Comment / ask a doubt: tap a spot on the page') : '') +
     '<div class="sep"></div>' +
     penButtons(t) +
     `<button class="addpen" data-act="addpen" title="Save a new pen">${icon('plus')}</button>` +
@@ -1422,7 +1432,7 @@ dock.addEventListener('dblclick', e => { const el = e.target.closest('[data-pres
 dock.addEventListener('contextmenu', e => { const el = e.target.closest('[data-preset]'); if (el) { e.preventDefault(); selectPreset(el.dataset.preset); openPenPopover(el); } });
 function setTool(t) {
   if (S.editingText) finishText();
-  S.tool = t;
+  S.tool = t; if (t === 'textsel') loadChars(curPage()); else if (TS) { TS = null; hideTextBar(); invalidate('live'); }
   if (t !== 'select' && S.sel.size) { S.sel.clear(); updateSelBar(); }
   renderDock(); invalidate('live');
   if (!lib.hidden) renderLib();
@@ -1651,6 +1661,11 @@ function openPageMenu(anchor) {
     { label: 'Duplicate page', icon: 'copy', run: duplicatePage },
     { label: curPage().mark ? 'Remove bookmark' : 'Bookmark page', icon: 'bookmark', k: 'M', run: toggleMark },
     { label: 'Extend page downward', icon: 'extend', run: extendPage },
+    { label: 'Rotate page right', icon: 'rotate', run: () => rotatePage(1) },
+    { label: 'Rotate page left', icon: 'rotate', run: () => rotatePage(-1) },
+    ...(curPage().kind === 'pdf' ? [{ label: curPage().ocr ? 'Recognise text again (OCR)' : 'Recognise text (OCR)', icon: 'ocr', run: () => runOCR([curPage()]) }] : []),
+    { label: 'Find in notebook', icon: 'search', k: '⌘F', run: () => openFind() },
+    { label: 'Contents (PDF outline)', icon: 'toc', run: () => openContents($('#pageMenu')) },
     { label: 'Move page up', icon: 'left', run: () => movePage(-1) },
     { label: 'Move page down', icon: 'right', run: () => movePage(1) },
     '-',
@@ -1671,6 +1686,7 @@ $('#btnInsert').onclick = e => menu(e.currentTarget, [
 $('#btnExport').onclick = e => menu(e.currentTarget, [
   { label: 'Annotated PDF (all pages)', icon: 'file', run: () => exportPdf(false) },
   { label: 'Annotated PDF (only annotated pages)', icon: 'file', run: () => exportPdf(true) },
+  { label: 'Pages as PDF (choose range)…', icon: 'file', run: exportRange },
   { label: 'This page as PNG', icon: 'image', run: exportPng },
   '-',
   { label: 'Backup notebook (.inkboard)', icon: 'save', run: exportBackup },
@@ -1843,8 +1859,8 @@ async function exportPng() {
 }
 const PDF_MAP = { '−': '-', '–': '-', 'ν': 'v', 'λ': 'lambda', 'γ': 'gamma', 'α': 'alpha', 'β': 'beta', 'θ': 'theta', 'φ': 'phi', 'π': 'pi', 'Δ': 'D', 'μ': 'u', '∞': 'inf', '₀': '0', '₁': '1', '₂': '2', '₃': '3', 'ₘ': 'm', 'ₐ': 'a', 'ₓ': 'x', 'ᵢ': 'i', 'ₙ': 'n', 'ₚ': 'p', 'ₛ': 's', '⁻': '-', '⁺': '+', '⁴': '4', '\u0304': '', '⊙': 'o', '⊗': 'x' };
 const pdfSafe = s => String(s).replace(/[^\x20-\x7E\xA0-\xFF]/g, ch => PDF_MAP[ch] ?? '');
-async function exportPdf(onlyAnnotated) {
-  const pages = S.nb.pages.filter(p => !onlyAnnotated || p.items.length);
+async function exportPdf(onlyAnnotated, range) {
+  const pages = S.nb.pages.filter((p, i) => (!onlyAnnotated || p.items.length) && (!range || (i >= range[0] && i <= range[1])));
   if (!pages.length) return toast('No annotated pages yet');
   toast('Building PDF…', 60000);
   try {
@@ -1867,7 +1883,11 @@ async function exportPdf(onlyAnnotated) {
     let n = 0;
     for (const p of pages) {
       let pg, ox = 0, oy = p.h, s = 1;
-      if (p.kind === 'pdf') {
+      if (p.kind === 'pdf' && p.rot) {          // a page you rotated: placed as a picture of the turned page
+        pg = out.addPage([p.w, p.h]); const cv = await renderPdfToCanvas(p, 2);
+        const png = await out.embedPng(await (await new Promise(r => cv.toBlob(r, 'image/png'))).arrayBuffer());
+        pg.drawImage(png, { x: 0, y: 0, width: p.w, height: p.h });
+      } else if (p.kind === 'pdf') {
         if (!srcDocs[p.src]) { const blob = await DB.get('blobs', S.nb.sources[p.src].blob); srcDocs[p.src] = await PDFDocument.load(await blob.arrayBuffer(), { ignoreEncryption: true }); }
         [pg] = await out.copyPages(srcDocs[p.src], [p.idx]); out.addPage(pg);
         const cb = pg.getCropBox(); s = cb.width / p.w; ox = cb.x; oy = cb.y + cb.height;
@@ -3325,6 +3345,269 @@ function renderPanel() {
   if (CS.focus) $cpanel.querySelector('.cth.focus')?.scrollIntoView({ block: 'nearest' });
 }
 
+/* ================= PDF text: select & copy, highlight/underline/strike, white-out & replace, find, links, contents, OCR ================= */
+const textCache = new Map();          // pdfKey -> Promise<runs>; a run = { s, x, y, w, h } in page units (y = top)
+function pdfRot(p) { return p.rot || 0; }
+async function pdfPageAndViewport(p) {
+  const doc = await getPdfDoc(p.src), pg = await doc.getPage(p.idx + 1);
+  return { doc, pg, vp: pg.getViewport({ scale: 1, rotation: (pg.rotate + pdfRot(p)) % 360 }) };
+}
+function pageRuns(p) {
+  if (p.kind !== 'pdf') return Promise.resolve(p.ocr || []);
+  const k = pdfKey(p) + '@' + pdfRot(p);
+  if (!textCache.has(k)) textCache.set(k, (async () => {
+    try {
+      const { pg, vp } = await pdfPageAndViewport(p), tc = await pg.getTextContent(), sx = p.w / vp.width, sy = p.h / vp.height, runs = [];
+      for (const it of tc.items) {
+        if (!it.str || !it.str.trim()) { if (it.hasEOL && runs.length) runs[runs.length - 1].eol = true; continue; }
+        const t = pdfjsLib.Util.transform(vp.transform, it.transform), fh = Math.hypot(t[2], t[3]) || 10, ang = Math.atan2(t[1], t[0]);
+        if (Math.abs(ang) > 0.2) continue;                                   // skip rotated text
+        const w = (it.width || it.str.length * fh * 0.5) * (Math.hypot(t[0], t[1]) / (Math.hypot(it.transform[0], it.transform[1]) || 1));
+        runs.push({ s: it.str, x: t[4] * sx, y: (t[5] - fh * 0.88) * sy, w: w * sx, h: fh * 1.12 * sy, eol: !!it.hasEOL });
+      }
+      if (!runs.length && p.ocr) return p.ocr;
+      return runs;
+    } catch (e) { console.warn(e); return p.ocr || []; }
+  })());
+  return textCache.get(k);
+}
+// all characters of a page in reading order, each with its box; '\n' between lines
+async function pageChars(p) {
+  const runs = (await pageRuns(p)).slice(), lines = [];
+  runs.sort((a, b) => (a.y + a.h / 2) - (b.y + b.h / 2));
+  for (const r of runs) { const L = lines.find(l => Math.abs((l.y + l.h / 2) - (r.y + r.h / 2)) < Math.min(l.h, r.h) * 0.5); if (L) { L.runs.push(r); L.y = Math.min(L.y, r.y); L.h = Math.max(L.h, r.h); } else lines.push({ y: r.y, h: r.h, runs: [r] }); }
+  lines.sort((a, b) => a.y - b.y);
+  const chars = [];
+  lines.forEach((L, li) => {
+    L.runs.sort((a, b) => a.x - b.x);
+    L.runs.forEach((r, ri) => {
+      if (ri) { const prev = L.runs[ri - 1]; if (r.x - (prev.x + prev.w) > r.h * 0.15 && !/\s$/.test(prev.s) && !/^\s/.test(r.s)) chars.push({ c: ' ', x: prev.x + prev.w, y: L.y, w: Math.max(0, r.x - prev.x - prev.w), h: L.h, li }); }
+      const n = r.s.length; for (let i = 0; i < n; i++) chars.push({ c: r.s[i], x: r.x + r.w * i / n, y: L.y, w: r.w / n, h: L.h, li });
+    });
+    if (li < lines.length - 1) chars.push({ c: '\n', x: 0, y: L.y, w: 0, h: L.h, li, nl: true });
+  });
+  return chars;
+}
+// merge selected characters into one box per line
+function charRects(chars, a, b) {
+  const by = new Map();
+  for (let i = a; i <= b; i++) { const c = chars[i]; if (!c || c.nl) continue; const r = by.get(c.li); if (r) { r.x0 = Math.min(r.x0, c.x); r.x1 = Math.max(r.x1, c.x + c.w); r.y0 = Math.min(r.y0, c.y); r.y1 = Math.max(r.y1, c.y + c.h); } else by.set(c.li, { x0: c.x, x1: c.x + c.w, y0: c.y, y1: c.y + c.h }); }
+  return [...by.values()].filter(r => r.x1 - r.x0 > 0.5);
+}
+
+/* ---- text select tool ---- */
+let TS = null;   // { pid, chars, a, b }
+// the line under the pointer (or the closest line), then the closest character on it
+function nearestChar(chars, P) {
+  let li = -1, bdy = Infinity;
+  for (const c of chars) { if (c.nl) continue; const dy = P.y < c.y ? c.y - P.y : P.y > c.y + c.h ? P.y - c.y - c.h : 0; if (dy < bdy) { bdy = dy; li = c.li; } }
+  let best = -1, bd = Infinity;
+  chars.forEach((c, i) => { if (c.nl || c.li !== li) return; const d = Math.abs(P.x - (c.x + c.w / 2)); if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+const charsSync = new Map(), charsKey = p => p.id + '@' + pdfRot(p) + (p.ocr ? ':o' + p.ocr.length : '');
+async function loadChars(p) { if (!p || (p.kind !== 'pdf' && !p.ocr)) return []; const k = charsKey(p); if (charsSync.has(k)) return charsSync.get(k); const c = await pageChars(p); charsSync.set(k, c); return c; }
+function textDown(P, e) {
+  const p = curPage(); hideTextBar();
+  const chars = charsSync.get(charsKey(p));
+  if (!chars) { TS = null; toast('Reading the text on this page…', 900); loadChars(p).then(c => { if (!c.length) offerOCR(p); }); return; }
+  if (!chars.length) { TS = null; offerOCR(p); return; }
+  const i = nearestChar(chars, P); if (i < 0) return;
+  const now = performance.now(), dbl = TS?.last && now - TS.last.t < 400 && Math.hypot(P.sx - TS.last.sx, P.sy - TS.last.sy) < 8;
+  if (dbl) {   // double click: the word
+    let a = i, b = i; while (a > 0 && /\w/.test(chars[a - 1].c)) a--; while (b < chars.length - 1 && /\w/.test(chars[b + 1].c)) b++;
+    TS = { pid: p.id, chars, a, b, word: true }; invalidate('live'); showTextBar(); return;
+  }
+  TS = { pid: p.id, chars, a: i, b: i, anchor: i, dragging: true, last: { t: now, sx: P.sx, sy: P.sy } };
+  drag = { mode: 'tsel' }; invalidate('live');
+}
+function textMove(P) { if (!TS) return; const i = nearestChar(TS.chars, P); if (i < 0) return; TS.a = Math.min(TS.anchor, i); TS.b = Math.max(TS.anchor, i); invalidate('live'); }
+function textUp() { if (!TS) return; TS.dragging = false; if (TS.b > TS.a) showTextBar(); else invalidate('live'); }   // a plain click selects nothing (double-click selects a word)
+const selectedText = () => TS ? TS.chars.slice(TS.a, TS.b + 1).map(c => c.c).join('').replace(/[ \t]+\n/g, '\n').trim() : '';
+function drawTextSel(ctx) {
+  if (TS && TS.pid === curPage()?.id && (TS.b > TS.a || TS.word)) { ctx.fillStyle = 'rgba(30,110,255,.28)'; for (const r of charRects(TS.chars, TS.a, TS.b)) ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0); }
+  if (FD.open && FD.hits.length) {
+    for (const [k, h] of FD.hits.entries()) if (h.pid === curPage()?.id) { ctx.fillStyle = k === FD.cur ? 'rgba(255,140,0,.55)' : 'rgba(255,214,0,.45)'; for (const r of h.rects) ctx.fillRect(r.x0 - 1, r.y0, r.x1 - r.x0 + 2, r.y1 - r.y0); }
+  }
+}
+const $tbar = document.createElement('div'); $tbar.id = 'textBar'; $tbar.hidden = true; document.body.appendChild($tbar);
+function hideTextBar() { $tbar.hidden = true; }
+function showTextBar() {
+  const rects = charRects(TS.chars, TS.a, TS.b); if (!rects.length) return;
+  const v = S.view, top = Math.min(...rects.map(r => r.y0)), x0 = Math.min(...rects.map(r => r.x0)), x1 = Math.max(...rects.map(r => r.x1)), sr = stage.getBoundingClientRect();
+  $tbar.innerHTML = `<button data-a="copy">${icon('copy')}Copy</button><span class="tsep"></span>
+    <button data-a="hl" title="Highlight"><i class="mk hl"></i>Highlight</button><button data-a="ul" title="Underline"><i class="mk ul"></i></button><button data-a="st" title="Strikethrough"><i class="mk st"></i></button><span class="tsep"></span>
+    <button data-a="wo" title="Cover with white">White-out</button><button data-a="rp" title="Cover and type new text">Replace…</button><button data-a="find" title="Find this text">${icon('search')}</button>`;
+  $tbar.hidden = false;
+  const bw = $tbar.offsetWidth, cx = sr.left + v.x + (x0 + x1) / 2 * v.scale, ty = sr.top + v.y + top * v.scale - 50;
+  $tbar.style.left = clamp(cx - bw / 2, 8, innerWidth - bw - 8) + 'px'; $tbar.style.top = Math.max(8, ty) + 'px';
+  $tbar.onpointerdown = e => e.stopPropagation();
+  $tbar.querySelectorAll('[data-a]').forEach(b => b.onclick = () => textAction(b.dataset.a));
+}
+function hlColor() { const h = S.presets.find(p => p.kind === 'highlighter'); return h?.color || '#ffe14d'; }
+function textAction(a) {
+  if (!TS) return;
+  const p = curPage(), rects = charRects(TS.chars, TS.a, TS.b), txt = selectedText();
+  if (a === 'copy') { navigator.clipboard?.writeText(txt).then(() => toast('Copied text', 1000), () => toast('Could not copy', 1500)); return; }
+  if (a === 'find') { hideTextBar(); openFind(txt.split('\n')[0].slice(0, 60)); return; }
+  const before = p.items, add = [];
+  const pen = activePreset()?.kind === 'pen' ? activePreset().color : '#e5302f';
+  for (const r of rects) {
+    const h = r.y1 - r.y0, mid = (r.y0 + r.y1) / 2;
+    if (a === 'hl') add.push({ id: uid(), t: 'ink', hl: true, color: hlColor(), size: r2(h * 0.95), opacity: 0.55, style: 'marker', sim: false, mark: 'hl', pts: [[r2(r.x0 + h * 0.3), r2(mid), 0.5], [r2(r.x1 - h * 0.3), r2(mid), 0.5]] });
+    if (a === 'ul') add.push({ id: uid(), t: 'ink', color: pen, size: r2(Math.max(0.8, h * 0.07)), opacity: 1, style: 'marker', sim: false, mark: 'ul', pts: [[r2(r.x0), r2(r.y1 - h * 0.06), 0.5], [r2(r.x1), r2(r.y1 - h * 0.06), 0.5]] });
+    if (a === 'st') add.push({ id: uid(), t: 'ink', color: pen, size: r2(Math.max(0.8, h * 0.07)), opacity: 1, style: 'marker', sim: false, mark: 'st', pts: [[r2(r.x0), r2(mid + h * 0.04), 0.5], [r2(r.x1), r2(mid + h * 0.04), 0.5]] });
+    if (a === 'wo' || a === 'rp') add.push({ id: uid(), t: 'shape', kind: 'rect', x1: r2(r.x0 - 1), y1: r2(r.y0), x2: r2(r.x1 + 1), y2: r2(r.y1), color: '#ffffff', size: 0.5, opacity: 1, fill: true, fo: 1 });
+  }
+  p.items = [...before, ...add]; commit(p, before); invalidate('ink');
+  if (a === 'rp') {
+    const r = rects[0], fs = r2((r.y1 - r.y0) * 0.78);
+    TS = null; hideTextBar(); invalidate('live');
+    card.innerHTML = `<h2>Replace text</h2><div class="sub">Type the new text. It goes where the old text was.</div><textarea data-t rows="3">${esc(txt)}</textarea><div class="btnrow"><button class="pbtn primary" data-ok>Place text</button><button class="pbtn" data-x>Cancel</button></div>`;
+    modal.hidden = false; const ta = card.querySelector('[data-t]'); ta.focus(); ta.select(); ta.onkeydown = e => e.stopPropagation();
+    card.querySelector('[data-x]').onclick = closeModal;
+    card.querySelector('[data-ok]').onclick = () => {
+      const text = ta.value; closeModal(); if (!text.trim()) return;
+      const m = measureText(text, fs), b2 = p.items; p.items = [...b2, { id: uid(), t: 'text', x: r.x0, y: r.y0 + (r.y1 - r.y0 - m.h / Math.max(1, text.split('\n').length)) / 2, text, color: '#111111', fs, w: m.w, h: m.h }]; commit(p, b2); invalidate('ink');
+    };
+    return;
+  }
+  TS = null; hideTextBar(); invalidate('live');
+  toast({ hl: 'Highlighted', ul: 'Underlined', st: 'Struck through', wo: 'Covered with white' }[a], 900);
+}
+
+/* ---- find (Cmd/Ctrl F) ---- */
+const FD = { open: false, q: '', hits: [], cur: -1, t: 0, run: 0 };
+const $find = document.createElement('div'); $find.id = 'findBar'; $find.hidden = true;
+$find.innerHTML = `${icon('search')}<input placeholder="Find in notebook" spellcheck="false"><span class="fcount"></span><button data-p title="Previous (Shift+Enter)">▲</button><button data-n title="Next (Enter)">▼</button><button data-x title="Close (Esc)">${icon('x')}</button>`;
+document.body.appendChild($find);
+const $fin = $find.querySelector('input');
+$('#btnToc').onclick = e => openContents(e.currentTarget);
+function openFind(q) { FD.open = true; $find.hidden = false; if (q != null) $fin.value = q; $fin.focus(); $fin.select(); runFind(); }
+function closeFind() { FD.open = false; $find.hidden = true; FD.hits = []; invalidate('live'); }
+$find.querySelector('[data-x]').onclick = closeFind;
+$find.querySelector('[data-n]').onclick = () => stepFind(1);
+$find.querySelector('[data-p]').onclick = () => stepFind(-1);
+$fin.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') closeFind(); else if (e.key === 'Enter') stepFind(e.shiftKey ? -1 : 1); });
+$fin.addEventListener('input', () => { clearTimeout(FD.t); FD.t = setTimeout(runFind, 220); });
+async function runFind() {
+  const q = $fin.value.trim().toLowerCase(), run = ++FD.run; FD.q = q; FD.hits = []; FD.cur = -1;
+  const cnt = $find.querySelector('.fcount');
+  if (q.length < 2) { cnt.textContent = ''; invalidate('live'); return; }
+  const nb = S.nb, here = S.pageIdx; cnt.textContent = 'Searching…';
+  for (let pi = 0; pi < nb.pages.length; pi++) {
+    const p = nb.pages[pi];
+    const chars = p.kind === 'pdf' || p.ocr ? await pageChars(p) : [];
+    if (run !== FD.run) return;
+    const str = chars.map(c => c.c).join('').toLowerCase();
+    for (let i = str.indexOf(q); i >= 0; i = str.indexOf(q, i + 1)) FD.hits.push({ pi, pid: p.id, rects: charRects(chars, i, i + q.length - 1) });
+    for (const it of allItems(p)) if (it.t === 'text' && it.text.toLowerCase().includes(q)) FD.hits.push({ pi, pid: p.id, rects: [{ x0: it.x, x1: it.x + it.w, y0: it.y, y1: it.y + it.h }] });
+    if (pi % 10 === 0) cnt.textContent = `${FD.hits.length} found… (page ${pi + 1})`;
+  }
+  cnt.textContent = FD.hits.length ? `${FD.hits.length} found` : 'Not found';
+  if (FD.hits.length) { const k = FD.hits.findIndex(h => h.pi >= here); FD.cur = k < 0 ? 0 : k; showHit(); }
+  invalidate('live');
+}
+function stepFind(d) { if (!FD.hits.length) return; FD.cur = (FD.cur + d + FD.hits.length) % FD.hits.length; showHit(); }
+function showHit() {
+  const h = FD.hits[FD.cur]; if (!h) return;
+  $find.querySelector('.fcount').textContent = `${FD.cur + 1} of ${FD.hits.length}`;
+  if (h.pi !== S.pageIdx) gotoPage(h.pi);
+  const r = h.rects[0], v = S.view, H = stage.clientHeight, W = stage.clientWidth, sy = v.y + r.y0 * v.scale, sx = v.x + r.x0 * v.scale;
+  if (sy < 60 || sy > H - 140 || sx < 0 || sx > W - 40) { v.y = H * 0.35 - r.y0 * v.scale; if (sx < 0 || sx > W - 40) v.x = W * 0.3 - r.x0 * v.scale; viewChanged(); }
+  invalidate('live');
+}
+
+/* ---- links inside PDFs + the PDF's own table of contents ---- */
+const linkCache = new Map();
+function pageLinks(p) {
+  if (p.kind !== 'pdf') return [];
+  const k = pdfKey(p) + '@' + pdfRot(p), c = linkCache.get(k);
+  if (c) return c.list;
+  const e = { list: [] }; linkCache.set(k, e);
+  (async () => {
+    const { pg, vp } = await pdfPageAndViewport(p), an = await pg.getAnnotations(), sx = p.w / vp.width, sy = p.h / vp.height;
+    e.list = an.filter(a => a.subtype === 'Link' && (a.url || a.dest)).map(a => { const [x0, y0, x1, y1] = vp.convertToViewportRectangle(a.rect); return { url: a.url, dest: a.dest, x0: Math.min(x0, x1) * sx, x1: Math.max(x0, x1) * sx, y0: Math.min(y0, y1) * sy, y1: Math.max(y0, y1) * sy }; });
+  })().catch(() => {});
+  return e.list;
+}
+function linkAt(P) { const p = curPage(); return p ? pageLinks(p).find(l => P.x >= l.x0 && P.x <= l.x1 && P.y >= l.y0 && P.y <= l.y1) : null; }
+async function destPage(src, dest) {
+  const doc = await getPdfDoc(src); let d = dest; if (typeof d === 'string') d = await doc.getDestination(d); if (!d) return -1;
+  const idx = typeof d[0] === 'object' ? await doc.getPageIndex(d[0]) : d[0];
+  return S.nb.pages.findIndex(p => p.src === src && p.idx === idx);
+}
+async function followLink(L) {
+  if (L.url) { window.open(L.url, '_blank', 'noopener'); return; }
+  const pi = await destPage(curPage().src, L.dest); if (pi >= 0) { gotoPage(pi); toast(`Page ${pi + 1}`, 800); }
+}
+async function openContents(anchor) {
+  const srcs = [...new Set(S.nb.pages.filter(p => p.kind === 'pdf').map(p => p.src))];
+  const parts = [];
+  for (const src of srcs) { const doc = await getPdfDoc(src).catch(() => null); const ol = doc && await doc.getOutline().catch(() => null); if (ol?.length) parts.push({ src, name: S.nb.sources[src]?.name, ol }); }
+  const tree = (items, src, lvl) => items.map(o => `<button class="oc-i" style="padding-left:${10 + lvl * 14}px" data-src="${src}" data-d='${esc(JSON.stringify(o.dest ?? null))}'>${esc(o.title)}</button>${o.items?.length ? tree(o.items, src, lvl + 1) : ''}`).join('');
+  openPopover(anchor, `<div class="penpop">${ppHead('Contents')}${parts.length ? `<div class="oc-list">${parts.map(pt => (parts.length > 1 ? `<div class="pp-sec">${esc(pt.name || 'PDF')}</div>` : '') + tree(pt.ol, pt.src, 0)).join('')}</div>` : '<div class="note">This PDF has no table of contents. Use Find (⌘F) or bookmarks (M) instead.</div>'}</div>`, el => {
+    el.querySelectorAll('.oc-i').forEach(b => b.onclick = async () => { const pi = await destPage(b.dataset.src, JSON.parse(b.dataset.d)); if (pi >= 0) { closePopover(); gotoPage(pi); } else toast('That entry has no page', 1200); });
+  });
+}
+
+/* ---- OCR: make scanned pages searchable and selectable ---- */
+let ocrWorker = null;
+async function getOCR() {
+  if (ocrWorker) return ocrWorker;
+  if (!window.Tesseract) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = './vendor/ocr/tesseract.min.js'; s.onload = res; s.onerror = () => rej(new Error('OCR engine missing')); document.head.appendChild(s); });
+  const base = new URL('./vendor/ocr/', location.href).href;
+  ocrWorker = await Tesseract.createWorker('eng', 1, { workerPath: base + 'worker.min.js', corePath: base, langPath: base + 'lang', workerBlobURL: false });
+  return ocrWorker;
+}
+async function ocrPage(p) {
+  const scale = Math.min(2.5, 2400 / Math.max(p.w, p.h) || 2);
+  const cv = p.kind === 'pdf' ? await renderPdfToCanvas(p, scale) : null;
+  if (!cv) return 0;
+  const w = await getOCR(), { data } = await w.recognize(cv);
+  const words = (data.words || []).filter(x => x.text.trim() && x.confidence > 35).map(x => ({ s: x.text + ' ', x: r2(x.bbox.x0 / scale), y: r2(x.bbox.y0 / scale), w: r2((x.bbox.x1 - x.bbox.x0) / scale), h: r2((x.bbox.y1 - x.bbox.y0) / scale) }));
+  p.ocr = words; textCache.delete(pdfKey(p) + '@' + pdfRot(p)); loadChars(p); markSave();
+  return words.length;
+}
+async function runOCR(pages) {
+  const todo = pages.filter(p => p.kind === 'pdf'); if (!todo.length) return toast('OCR works on PDF pages', 1500);
+  toast('Loading text recognition…', 3000);
+  try {
+    let n = 0, i = 0;
+    for (const p of todo) { i++; toast(`Recognising text… page ${i} of ${todo.length}`, 60000); n += await ocrPage(p); }
+    toast(`Text recognised: ${n} words. You can now select, copy and search it.`, 3000);
+  } catch (e) { console.error(e); toast('Text recognition failed: ' + e.message, 4000); }
+}
+function offerOCR(p) {
+  if (p.kind !== 'pdf') return toast('No text here. Text tools work on PDF pages and typed text.', 2500);
+  card.innerHTML = `<h2>No text on this page</h2><div class="sub">This looks like a scanned page or picture. Inkboard can recognise the text (OCR) so you can select, copy, highlight and search it. It runs on this computer.</div>
+    <div class="btnrow"><button class="pbtn primary" data-one>Recognise this page</button><button class="pbtn" data-all>All pages</button><button class="pbtn" data-x>Not now</button></div>`;
+  modal.hidden = false;
+  card.querySelector('[data-x]').onclick = closeModal;
+  card.querySelector('[data-one]').onclick = () => { closeModal(); runOCR([p]); };
+  card.querySelector('[data-all]').onclick = () => { closeModal(); runOCR(S.nb.pages.filter(q => q.kind === 'pdf' && !q.ocr)); };
+}
+
+/* ---- page tools: rotate, extract ---- */
+function rotatePage(dir = 1) {
+  const p = curPage(); if (S.nb?.shared) return toast('Only your teacher can change pages', 1500);
+  const before = p.items, W = p.w, H = p.h, deg = 90 * dir;
+  // turn every item with the page: rotate about the old centre, then shift into the new (swapped) frame
+  p.items = before.map(it => { const n = rotateItem(it, deg, W / 2, H / 2), dx = (H - W) / 2, dy = (W - H) / 2; return transformItem(n, (x, y) => [x + dx, y + dy]); });
+  p.w = H; p.h = W; p.rot = ((pdfRot(p) + deg) % 360 + 360) % 360; if (p.ocr) p.ocr = null;
+  pdfCache.delete(pdfKey(p)); thumbPdf.delete(pdfKey(p)); nbCache.delete(p);
+  commit(p, before); fitPage(); invalidate('bg', 'ink'); thumbDirty(p); markSave(); toast('Page rotated', 900);
+}
+async function exportRange() {
+  const n = S.nb.pages.length;
+  card.innerHTML = `<h2>Extract pages</h2><div class="sub">Save some pages, with your annotations, as a separate PDF.</div>
+    <div class="sh-range">Pages <input type="number" min="1" max="${n}" value="${S.pageIdx + 1}" data-a> to <input type="number" min="1" max="${n}" value="${S.pageIdx + 1}" data-b> of ${n}</div>
+    <div class="btnrow"><button class="pbtn primary" data-ok>Save PDF</button><button class="pbtn" data-x>Cancel</button></div>`;
+  modal.hidden = false; card.querySelectorAll('input').forEach(i => i.onkeydown = e => e.stopPropagation());
+  card.querySelector('[data-x]').onclick = closeModal;
+  card.querySelector('[data-ok]').onclick = () => { let a = clamp(+card.querySelector('[data-a]').value || 1, 1, n), b = clamp(+card.querySelector('[data-b]').value || a, 1, n); if (a > b) [a, b] = [b, a]; closeModal(); exportPdf(false, [a - 1, b - 1]); };
+}
+
 /* ================= keyboard ================= */
 window.addEventListener('keydown', e => {
   if (e.target.matches?.('input, textarea, select')) return;
@@ -3344,9 +3627,11 @@ window.addEventListener('keydown', e => {
     else if (k === '-') { e.preventDefault(); zoomAt(0.8, stage.clientWidth / 2, stage.clientHeight / 2); }
     else if (k === 's') { e.preventDefault(); saveChanges(); }
     else if (k === 'o') { e.preventDefault(); openHome(); }
+    else if (k === 'f') { e.preventDefault(); openFind(selectedText() || undefined); }
     return;
   }
   if (!home.hidden) { if (k === 'escape' && S.nb) closeHome(); return; }
+  if (k === 'escape' && (TS || !$tbar.hidden)) { TS = null; hideTextBar(); invalidate('live'); }
   if (!modal.hidden) { if (k === 'escape') closeModal(); return; }
   if (/^[1-9]$/.test(k)) { const p = S.presets[+k - 1]; if (p) selectPreset(p.id); return; }
   switch (k) {
@@ -3363,6 +3648,7 @@ window.addEventListener('keydown', e => {
     case 'i': S.shape.kind = 'line'; savePrefs(); setTool('shape'); break;
     case 'g': toggleGuide('ruler'); break;
     case 'k': toggleLib(); break;
+    case 'x': setTool('textsel'); break;
     case 'q': openRadial(lastClient.x, lastClient.y); break;
     case 'm': toggleMark(); break;
     case 'b': addBlankPage(S.pageIdx, { bg: curPage().kind === 'blank' && curPage().bg ? curPage().bg : S.defaultBg }); break;

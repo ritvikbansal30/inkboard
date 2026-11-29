@@ -564,3 +564,23 @@ body.cpanel-open #zoomCtl{right:346px}
 .sh-range button[data-rs]{background:rgba(8,189,128,.16);color:#9fdcc6}
 .sh-st select{flex:none}
 #modal .note a{color:#9fdcc6}
+#stage.t-textsel{cursor:text}
+#textBar{position:fixed;z-index:70;display:flex;align-items:center;gap:2px;padding:5px;border-radius:12px;background:#1b1e24;border:1px solid var(--line);box-shadow:var(--shadow)}
+#textBar[hidden]{display:none}
+#textBar button{display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:8px;color:#e2e5ea;font-size:12.5px;white-space:nowrap}
+#textBar button:hover{background:#2a2e36}
+#textBar .tsep{height:18px;margin:0 3px}
+.mk{display:inline-block;width:16px;height:14px;position:relative}
+.mk.hl{background:#ffe14d;border-radius:3px;opacity:.85}
+.mk.ul::after,.mk.st::after{content:"";position:absolute;left:1px;right:1px;height:2px;background:#e5302f}
+.mk.ul::before,.mk.st::before{content:"A";position:absolute;inset:0;font:700 12px/14px -apple-system,Helvetica,sans-serif;text-align:center;color:#e2e5ea}
+.mk.ul::after{bottom:0}.mk.st::after{top:7px}
+#findBar{position:fixed;top:60px;right:20px;z-index:65;display:flex;align-items:center;gap:6px;padding:6px 6px 6px 12px;border-radius:12px;background:#1b1e24;border:1px solid var(--line);box-shadow:var(--shadow);color:#9aa1ad}
+#findBar[hidden]{display:none}
+#findBar input{width:220px;background:none;border:0;outline:none;color:#fff;font-size:13.5px}
+#findBar .fcount{font-size:11.5px;min-width:60px;text-align:right;color:#9aa1ad}
+#findBar button{width:28px;height:28px;border-radius:7px;color:#cfd3db;display:grid;place-items:center;font-size:10px}
+#findBar button:hover{background:#2a2e36}
+.oc-list{max-height:420px;overflow:auto;display:flex;flex-direction:column}
+.oc-i{text-align:left;padding:6px 10px;border-radius:7px;color:#d9dde4;font-size:12.5px;line-height:1.3}
+.oc-i:hover{background:#22262d}
