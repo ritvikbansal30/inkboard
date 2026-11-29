@@ -2551,6 +2551,7 @@ function openTablet() {
         <label class="toggle"><input type="checkbox" data-ring ${T.sizeRing ? 'checked' : ''}> Show a pen-size ring instead of the normal pointer</label>
         <label class="toggle"><input type="checkbox" data-spen ${T.screenPens !== false ? 'checked' : ''}> Same pen thickness at every zoom and page size</label>
         <label class="toggle"><input type="checkbox" data-scrib ${T.scribble ? 'checked' : ''}> Scribble over ink to erase it</label>
+        <label class="toggle"><input type="checkbox" data-ftap ${T.fingerTap !== false ? 'checked' : ''}> Tap the screen once with a finger to switch pen ⇄ eraser</label>
         <label class="toggle"><input type="checkbox" data-finger ${T.fingerDraw ? 'checked' : ''}> Draw with finger (off: fingers pan and pinch-zoom, palm ignored)</label>
         <div class="note">Soft gives thick lines with light pressure; Firm needs more force. Pressure only affects pens with "Use pen pressure" on.</div>
       </div>
@@ -2604,6 +2605,7 @@ function openTablet() {
   card.querySelector('[data-ring]').onchange = e => { T.sizeRing = e.target.checked; savePrefs(); updateCursor(); };
   card.querySelector('[data-spen]').onchange = e => { T.screenPens = e.target.checked; savePrefs(); updateCursor(); };
   card.querySelector('[data-scrib]').onchange = e => { T.scribble = e.target.checked; savePrefs(); };
+  card.querySelector('[data-ftap]').onchange = e => { T.fingerTap = e.target.checked; savePrefs(); };
   card.querySelector('[data-finger]').onchange = e => { T.fingerDraw = e.target.checked; savePrefs(); };
 }
 $('#btnSettings').onclick = e => openSettings(e.currentTarget);
@@ -3063,6 +3065,11 @@ function touchUp(e) {
   if (drag?.mode !== 'tpan' && drag?.mode !== 'tpinch') return;
   const d = drag; drag = null;
   if (d.mode === 'tpinch' && !d.moved && performance.now() - d.t0 < 300 && !touches.size) { d.n >= 3 ? redo() : undo(); toast(d.n >= 3 ? 'Redo' : 'Undo', 700); }
+  // quick one-finger tap: reveal a cover box, otherwise switch pen ⇄ eraser (a stand-in for the pen's double tap)
+  if (d.mode === 'tpan' && !touches.size && performance.now() - d.t0 < 250 && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 10 && !S.tablet.fingerDraw && !PHONE) {
+    const P = evPt(e);
+    if (!toggleCoverAt(curPage(), P.x, P.y) && S.tablet.fingerTap !== false && ['ink', 'eraser', 'shape', 'laser'].includes(S.tool)) toggleEraserByPen();
+  }
   if (touches.size) startTouchGesture();
 }
 
