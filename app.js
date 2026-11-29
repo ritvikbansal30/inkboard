@@ -2,6 +2,7 @@
 import { getStroke } from './vendor/perfect-freehand.mjs';
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { SYMS, CHAPTERS, symOps } from './physics.js';
+import { initCloud } from './cloud.js';
 import { evaluate as calcEval, pretty as calcPretty, plain as calcPlain, CONSTS } from './calc.js';
 pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 const PDF_OPTS = { cMapUrl: './vendor/cmaps/', cMapPacked: true, standardFontDataUrl: './vendor/standard_fonts/' };
@@ -70,6 +71,9 @@ const IC = {
   m_spot: '<rect x="3" y="4" width="18" height="16" rx="2" opacity=".45"/><circle cx="12" cy="12" r="4.5"/>',
   m_tap: '<path d="M9 11V6.5a1.5 1.5 0 0 1 3 0V11m0-1.5a1.5 1.5 0 0 1 3 0V12m0-1a1.5 1.5 0 0 1 3 0v3.5A5.5 5.5 0 0 1 12.5 20H12a5 5 0 0 1-4-2l-2.6-3.5a1.4 1.4 0 0 1 2.2-1.8L9 14"/>',
   m_hl: '<path d="M14 4l6 6-8 8H6v-6z"/><path d="M4 21h9" opacity=".6"/>',
+  share: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9" r="2.4"/><path d="M16 14.2a5 5 0 0 1 6 4.8"/>',
+  doubt: '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><path d="M10.2 8.4a1.9 1.9 0 1 1 2.6 1.8c-.6.3-.8.6-.8 1.3"/><path d="M12 14h.01"/>',
+  live: '<circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 16.2a6 6 0 0 0 0-8.4M5 5a10 10 0 0 0 0 14M19 19a10 10 0 0 0 0-14"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
   play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>', pause: '<path d="M7 5v14M17 5v14" stroke-width="3"/>',
   eraserp: '<path d="M7 18l-4.3-4.3a2.4 2.4 0 0 1 0-3.4l6.6-6.6a2.4 2.4 0 0 1 3.4 0l5.6 5.6a2.4 2.4 0 0 1 0 3.4L13 18"/><path d="M3 22h2.5M8.5 22H11M14 22h2.5M19.5 22H21"/>',
@@ -532,17 +536,17 @@ const nbCache = new Map();
 function neighbourBitmap(p, k) {          // k = device pixels per page unit
   k = Math.min(k, 4096 / p.w, 4096 / p.h);
   const pdf = p.kind === 'pdf' ? pdfCache.get(pdfKey(p)) || null : null, c = nbCache.get(p);
-  if (c && c.items === p.items && c.pdf === pdf && c.bg === p.bg && c.dbg === S.defaultBg && Math.abs(c.k - k) / k < 0.12) return c.cv;
+  if (c && c.items === p.items && c.base === p.base && c.pdf === pdf && c.bg === p.bg && c.dbg === S.defaultBg && Math.abs(c.k - k) / k < 0.12) return c.cv;
   const cv = c?.cv || document.createElement('canvas'), W = Math.max(1, Math.ceil(p.w * k)), H = Math.max(1, Math.ceil(p.h * k));
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   const x = cv.getContext('2d'); x.setTransform(k, 0, 0, k, 0, 0);
   x.fillStyle = p.kind === 'pdf' ? '#fff' : pageBg(p).color; x.fillRect(0, 0, p.w, p.h);
   if (pdf) x.drawImage(pdf.canvas, 0, 0, p.w, p.h); else if (p.kind !== 'pdf') drawBoardBg(x, p, DPR() / k);
   const dark = DARK; DARK = isDarkPage(p);
-  for (const it of p.items) if (it.t === 'img') drawItem(x, it);
-  for (const it of p.items) if (it.t !== 'img') { if (it.hl) { x.save(); x.globalCompositeOperation = DARK ? 'screen' : 'multiply'; drawItem(x, it); x.restore(); } else drawItem(x, it); }
+  for (const it of allItems(p)) if (it.t === 'img') drawItem(x, it);
+  for (const it of allItems(p)) if (it.t !== 'img') { if (it.hl) { x.save(); x.globalCompositeOperation = DARK ? 'screen' : 'multiply'; drawItem(x, it); x.restore(); } else drawItem(x, it); }
   DARK = dark;
-  nbCache.set(p, { cv, k, items: p.items, pdf, bg: p.bg, dbg: S.defaultBg });
+  nbCache.set(p, { cv, k, items: p.items, base: p.base, pdf, bg: p.bg, dbg: S.defaultBg });
   return cv;
 }
 function drawNeighbour(ctx, n) {
@@ -590,12 +594,13 @@ function followScroll() {
 
 // Layers, bottom to top: page background → objects (images, shapes, symbols, tables) → highlighter (blended) → pen ink.
 // So a highlight drawn over a box or a picture shows on top of it, while handwriting stays crisp above highlights.
+const allItems = p => p.base ? (p.items.length ? p.base.concat(p.items) : p.base) : p.items;
 const UNDER = it => it.t === 'img' || it.t === 'shape' || it.t === 'sym' || it.t === 'table';
 function drawInk() {
   const p = curPage(), hl = X.hl, ink = X.ink, obj = X.obj; DARK = isDarkPage(p);
   for (const c of [obj, hl, ink]) { clearCtx(c); setView(c); c.save(); c.beginPath(); c.rect(0, 0, p.w, p.h); c.clip(); }
   const v = S.view, st = stage, vx0 = -v.x / v.scale, vy0 = -v.y / v.scale, vx1 = vx0 + st.clientWidth / v.scale, vy1 = vy0 + st.clientHeight / v.scale;
-  const items = p.items;
+  const items = allItems(p);
   const vis = it => { const b = itemBBox(it); return !(b.x > vx1 || b.y > vy1 || b.x + b.w < vx0 || b.y + b.h < vy0) && it.id !== S.hiddenId; };
   for (const it of items) if (it.t === 'img' && vis(it)) drawItem(obj, it);
   for (const it of items) if (it.t !== 'img' && vis(it)) drawItem(it.hl ? hl : UNDER(it) ? obj : ink, it);
@@ -718,12 +723,12 @@ function zoomAt(f, sx, sy) {
   const v = S.view, ns = clamp(v.scale * f, 0.05, 24), k = ns / v.scale;
   v.x = sx - (sx - v.x) * k; v.y = sy - (sy - v.y) * k; v.scale = ns; S.autoFit = false; viewChanged();
 }
-function viewChanged() { followScroll(); updateCursor(); if (cellEd) finishCell(); invalidate('bg', 'ink', 'live'); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%'; if (S.editingText) positionTextEditor(); }
+function viewChanged() { placePins(); followScroll(); updateCursor(); if (cellEd) finishCell(); invalidate('bg', 'ink', 'live'); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%'; if (S.editingText) positionTextEditor(); }
 
 /* ================= history ================= */
 function commit(page, before) {
   if (before === page.items) return;
-  S.undo.push({ pid: page.id, before, after: page.items }); if (S.undo.length > 400) S.undo.shift();
+  S.undo.push({ pid: page.id, before, after: page.items }); if (S.undo.length > 400) S.undo.shift(); page.v = (page.v || 0) + 1;
   S.redo = []; markSave(); thumbDirty(page);
 }
 function commitPages(before) { S.undo.push({ type: 'pages', before, after: S.nb.pages.slice(), idx: S.pageIdx }); S.redo = []; markSave(); }
@@ -732,7 +737,7 @@ function applyHist(h, which) {
     S.nb.pages = h[which].slice(); buildThumbs(); gotoPage(clamp(h.idx, 0, S.nb.pages.length - 1)); markSave(); return;
   }
   const i = S.nb.pages.findIndex(p => p.id === h.pid); if (i < 0) return;
-  S.nb.pages[i].items = h[which]; S.sel.clear();
+  S.nb.pages[i].items = h[which]; S.nb.pages[i].v = (S.nb.pages[i].v || 0) + 1; S.sel.clear();
   if (i !== S.pageIdx) gotoPage(i); else { invalidate('ink', 'live'); updateSelBar(); }
   markSave(); thumbDirty(S.nb.pages[i]);
 }
@@ -743,6 +748,7 @@ function redo() { const h = S.redo.pop(); if (!h) return; applyHist(h, 'after');
 let saving = false;
 const saveNow = async () => {
   if (!S.nb) return;
+  if (S.nb.shared) return saveMineNow();          // a student's own notes go to the cloud, the teacher's notebook is never saved locally
   try {
     saving = true; $('#saveState').textContent = 'Saving…';
     await DB.put('notebooks', S.nb);
@@ -755,7 +761,7 @@ const saveNow = async () => {
 // Save when the pen is resting, never in the middle of a stroke (avoids hitches on big notebooks).
 let saveT = 0;
 function saveSoon() { clearTimeout(saveT); saveT = setTimeout(function go() { if (drag) { saveT = setTimeout(go, 600); return; } (window.requestIdleCallback || (f => setTimeout(f, 0)))(() => saveNow(), { timeout: 2000 }); }, 1200); }
-function markSave() { if (S.nb) S.nb.updated = Date.now(); $('#saveState').textContent = 'Editing…'; saveSoon(); updateSaveUI(); }
+function markSave() { if (S.nb) S.nb.updated = Date.now(); $('#saveState').textContent = S.nb?.shared ? 'Your notes…' : 'Editing…'; saveSoon(); updateSaveUI(); cloudSoon(); }
 function coverImage() {
   const c = document.querySelector('.thumb[data-i="0"] canvas');
   try { return c && c.dataset.drawn ? c.toDataURL('image/jpeg', 0.7) : (S.nb._cover || null); } catch { return null; }
@@ -795,6 +801,7 @@ stage.addEventListener('pointerdown', e => {
   if (act) tool = act;
   else if (e.button !== 0) return;
   const nb = neighbourAt(P.x, P.y); if (nb) { switchToNeighbour(nb); invalidate('bg', 'ink', 'live'); P = evPt(e); S.hover = P; }
+  if (tool === 'doubt') { askDoubt(P); return; }
   capture(e);
   const page = curPage();
   const gh = guideHit(P.x, P.y);
@@ -1158,7 +1165,7 @@ function gotoPage(i) {
 function selectPage(i) {
   if (S.editingText) finishText(); if (cellEd) finishCell();
   S.sel.clear(); $('#selBar').hidden = true; S.laser = [];
-  S.pageIdx = i; S.nb.lastPage = i; updatePageUI();
+  S.pageIdx = i; S.nb.lastPage = i; updatePageUI(); placePins();
   const cur = document.querySelector('.thumb.cur'); cur?.classList.remove('cur');
   const th = document.querySelector(`.thumb[data-i="${i}"]`); if (th) { th.classList.add('cur'); th.scrollIntoView({ block: 'nearest' }); }
   // prefetch neighbours
@@ -1167,6 +1174,7 @@ function selectPage(i) {
 }
 function updatePageUI() { $('#pageInput').value = S.pageIdx + 1; $('#pageCount').textContent = '/ ' + S.nb.pages.length; }
 function addBlankPage(after = S.pageIdx, opt) {
+  if (S.nb?.shared) return toast('Only your teacher can change pages', 1500);
   const before = S.nb.pages.slice(), cp = curPage();
   const bg = opt?.bg || (cp && cp.kind === 'blank' && cp.bg ? cp.bg : S.defaultBg);
   const [w, h] = SIZES[opt?.size || S.pageSize] || SIZES.wide;
@@ -1174,15 +1182,18 @@ function addBlankPage(after = S.pageIdx, opt) {
   S.nb.pages.splice(after + 1, 0, np); commitPages(before); buildThumbs(); gotoPage(after + 1);
 }
 function deletePage() {
+  if (S.nb?.shared) return toast('Only your teacher can change pages', 1500);
   if (S.nb.pages.length === 1) { const p = curPage(), b = p.items; p.items = []; commit(p, b); invalidate('ink'); return toast('Cleared the only page'); }
   const before = S.nb.pages.slice(); S.nb.pages.splice(S.pageIdx, 1); commitPages(before); buildThumbs(); gotoPage(Math.min(S.pageIdx, S.nb.pages.length - 1)); toast('Page deleted — Cmd+Z to undo');
 }
 function duplicatePage() {
+  if (S.nb?.shared) return toast('Only your teacher can change pages', 1500);
   const before = S.nb.pages.slice(), p = curPage();
   const np = { ...p, id: uid(), items: p.items.map(it => ({ ...it, id: uid() })), bg: p.bg ? { ...p.bg } : p.bg };
   S.nb.pages.splice(S.pageIdx + 1, 0, np); commitPages(before); buildThumbs(); gotoPage(S.pageIdx + 1);
 }
 function movePage(dir) {
+  if (S.nb?.shared) return toast('Only your teacher can change pages', 1500);
   const i = S.pageIdx, j = i + dir; if (j < 0 || j >= S.nb.pages.length) return;
   const before = S.nb.pages.slice(); const a = S.nb.pages; [a[i], a[j]] = [a[j], a[i]]; commitPages(before); buildThumbs(); gotoPage(j);
 }
@@ -1227,8 +1238,8 @@ async function renderThumb(i) {
     ctx.drawImage(t, 0, 0, p.w, p.h);
   } else drawBoardBg(ctx, p, 1 / s);
   DARK = isDarkPage(p); ctx.save(); ctx.beginPath(); ctx.rect(0, 0, p.w, p.h); ctx.clip();
-  for (const it of p.items) if (it.t === 'img') drawItem(ctx, it);
-  for (const it of p.items) if (it.t !== 'img') { if (it.hl) ctx.globalCompositeOperation = isDarkPage(p) ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.globalCompositeOperation = 'source-over'; }
+  for (const it of allItems(p)) if (it.t === 'img') drawItem(ctx, it);
+  for (const it of allItems(p)) if (it.t !== 'img') { if (it.hl) ctx.globalCompositeOperation = isDarkPage(p) ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.globalCompositeOperation = 'source-over'; }
   ctx.restore();
   cv.dataset.drawn = 1; el.classList.toggle('inked', p.items.length > 0);
 }
@@ -1272,7 +1283,7 @@ function renderDock() {
   const t = S.tool, cc = currentColor(), sz = sizeChoices();
   const b = (id, ic, title, extra = '') => `<button class="tool${t === id ? ' on' : ''}" data-tool="${id}" title="${title}">${icon(ic)}${extra}</button>`;
   dock.innerHTML =
-    b('select', S.selMode === 'rect' ? 'selrect' : S.selMode === 'tap' ? 'select' : 'lasso', 'Select (V) — click again for lasso / rectangle / tap') + b('hand', 'hand', 'Pan (hold Space)') +
+    b('select', S.selMode === 'rect' ? 'selrect' : S.selMode === 'tap' ? 'select' : 'lasso', 'Select (V) — click again for lasso / rectangle / tap') + b('hand', 'hand', 'Pan (hold Space)') + (S.nb?.shared ? b('doubt', 'doubt', 'Ask a doubt: tap the spot on the page') : '') +
     '<div class="sep"></div>' +
     penButtons(t) +
     `<button class="addpen" data-act="addpen" title="Save a new pen">${icon('plus')}</button>` +
@@ -1798,8 +1809,8 @@ async function renderPageImage(p, scale) {
   const ctx = cv.getContext('2d'); ctx.setTransform(scale, 0, 0, scale, 0, 0);
   if (p.kind === 'pdf') ctx.drawImage(await renderPdfToCanvas(p, scale), 0, 0, p.w, p.h); else drawBoardBg(ctx, p, 1 / scale);
   DARK = isDarkPage(p);
-  for (const it of p.items) if (it.t === 'img') drawItem(ctx, it);
-  for (const it of p.items) if (it.t !== 'img') { if (it.hl) ctx.globalCompositeOperation = isDarkPage(p) ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.globalCompositeOperation = 'source-over'; }
+  for (const it of allItems(p)) if (it.t === 'img') drawItem(ctx, it);
+  for (const it of allItems(p)) if (it.t !== 'img') { if (it.hl) ctx.globalCompositeOperation = isDarkPage(p) ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.globalCompositeOperation = 'source-over'; }
   return cv;
 }
 async function exportPng() {
@@ -1845,7 +1856,7 @@ async function exportPdf(onlyAnnotated) {
         pg.drawImage(png, { x: 0, y: 0, width: p.w, height: p.h });
       }
       DARK = isDarkPage(p);
-      const order = [...p.items.filter(i => i.t === 'img'), ...p.items.filter(i => i.t !== 'img' && !i.hl && UNDER(i)), ...p.items.filter(i => i.hl), ...p.items.filter(i => !i.hl && !UNDER(i))];
+      const AI = allItems(p), order = [...AI.filter(i => i.t === 'img'), ...AI.filter(i => i.t !== 'img' && !i.hl && UNDER(i)), ...AI.filter(i => i.hl), ...AI.filter(i => !i.hl && !UNDER(i))];
       const exportItem = async it => {
         if (it.t === 'img') { const im = await embedImg(it.key); if (im) pg.drawImage(im, { x: ox + it.x * s, y: oy - (it.y + it.h) * s, width: it.w * s, height: it.h * s }); return; }
         if (it.t === 'text') {
@@ -1905,7 +1916,7 @@ async function openNotebook(nb) {
   nb.sources ||= {};
   pdfCache.clear(); thumbPdf.clear(); pdfDocs.clear();
   $('#nbName').value = nb.name; document.title = nb.name + ' — Inkboard';
-  LS.set('last', nb.id); updateSaveUI();
+  if (!nb.shared) LS.set('last', nb.id); updateSaveUI(); cloudOnOpen(nb);
   buildThumbs(); gotoPage(nb.lastPage || 0);
 }
 const modal = $('#modal'), card = modal.querySelector('.modal-card');
@@ -2039,6 +2050,7 @@ function renderHome(focusSearch) {
       <button class="pbtn" data-a="restore">${icon('upload')}Import backup file…</button>
       ${matchMedia('(display-mode: standalone)').matches ? '' : `<button class="pbtn" data-a="install">${icon('download')}Install as app</button>`}
     </div>
+    <div id="homeShared"></div>
     <div class="home-tools"><input id="hSearch" placeholder="Search notebooks" value="${esc(HS.q)}" spellcheck="false">
       ${seg('f', HS.f, [['all', 'All'], ['pdf', 'PDFs'], ['board', 'Boards']])}${seg('s', HS.sort, [['recent', 'Recent'], ['name', 'Name'], ['pages', 'Pages']])}</div>
     ${list.length ? `<div class="home-grid">${list.map(m => `<div class="card${m.id === S.nb?.id ? ' cur' : ''}" data-id="${esc(m.id)}" tabindex="0">
@@ -2047,6 +2059,7 @@ function renderHome(focusSearch) {
       ${m.diskOnly ? '' : `<div class="acts"><button data-ren title="Rename">${icon('text')}</button><button data-del title="Delete">${icon('trash')}</button></div>`}</div>`).join('')}</div>`
       : `<div class="empty">${all.length ? 'No notebooks match.' : 'No notebooks yet. Start a whiteboard or open a PDF.'}</div>`}
   </div>`;
+  fillShared();
   const sIn = home.querySelector('#hSearch');
   sIn.oninput = () => { HS.q = sIn.value; renderHome(true); };
   sIn.onkeydown = e => e.stopPropagation();
@@ -2904,6 +2917,260 @@ function checkForUpdate(manual) {
     else if (manual) toast(j ? 'You have the newest version' : 'Rebuild the app once (Make Inkboard App.command) to enable updates', 2500);
   }).catch(() => { if (manual) toast('Could not check for updates', 2000); });
 }
+
+
+/* ================= students: sharing, live sync, private notes, doubt pins ================= */
+let CLOUD = null;
+const CS = { user: null, t: 0, busy: false, pv: new Map(), metaSig: '', blobsUp: new Set(), unsubs: [], doubts: [], seenDoubts: null, mineSaved: new Map(), order: [] };
+if (location.search.includes('mockcloud')) { window.__CS = CS; window.__S = S; }   // test hook
+const $pins = document.createElement('div'); $pins.id = 'pins'; $('#stage').appendChild($pins);
+const shareLink = id => location.origin + location.pathname + '#shared=' + id;
+const nbKeys = nb => { const k = new Set(Object.values(nb.sources || {}).map(x => x.blob)); for (const p of nb.pages) { if (p.bg?.image) k.add(p.bg.image); for (const it of p.items) if (it.t === 'img') k.add(it.key); } return k; };
+
+initCloud().then(c => {
+  CLOUD = c; updateCloudUI(); if (!c) return;
+  c.onAuth(u => { CS.user = u; updateCloudUI(); if (!home.hidden) renderHome(); openSharedFromLink(); if (S.nb && !S.nb.shared) { watchDoubts(); if (S.nb.cloud) cloudSoon(true); } });
+});
+function updateCloudUI() {
+  const nb = S.nb, student = !!nb?.shared;
+  if (document.body.classList.contains('student') !== student) { document.body.classList.toggle('student', student); renderDock(); }
+  $('#btnShare').hidden = student;
+  $('#btnShare').classList.toggle('on', !!nb?.cloud?.students?.length);
+  $('#btnDoubts').hidden = !(nb && (student || nb.cloud?.students?.length));
+  $('#nbName').readOnly = student;
+  const open = CS.doubts.filter(d => !d.resolved).length;
+  $('#btnDoubts').querySelector('b').textContent = open || ''; $('#btnDoubts').classList.toggle('alert', !student && open > 0);
+  $('#sharedPill').hidden = !student; if (student) $('#sharedPill').innerHTML = `${icon('live')}<span>Live from <b>${esc(nb.shared.ownerName || 'teacher')}</b></span>`;
+}
+
+/* ---------- teacher: push changes ---------- */
+function cloudSoon(now) {
+  if (!S.nb?.cloud?.students?.length || S.nb.shared || !CLOUD || !CS.user) return;
+  clearTimeout(CS.t); CS.t = setTimeout(cloudPush, now ? 0 : 450);
+}
+async function cloudPush() {
+  if (CS.busy) return cloudSoon();
+  const nb = S.nb; if (!nb?.cloud?.students?.length || !CLOUD?.user) return;
+  CS.busy = true;
+  try {
+    const keys = nbKeys(nb);
+    for (const k of keys) if (!CS.blobsUp.has(k)) {
+      if (!(await CLOUD.hasBlob(k))) { const b = await DB.get('blobs', k); if (b) { $('#saveState').textContent = 'Uploading for students…'; await CLOUD.putBlob(nb.id, k, b); } }
+      CS.blobsUp.add(k);
+    }
+    const sig = JSON.stringify([nb.name, nb.pages.map(p => p.id), nb.cloud.students, Object.keys(nb.sources || {})]);
+    if (sig !== CS.metaSig) {
+      await CLOUD.putMeta(nb, nb.cloud.students);
+      const ids = new Set(nb.pages.map(p => p.id)); for (const id of CS.order) if (!ids.has(id)) await CLOUD.delPage(nb.id, id).catch(() => {});
+      CS.metaSig = sig; CS.order = nb.pages.map(p => p.id);
+    }
+    nb.cloud.pv ||= {};
+    for (let i = 0; i < nb.pages.length; i++) {
+      const p = nb.pages[i], ps = `${p.v || 0}|${i}|${p.w}|${p.h}|${JSON.stringify(p.bg || '')}`;
+      if (nb.cloud.pv[p.id] === ps) continue;
+      await CLOUD.putPage(nb.id, p, i); nb.cloud.pv[p.id] = ps;
+    }
+    nb.cloud.at = Date.now(); if (!S.nb?.shared) $('#saveState').textContent = 'Live · synced';
+  } catch (e) { console.error(e); toast('Sharing sync failed: ' + e.message, 3000); }
+  CS.busy = false;
+}
+
+/* ---------- teacher: share dialog ---------- */
+$('#btnShare').onclick = () => openShare();
+function signInBlock(why) {
+  return `<div class="sh-sign"><p>${why}</p>
+    <button class="pbtn primary" data-g>${icon('share')}Continue with Google</button>
+    <div class="sh-or">or get a sign-in link by email</div>
+    <div class="sh-row"><input type="email" data-em placeholder="you@example.com"><button class="pbtn" data-el>Send link</button></div></div>`;
+}
+function wireSignIn(root, after) {
+  root.querySelector('[data-g]')?.addEventListener('click', async () => { try { await CLOUD.signInGoogle(); after?.(); } catch (e) { toast(e.message, 3000); } });
+  root.querySelector('[data-el]')?.addEventListener('click', async () => {
+    const em = root.querySelector('[data-em]').value.trim(); if (!/\S+@\S+\.\S+/.test(em)) return toast('Enter your email address', 1500);
+    try { await CLOUD.sendEmailLink(em); toast('Sign-in link sent. Open it from your email on this device.', 4000); } catch (e) { toast(e.message, 3500); }
+  });
+  root.querySelector('[data-em]')?.addEventListener('keydown', e => e.stopPropagation());
+}
+function openShare() {
+  const nb = S.nb; if (!nb || nb.shared) return;
+  if (!CLOUD) {
+    card.innerHTML = `<h2>Share with students</h2><div class="sub">Sharing needs a free Firebase project (one-time, about 10 minutes). Follow <b>CLOUD-SETUP.md</b> in the Inkboard folder, then paste the config into <b>cloud-config.js</b>.</div>
+      <div class="btnrow"><a class="pbtn primary" href="https://github.com/ritvikbansal30/inkboard/blob/main/CLOUD-SETUP.md" target="_blank">Open setup guide</a><button class="pbtn" data-x>Close</button></div>`;
+    modal.hidden = false; card.querySelector('[data-x]').onclick = closeModal; return;
+  }
+  if (!CS.user) { card.innerHTML = `<h2>Share with students</h2>${signInBlock('Sign in first, so students know the notes are from you.')}`; modal.hidden = false; wireSignIn(card, openShare); return; }
+  const list = [...(nb.cloud?.students || [])];
+  const draw = () => {
+    card.innerHTML = `<h2>Share “${esc(nb.name)}”</h2>
+      <div class="sub">Students sign in with these emails and see this notebook live as you write. They can add their own private notes and ask doubts; they can't change your pages.</div>
+      <div class="sh-row"><input data-add placeholder="Add student emails (comma or space separated)"><button class="pbtn primary" data-plus>Add</button></div>
+      <div class="sh-list">${list.length ? list.map((e, i) => `<div class="sh-st">${icon('share')}<span>${esc(e)}</span><button data-rm="${i}" title="Remove">${icon('x')}</button></div>`).join('') : '<div class="note">No students yet.</div>'}</div>
+      <div class="sh-link"><input readonly value="${esc(shareLink(nb.id))}"><button class="pbtn" data-copy>Copy link</button></div>
+      <div class="btnrow"><button class="pbtn primary" data-save>${nb.cloud?.students?.length ? 'Save' : 'Share now'}</button><button class="pbtn" data-mail>${icon('share')}Email students</button>${nb.cloud?.students?.length ? '<button class="pbtn danger" data-stop>Stop sharing</button>' : ''}</div>
+      <div class="note">Signed in as ${esc(CS.user.email)} · <a href="#" data-out>sign out</a></div>`;
+    const inp = card.querySelector('[data-add]');
+    inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') add(); };
+    const add = () => { inp.value.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(x => /\S+@\S+\.\S+/.test(x) && !list.includes(x)).forEach(x => list.push(x)); draw(); card.querySelector('[data-add]').focus(); };
+    card.querySelector('[data-plus]').onclick = add;
+    card.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { list.splice(+b.dataset.rm, 1); draw(); });
+    card.querySelector('[data-copy]').onclick = () => { navigator.clipboard?.writeText(shareLink(nb.id)); toast('Link copied', 1200); };
+    card.querySelector('[data-mail]').onclick = () => {
+      const body = `Hi,\n\nI've shared my class notes "${nb.name}" with you on Inkboard. Open this link and sign in with this email address (Google, or a sign-in link):\n\n${shareLink(nb.id)}\n\nYou'll see the notes live during class, can add your own notes, and can ask doubts on any page.`;
+      location.href = `mailto:?bcc=${encodeURIComponent(list.join(','))}&subject=${encodeURIComponent('Class notes: ' + nb.name)}&body=${encodeURIComponent(body)}`;
+    };
+    card.querySelector('[data-save]').onclick = async () => {
+      if (inp.value.trim()) add();
+      nb.cloud = { ...(nb.cloud || {}), students: list.slice() }; CS.metaSig = ''; markSave(); closeModal();
+      toast(list.length ? `Sharing with ${list.length} student${list.length > 1 ? 's' : ''}…` : 'Saved', 1600);
+      await cloudPush(); updateCloudUI(); watchDoubts(); if (list.length) toast('Shared · your changes now sync live', 2000);
+    };
+    card.querySelector('[data-stop]')?.addEventListener('click', async () => {
+      if (!confirm('Stop sharing? Students lose access to this notebook.')) return;
+      await CLOUD.unshare(nb.id).catch(() => {}); nb.cloud = { students: [] }; markSave(); closeModal(); updateCloudUI(); toast('Sharing stopped', 1500);
+    });
+    card.querySelector('[data-out]').onclick = async e => { e.preventDefault(); await CLOUD.signOut(); closeModal(); toast('Signed out', 1200); };
+  };
+  draw(); modal.hidden = false;
+}
+
+/* ---------- opening a notebook: teacher (watch doubts) or student (live) ---------- */
+function cloudOnOpen(nb) {
+  if (CS.dFor !== (nb.shared ? 's:' + nb.shared.id : 'o:' + nb.id)) { CS.dUnsub?.(); CS.dUnsub = null; CS.dFor = null; CS.doubts = []; CS.seenDoubts = null; }
+  if (!nb.shared) { CS.unsubs.forEach(f => f()); CS.unsubs = []; }
+  CS.pv = new Map(); CS.metaSig = ''; CS.order = nb.cloud ? nb.pages.map(p => p.id) : [];
+  updateCloudUI(); placePins(); if (!nb.shared) watchDoubts();
+}
+function watchDoubts() {
+  const nb = S.nb; if (!CLOUD || !CS.user || !nb) return;
+  const id = nb.shared ? nb.shared.id : nb.id, owner = !nb.shared; if (owner && !nb.cloud?.students?.length) return;
+  const key = (owner ? 'o:' : 's:') + id; if (CS.dFor === key) return; CS.dUnsub?.(); CS.dFor = key;
+  CS.dUnsub = (CLOUD.watchDoubts(id, owner, list => {
+    if (S.nb !== nb) return;
+    if (owner && CS.seenDoubts) for (const d of list) if (!CS.seenDoubts.has(d.id)) { const pi = nb.pages.findIndex(p => p.id === d.page); toast(`New doubt from ${d.name} on page ${pi + 1}`, 3000); }
+    if (!owner && CS.doubts.length) for (const d of list) { const o = CS.doubts.find(x => x.id === d.id); if (o && d.reply && d.reply !== o.reply) toast('Your teacher answered your doubt', 2500); }
+    CS.seenDoubts = new Set(list.map(d => d.id)); CS.doubts = list; updateCloudUI(); placePins();
+  }));
+}
+
+async function openSharedFromLink() {
+  const m = location.hash.match(/shared=([\w-]+)/); if (!m || !CLOUD) return;
+  if (!CS.user) { openHome(); return; }
+  history.replaceState(null, '', location.pathname + location.search);
+  openShared(m[1]);
+}
+async function ensureBlob(k) {
+  if (!k || await DB.has('blobs', k)) return;
+  const b = await CLOUD.getBlob(k).catch(() => null); if (b) { await DB.put('blobs', b, k); imgCache.delete(k); }
+}
+async function openShared(id) {
+  if (!CLOUD?.user) return openHome();
+  toast('Opening shared notes…', 1500);
+  CS.unsubs.forEach(f => f()); CS.unsubs = []; CS.mineSaved = new Map();
+  const mine = await CLOUD.loadMine(id).catch(() => ({}));
+  let nb = null, meta = null, first = true, chain = Promise.resolve();
+  const apply = list => { chain = chain.then(() => applyNow(list)).catch(e => console.error(e)); };
+  const applyNow = async (list) => {
+    if (!meta) return;
+    const order = meta.order || list.map(p => p.id), byId = new Map(list.map(p => [p.id, p]));
+    for (const p of list) { if (p.bg?.image) await ensureBlob(p.bg.image); for (const it of p.items) if (it.t === 'img') await ensureBlob(it.key); }
+    const old = nb ? new Map(nb.pages.map(p => [p.id, p])) : new Map(), curId = nb?.pages[S.pageIdx]?.id;
+    const pages = order.filter(pid => byId.has(pid)).map(pid => {
+      const t = byId.get(pid), o = old.get(pid), { items, i: _i, v: _v, ...pm } = t;
+      if (o) { const changed = o.base !== items; Object.assign(o, pm); o.base = items; if (changed) thumbDirty(o); return o; }
+      const np = { ...pm, id: pid, base: items, items: mine[pid] || [] }; CS.mineSaved.set(pid, np.items); return np;
+    });
+    if (first) {
+      first = false;
+      for (const k of Object.values(meta.sources || {}).map(x => x.blob)) await ensureBlob(k);
+      nb = { id: 'shared-' + id, shared: { id, owner: meta.owner, ownerName: meta.ownerName }, name: meta.name, sources: meta.sources || {}, pages, lastPage: 0, created: Date.now(), updated: Date.now() };
+      if (!pages.length) nb.pages = [blankPage()];
+      closeHome(); await openNotebook(nb); watchDoubts(); return;
+    }
+    if (S.nb !== nb) return;
+    const reorder = pages.length !== nb.pages.length || pages.some((p, i) => p !== nb.pages[i]);
+    nb.pages = pages.length ? pages : nb.pages; nb.name = meta.name; nb.sources = meta.sources || {}; $('#nbName').value = nb.name;
+    if (reorder) { buildThumbs(); const ni = Math.max(0, nb.pages.findIndex(p => p.id === curId)); selectPage(ni); }
+    invalidate('bg', 'ink'); updatePageUI();
+  };
+  let pagesNow = null;
+  CS.unsubs.push(CLOUD.watchNotebook(id, m => {
+    if (!m) { toast("You don't have access to these notes (ask your teacher to add your email).", 4000); if (S.nb?.shared?.id === id) openHome(); return; }
+    meta = m; if (pagesNow) apply(pagesNow);
+  }, e => toast('Could not open: ' + e.message, 4000)));
+  CS.unsubs.push(CLOUD.watchPages(id, list => { pagesNow = list; apply(list); }, e => toast('Could not load pages: ' + e.message, 4000)));
+}
+// a student's own notes: saved to the cloud (only they can read them)
+async function saveMineNow() {
+  const nb = S.nb; if (!nb?.shared || !CLOUD?.user) return;
+  try {
+    for (const p of nb.pages) if (CS.mineSaved.get(p.id) !== p.items) { await CLOUD.saveMine(nb.shared.id, p.id, p.items); CS.mineSaved.set(p.id, p.items); }
+    $('#saveState').textContent = 'Your notes saved';
+  } catch (e) { $('#saveState').textContent = 'Not saved!'; toast('Could not save your notes: ' + e.message, 3000); }
+}
+
+/* ---------- dashboard: notes shared with me ---------- */
+async function fillShared() {
+  const box = home.querySelector('#homeShared'); if (!box) return;
+  if (!CLOUD) { box.innerHTML = ''; return; }
+  const linked = /shared=/.test(location.hash);
+  if (!CS.user) {
+    box.innerHTML = `<div class="shared-box${linked ? ' hi' : ''}"><div class="sb-h">${icon('share')}<b>${linked ? 'Sign in to open the notes your teacher shared' : 'Notes shared with you'}</b></div>${signInBlock('Use the email address your teacher added.')}</div>`;
+    wireSignIn(box); return;
+  }
+  box.innerHTML = `<div class="shared-box"><div class="sb-h">${icon('share')}<b>Shared with me</b><span class="sb-me">${esc(CS.user.email)} · <a href="#" data-out>sign out</a></span></div><div class="sb-list"><div class="note">Loading…</div></div></div>`;
+  box.querySelector('[data-out]').onclick = async e => { e.preventDefault(); await CLOUD.signOut(); renderHome(); };
+  const list = await CLOUD.listShared().catch(e => { box.querySelector('.sb-list').innerHTML = `<div class="note">Could not load: ${esc(e.message)}</div>`; return null; });
+  if (!list) return;
+  box.querySelector('.sb-list').innerHTML = list.length ? list.sort((a, b) => b.updated - a.updated).map(m => `<button class="sb-card" data-sh="${esc(m.id)}">${icon('live')}<span><b>${esc(m.name)}</b><small>from ${esc(m.ownerName || m.ownerEmail)} · ${(m.order || []).length} pages</small></span></button>`).join('')
+    : `<div class="note">Nothing shared with ${esc(CS.user.email)} yet. Ask your teacher to add this email.</div>`;
+  box.querySelectorAll('[data-sh]').forEach(b => b.onclick = () => openShared(b.dataset.sh));
+}
+
+/* ---------- doubt pins ---------- */
+function askDoubt(P) {
+  const nb = S.nb, pg = curPage();
+  card.innerHTML = `<h2>Ask a doubt</h2><div class="sub">Pinned to page ${S.pageIdx + 1}. Your teacher sees it live and can answer here.</div>
+    <textarea data-q rows="4" placeholder="Type your question…"></textarea>
+    <div class="btnrow"><button class="pbtn primary" data-send>Pin doubt</button><button class="pbtn" data-x>Cancel</button></div>`;
+  modal.hidden = false; const ta = card.querySelector('[data-q]'); ta.focus(); ta.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(); };
+  const send = async () => {
+    const text = ta.value.trim(); if (!text) return ta.focus(); closeModal();
+    try { await CLOUD.addDoubt(nb.shared.id, { page: pg.id, x: r2(P.x), y: r2(P.y), text }); toast('Doubt pinned · your teacher can see it', 1800); setTool('ink'); }
+    catch (e) { toast('Could not send: ' + e.message, 3000); }
+  };
+  card.querySelector('[data-send]').onclick = send; card.querySelector('[data-x]').onclick = closeModal;
+}
+function placePins() {
+  if (!S.nb) { $pins.innerHTML = ''; return; }
+  const pg = curPage(), v = S.view, list = CS.doubts.filter(d => d.page === pg?.id);
+  $pins.innerHTML = list.map(d => `<button class="pin${d.resolved ? ' done' : d.reply ? ' answered' : ''}" data-d="${d.id}" style="left:${v.x + d.x * v.scale}px;top:${v.y + d.y * v.scale}px" title="${esc(d.name)}: ${esc(d.text)}"><span>${d.resolved ? '✓' : '?'}</span></button>`).join('');
+  $pins.querySelectorAll('.pin').forEach(b => { b.onpointerdown = e => e.stopPropagation(); b.onclick = e => { e.stopPropagation(); openDoubt(CS.doubts.find(d => d.id === b.dataset.d), b); }; });
+}
+function openDoubt(d, anchor) {
+  if (!d) return; const owner = !S.nb.shared, nbId = S.nb.shared ? S.nb.shared.id : S.nb.id;
+  const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  openPopover(anchor, `<div class="penpop">${ppHead(owner ? esc(d.name) : 'Your doubt', d.resolved ? '#12a150' : '#e5302f')}
+    <div class="dq">${esc(d.text)}<small>${owner ? esc(d.email) + ' · ' : ''}${when(d.at)}</small></div>
+    ${d.reply ? `<div class="dq ans"><b>${owner ? 'Your answer' : 'Teacher'}</b>${esc(d.reply)}</div>` : ''}
+    ${owner ? `<textarea data-r rows="3" placeholder="${d.reply ? 'Edit your answer…' : 'Type an answer…'}">${esc(d.reply || '')}</textarea>` : ''}
+    <div class="btnrow">${owner ? `<button class="pbtn primary" data-send>Send answer</button><button class="pbtn" data-res>${d.resolved ? 'Reopen' : 'Mark solved'}</button>` : ''}<button class="pbtn danger" data-del>${icon('trash')}Delete</button></div></div>`, el => {
+    el.querySelector('[data-r]')?.addEventListener('keydown', e => e.stopPropagation());
+    el.querySelector('[data-send]')?.addEventListener('click', async () => { await CLOUD.updDoubt(nbId, d.id, { reply: el.querySelector('[data-r]').value.trim() }); closePopover(); toast('Answer sent', 1200); });
+    el.querySelector('[data-res]')?.addEventListener('click', async () => { await CLOUD.updDoubt(nbId, d.id, { resolved: !d.resolved }); closePopover(); });
+    el.querySelector('[data-del]').onclick = async () => { if (confirm('Delete this doubt?')) { await CLOUD.delDoubt(nbId, d.id); closePopover(); } };
+  });
+}
+$('#btnDoubts').onclick = e => {
+  const nb = S.nb, owner = !nb.shared, list = [...CS.doubts].sort((a, b) => (a.resolved - b.resolved) || b.at - a.at);
+  openPopover(e.currentTarget, `<div class="penpop">${ppHead(owner ? 'Doubts from students' : 'My doubts')}
+    ${list.length ? `<div class="dlist">${list.map(d => { const pi = nb.pages.findIndex(p => p.id === d.page); return `<button data-d="${d.id}" class="${d.resolved ? 'done' : ''}"><span class="dpg">p${pi + 1}</span><span class="dtx"><b>${esc(owner ? d.name : d.resolved ? 'Solved' : d.reply ? 'Answered' : 'Waiting')}</b>${esc(d.text)}</span>${d.resolved ? '✓' : d.reply ? '↩' : ''}</button>`; }).join('')}</div>`
+      : `<div class="note">${owner ? 'No doubts yet. Students pin them on a page with the ? tool.' : 'Use the ? tool in the dock and tap a spot on the page to ask.'}</div>`}</div>`, el => {
+    el.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
+      const d = CS.doubts.find(x => x.id === b.dataset.d), pi = nb.pages.findIndex(p => p.id === d.page); closePopover();
+      if (pi >= 0) { gotoPage(pi); setTimeout(() => { const pin = $pins.querySelector(`[data-d="${d.id}"]`); if (pin) openDoubt(d, pin); }, 150); }
+    });
+  });
+};
 
 /* ================= keyboard ================= */
 window.addEventListener('keydown', e => {

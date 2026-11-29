@@ -1,0 +1,53 @@
+rules_version = '2';
+// Inkboard: only the teacher who shared a notebook can change it; only the students whose
+// emails are on that notebook can read it. Each student's own notes and doubts are private to them
+// (the teacher can read and answer doubts).
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null && request.auth.token.email != null; }
+    function myEmail() { return request.auth.token.email.lower(); }
+    function nb(id) { return get(/databases/$(db)/documents/nbs/$(id)).data; }
+    function isOwner(id) { return signedIn() && nb(id).owner == request.auth.uid; }
+    function isStudent(id) { return signedIn() && myEmail() in nb(id).students; }
+    function canRead(id) { return isOwner(id) || isStudent(id); }
+
+    match /nbs/{id} {
+      allow read: if signedIn() && (resource.data.owner == request.auth.uid || myEmail() in resource.data.students);
+      allow create: if signedIn() && request.resource.data.owner == request.auth.uid;
+      allow update, delete: if signedIn() && resource.data.owner == request.auth.uid
+                            && request.resource.data.owner == request.auth.uid;
+
+      match /pages/{pid} {
+        allow read: if canRead(id);
+        allow write: if isOwner(id);
+        match /chunks/{k} {
+          allow read: if canRead(id);
+          allow write: if isOwner(id);
+        }
+      }
+      // a student's private notes: document id is "<uid>_<pageId>"
+      match /mine/{mid} {
+        allow read: if signedIn() && resource.data.uid == request.auth.uid;
+        allow write: if canRead(id) && mid.matches(request.auth.uid + '_.*')
+                     && request.resource.data.uid == request.auth.uid;
+      }
+      match /doubts/{did} {
+        allow read: if isOwner(id) || (isStudent(id) && resource.data.uid == request.auth.uid);
+        allow create: if isStudent(id) && request.resource.data.uid == request.auth.uid;
+        allow update: if isOwner(id) || (isStudent(id) && resource.data.uid == request.auth.uid);
+        allow delete: if isOwner(id) || (signedIn() && resource.data.uid == request.auth.uid);
+      }
+    }
+
+    // PDFs and pictures used by shared notebooks, split into parts
+    match /blobs/{key} {
+      allow read: if signedIn() && canRead(resource.data.nb);
+      allow create: if signedIn() && request.resource.data.owner == request.auth.uid;
+      allow update: if signedIn() && resource.data.owner == request.auth.uid;
+      match /parts/{k} {
+        allow read: if signedIn() && canRead(get(/databases/$(db)/documents/blobs/$(key)).data.nb);
+        allow write: if signedIn() && get(/databases/$(db)/documents/blobs/$(key)).data.owner == request.auth.uid;
+      }
+    }
+  }
+}

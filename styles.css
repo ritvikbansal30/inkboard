@@ -445,3 +445,54 @@ kbd{font:600 10px/1 ui-monospace,Menlo,monospace;background:#22262d;border:1px s
 #topbar{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:#16181d!important}
 #calc,#timer,#zoomCtl,#selBar,#updBar,#lib,#radial{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 #calc{background:#181b21!important}
+/* ---------- sharing with students ---------- */
+#btnShare.on{color:var(--accent2)}
+#btnDoubts b{min-width:16px;padding:0 5px;border-radius:9px;background:#343943;font-size:11px;line-height:16px;text-align:center}
+#btnDoubts b:empty{display:none}
+#btnDoubts.alert b{background:#e5302f;color:#fff}
+#sharedPill{display:flex;align-items:center;gap:6px;font-size:12px;color:#9fdcc6;background:rgba(8,189,128,.1);border:1px solid rgba(8,189,128,.3);border-radius:20px;padding:4px 10px;margin-right:6px}
+#sharedPill[hidden]{display:none}
+#sharedPill svg.i{width:14px;height:14px;color:#08bd80;animation:livep 1.6s ease-in-out infinite}
+@keyframes livep{50%{opacity:.35}}
+body.student #addPage,body.student #pageMenu,body.student #btnBg,body.student #btnInsert,body.student #btnShare{display:none!important}
+#pins{position:absolute;inset:0;pointer-events:none;z-index:5;overflow:hidden}
+.pin{position:absolute;width:28px;height:28px;margin:-28px 0 0 -14px;border-radius:50% 50% 50% 4px;transform:rotate(-45deg);background:#e5302f;color:#fff;font:700 14px/28px -apple-system,Helvetica,sans-serif;pointer-events:auto;box-shadow:0 3px 10px rgba(0,0,0,.35);border:2px solid #fff;padding:0;text-align:center}
+.pin span{display:block;transform:rotate(45deg)}
+.pin.answered{background:#1e5eff}
+.pin.done{background:#12a150}
+.pin:hover{filter:brightness(1.1);z-index:2}
+#stage.t-doubt{cursor:crosshair}
+.sh-row,.sh-link{display:flex;gap:8px;margin:12px 0}
+.sh-row input,.sh-link input,.sh-sign input{flex:1;background:#121418;border:1px solid var(--line);border-radius:9px;color:#e8eaee;padding:9px 11px;font-size:13px;outline:none}
+.sh-row input:focus{border-color:var(--accent)}
+.sh-link input{color:#9aa1ad;font-size:12px}
+.sh-list{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow:auto}
+.sh-st{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:9px;background:#121418;font-size:13px;color:#d9dde4}
+.sh-st span{flex:1}
+.sh-st button{color:#9aa1ad;padding:2px;border-radius:6px}
+.sh-st button:hover{color:#ff8a8a;background:rgba(255,90,90,.1)}
+.sh-sign p{color:#aeb4be;font-size:13px;margin:4px 0 12px}
+.sh-or{font-size:11.5px;color:var(--muted);margin:12px 0 6px}
+.shared-box{margin:14px 0 4px;padding:14px;border-radius:14px;background:rgba(8,189,128,.06);border:1px solid rgba(8,189,128,.22)}
+.shared-box.hi{box-shadow:0 0 0 3px rgba(8,189,128,.25)}
+.sb-h{display:flex;align-items:center;gap:8px;color:#d9fff0;margin-bottom:8px}
+.sb-me{margin-left:auto;font-size:12px;color:#9aa1ad}
+.sb-me a{color:#9fdcc6}
+.sb-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px}
+.sb-card{display:flex;align-items:center;gap:10px;text-align:left;padding:10px 12px;border-radius:11px;background:#121418;border:1px solid var(--line);color:#e8eaee}
+.sb-card:hover{border-color:var(--accent)}
+.sb-card svg.i{color:#08bd80}
+.sb-card span{display:flex;flex-direction:column;gap:2px}
+.sb-card small{color:#9aa1ad;font-size:11.5px}
+.dq{background:#121418;border-radius:10px;padding:10px 12px;font-size:13px;color:#e8eaee;white-space:pre-wrap;line-height:1.45}
+.dq small{display:block;color:#8a909b;font-size:11px;margin-top:6px}
+.dq.ans{background:rgba(30,94,255,.12);border:1px solid rgba(30,94,255,.3)}
+.dq.ans b{display:block;font-size:11px;color:#8fb0ff;margin-bottom:3px}
+.penpop textarea,#modal textarea{width:100%;background:#121418;border:1px solid var(--line);border-radius:10px;color:#e8eaee;padding:9px 11px;font:13px/1.4 -apple-system,Helvetica,sans-serif;resize:vertical;outline:none}
+.dlist{display:flex;flex-direction:column;gap:4px;max-height:340px;overflow:auto}
+.dlist button{display:flex;align-items:center;gap:10px;text-align:left;padding:8px 10px;border-radius:10px;background:#121418;color:#d9dde4;font-size:12.5px}
+.dlist button:hover{background:#1b1f25}
+.dlist button.done{opacity:.55}
+.dpg{flex:none;font:600 11px/1 ui-monospace,Menlo,monospace;background:#22262d;border-radius:6px;padding:4px 6px;color:#9aa1ad}
+.dtx{flex:1;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+.dtx b{font-size:11.5px;color:#fff}
