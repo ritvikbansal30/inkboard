@@ -80,7 +80,12 @@ async function firebaseCloud(cfg) {
       return q.docs.map(x => ({ id: x.id, ...x.data() }));
     },
     async getMeta(id) { const s = await F.getDoc(d('nbs', id)); return s.exists() ? { id, ...s.data() } : null; },
-    async delNb(id) { await F.deleteDoc(d('nbs', id)); },
+    // keep a small "deleted" marker so your other devices remove their copy too; the pages go
+    async delNb(id, dev) {
+      const u = this.user;
+      try { const ps = await F.getDocs(col('nbs', id, 'pages')); await Promise.all(ps.docs.map(x => F.deleteDoc(x.ref))); } catch {}
+      await F.setDoc(d('nbs', id), { owner: u.uid, deleted: true, dev: dev || '', at: Date.now(), name: '', students: [], roles: {}, order: [] });
+    },
     async touch(id, patch) { await F.updateDoc(d('nbs', id), patch); },
     async unshare(nbId) { await F.updateDoc(d('nbs', nbId), { students: [] }); },
 
@@ -163,7 +168,7 @@ function mockCloud(email) {
     async putPage(nbId, p, i, vis = true, extra = {}) { const { items, base, others, ...meta } = p; set(`pg.${nbId}.${p.id}`, { ...JSON.parse(JSON.stringify(meta)), i, vis, ...extra, items: JSON.parse(JSON.stringify(items)) }); },
     async listMine() { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(K + 'nb.')) { const m = JSON.parse(localStorage.getItem(k)); if (m.owner === user.uid) out.push({ id: k.slice((K + 'nb.').length), ...m }); } } return out; },
     async getMeta(id) { const m = get('nb.' + id); return m ? { id, ...m } : null; },
-    async delNb(id) { localStorage.removeItem(K + 'nb.' + id); bump('nb.' + id); },
+    async delNb(id, dev) { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k.startsWith(`${K}pg.${id}.`)) localStorage.removeItem(k); } set('nb.' + id, { owner: user.uid, deleted: true, dev: dev || '', at: Date.now(), name: '', students: [], roles: {}, order: [] }); },
     async touch(id, patch) { const m = get('nb.' + id); if (m) set('nb.' + id, { ...m, ...patch }); },
     async delPage(nbId, pid) { localStorage.removeItem(`${K}pg.${nbId}.${pid}`); bump(`pg.${nbId}.${pid}`); },
     async hasBlob(key) { return !!get('blob.' + key); },

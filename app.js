@@ -2152,9 +2152,10 @@ async function openLibrary() {
     const nb = await DB.get('notebooks', c.dataset.id); closeModal(); if (nb) openNotebook(nb);
   });
 }
-async function deleteNotebook(id) {
+// fromCloud: it was deleted on another device, so only remove this device's copy
+async function deleteNotebook(id, fromCloud) {
   const nb = await DB.get('notebooks', id);
-  if (CLOUD?.user && (!nb || !nb.shared)) await CLOUD.delNb(id).catch(() => {});
+  if (!fromCloud && CLOUD?.user && (!nb || !nb.shared)) await CLOUD.delNb(id, DEV).catch(() => {});   // leaves a "deleted" marker so your other devices delete it too
   if (nb?.file && await fsPerm(false)) { try { await FS.dir.removeEntry(nb.file, { recursive: true }); } catch {} }
   if (nb) {
     const keys = new Set(Object.values(nb.sources || {}).map(s => s.blob));
@@ -2221,6 +2222,7 @@ async function loadHome() {
   if (HS.perm === 'granted' && await saveAllQuiet()) HS.metas = await DB.all('meta');
   HS.disk = HS.perm === 'granted' ? await scanFolder() : [];
   HS.cloud = CLOUD?.user && SYNC ? await Promise.race([CLOUD.listMine().catch(() => []), new Promise(r => setTimeout(() => r(HS.cloud || []), 6000))]) : [];
+  for (const c of HS.cloud) if (c.deleted && c.dev !== DEV && HS.metas.some(m => m.id === c.id)) { await deleteNotebook(c.id, true).catch(() => {}); HS.metas = HS.metas.filter(m => m.id !== c.id); }   // deleted on another device
 }
 function homeEntries() {
   const map = new Map(HS.metas.map(m => [m.id, { ...m }]));
@@ -2230,6 +2232,7 @@ function homeEntries() {
     else { e.dir = d.dir; e.dirName = d.dirName; if ((d.updated || 0) > (e.updated || 0) + 1000) e.newer = true; }
   }
   for (const c of HS.cloud || []) {
+    if (c.deleted) { map.delete(c.id); continue; }
     const e = map.get(c.id), at = c.at || c.updated || 0;
     if (!e) map.set(c.id, { id: c.id, name: c.name, updated: at, pages: (c.order || []).length, kind: c.kind || 'board', cover: c.cover || null, cloudOnly: true });
     else if (c.dev !== DEV && at > (e.updated || 0) + 2000) e.cloudNewer = true;
@@ -3333,6 +3336,7 @@ async function syncAll(manual) {
     for (const lm of locals) {
       if (!CLOUD?.user || !SYNC) break;
       const cm = cloud.get(lm.id); cloud.delete(lm.id);
+      if (cm?.deleted) { try { await deleteNotebook(lm.id, true); } catch (e) { failed(lm.name, e); } st.done++; continue; }   // deleted on another device
       if (S.nb?.id === lm.id) { cloudSoon(true); st.done++; continue; }       // the open one syncs live
       const nb = await DB.get('notebooks', lm.id).catch(() => null); if (!nb || nb.shared) { st.done++; continue; }
       try {
@@ -3343,7 +3347,7 @@ async function syncAll(manual) {
         st.done++;
       } catch (e) { failed(lm.name || 'Untitled', e); }
     }
-    for (const [id, cm] of cloud) { if (!CLOUD?.user || !SYNC) break; try { await pullNotebook(id, false); st.done++; } catch (e) { failed(cm.name || 'Untitled', e); } }
+    for (const [id, cm] of cloud) { if (!CLOUD?.user || !SYNC) break; if (cm.deleted) { st.total--; continue; } try { await pullNotebook(id, false); st.done++; } catch (e) { failed(cm.name || 'Untitled', e); } }
   } catch (e) { console.error(e); st.failed.push('(cloud unreachable: ' + e.message + ')'); }
   finally { CS.syncingAll = false; st.running = false; st.at = Date.now(); }
   await saveAllQuiet().catch(() => {});   // what came in from other devices goes to the notes folder too
@@ -3355,7 +3359,10 @@ function watchOwn(nb) {
   const key = nb && syncable(nb) ? nb.id : null; if (CS.ownFor === key) return;
   CS.ownUnsub?.(); CS.ownUnsub = null; CS.ownFor = key; CS.ownMeta = null; CS.ownPages = null; if (!key) return;
   CS.ownOk = false;
-  const u1 = CLOUD.watchNotebook(nb.id, m => { CS.ownOk = !!m; CS.ownMeta = m; applyOwn(nb); }, () => { CS.ownOk = false; });
+  const u1 = CLOUD.watchNotebook(nb.id, async m => {
+    if (m?.deleted && m.dev !== DEV && S.nb === nb) { CS.ownUnsub?.(); CS.ownUnsub = null; CS.ownFor = null; toast(`"${nb.name}" was deleted on your other device`, 3500); await deleteNotebook(nb.id, true); openHome(); return; }
+    CS.ownOk = !!m && !m.deleted; CS.ownMeta = m; applyOwn(nb);
+  }, () => { CS.ownOk = false; });
   const u2 = CLOUD.watchPages(nb.id, list => { CS.ownPages = list; applyOwn(nb); }, () => { CS.ownOk = false; }, true);
   CS.ownUnsub = () => { u1?.(); u2?.(); };
 }
@@ -3400,7 +3407,7 @@ async function pullNotebook(id, open = true) {
   if (!CLOUD?.user) return;
   if (open) toast('Downloading notebook…', 2000);
   try {
-    const m = await CLOUD.getMeta(id); if (!m) return toast('That notebook is no longer in your cloud', 2500);
+    const m = await CLOUD.getMeta(id); if (!m || m.deleted) { if (open) toast('That notebook was deleted', 2500); return false; }
     const list = await pagesOnce(id);
     const byId = new Map(list.map(r => [r.id, r]));
     for (const k of Object.values(m.sources || {}).map(x => x.blob)) await ensureBlob(k);
