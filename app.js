@@ -1818,7 +1818,7 @@ dock.addEventListener('click', e => {
     if (pp?.kind === 'laser' && S.tool === 'laser') return openToolPopover('laser', el);
     if (S.tool === 'ink' && S.activePreset === el.dataset.preset) return openPenPopover(el);
     selectPreset(el.dataset.preset);
-  } else if (el.dataset.qs) { if (el.classList.contains('on')) return openToolPopover('shape', el); quickShape(el.dataset.qs); }
+  } else if (el.dataset.qs) { if (el.classList.contains('on') && !S.shape.fill) return openToolPopover('shape', el); quickShape(el.dataset.qs); }   // on a filled rectangle, tapping the rectangle gives a plain one
   else if (el.dataset.color) applyColor(el.dataset.color);
   else if (el.dataset.size) applySize(+el.dataset.size);
   else if (el.dataset.act === 'colors') openColorPopover(el);
