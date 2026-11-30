@@ -103,8 +103,6 @@ const IC = {
   s_rect: '<rect x="4" y="6" width="16" height="12" rx="1"/>',
   s_ellipse: '<ellipse cx="12" cy="12" rx="9" ry="7"/>',
   s_triangle: '<path d="M12 4l9 16H3z"/>',
-  s_cube: '<path d="M4 9h11v11H4zM4 9l5-5h11l-5 5M20 4v11l-5 5"/>', s_cylinder: '<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6"/>', s_cone: '<path d="M5 18L12 3l7 15"/><path d="M5 18c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>',
-  s_sphere: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12c0 1.7 3.8 3 8.5 3s8.5-1.3 8.5-3"/>', s_pyramid: '<path d="M11 3L3 20h12zM11 3l10 12-6 5"/>', s_prism: '<path d="M3 20h11L8.5 10zM8.5 10l6-5 6 10-6.5 5M14.5 5"/>',
   s_diamond: '<path d="M12 3l9 9-9 9-9-9z"/>',
   s_axes: '<path d="M5 3v16h16M3 5l2-2 2 2M19 17l2 2-2 2"/>',
 };
@@ -160,8 +158,8 @@ const DEFAULT_TKEYS = [{ combo: 'KeyP', action: 'pen' }, { combo: 'KeyE', action
   { combo: 'Cmd+KeyZ', action: 'undo' }, { combo: 'Space', action: 'panHold' }, { combo: 'ArrowRight', action: 'nextPage' }, { combo: 'KeyF', action: 'focus' }];
 const LASER_COLORS = ['#ff2d2d', '#22e06b', '#2d8cff', '#ffd400', '#ff3df2', '#ffffff'];
 const SIZES = { wide: [1600, 900, '16:9'], tablet: [1600, 1000, '16:10'], std: [1600, 1200, '4:3'], a4: [1240, 1754, 'A4'], square: [1400, 1400, 'Square'] };
-const SHAPES = ['line', 'arrow', 'darrow', 'rect', 'ellipse', 'triangle', 'diamond', 'axes', 'tick', 'cross', 'star', 'cube', 'cylinder', 'cone', 'sphere', 'pyramid', 'prism'];
-const SHAPE_NAMES = { line: 'Line', arrow: 'Arrow', darrow: 'Double arrow', rect: 'Rectangle', ellipse: 'Ellipse', triangle: 'Triangle', diamond: 'Diamond', axes: 'Axes', tick: 'Tick stamp', cross: 'Cross stamp', star: 'Star stamp', cube: 'Box / cuboid', cylinder: 'Cylinder', cone: 'Cone', sphere: 'Sphere', pyramid: 'Pyramid', prism: 'Prism' };
+const SHAPES = ['line', 'arrow', 'darrow', 'rect', 'ellipse', 'triangle', 'diamond', 'axes', 'tick', 'cross', 'star'];
+const SHAPE_NAMES = { line: 'Line', arrow: 'Arrow', darrow: 'Double arrow', rect: 'Rectangle', ellipse: 'Ellipse', triangle: 'Triangle', diamond: 'Diamond', axes: 'Axes', tick: 'Tick stamp', cross: 'Cross stamp', star: 'Star stamp' };
 
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('inkboard.' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
@@ -233,53 +231,6 @@ function arrowOps(ops, st, x1, y1, x2, y2, both) {
   ops.push({ d: head(x2, y2, ux, uy), ...hs });
   if (both) ops.push({ d: head(x1, y1, -ux, -uy), ...hs });
 }
-/* ---- 3D solids: cuboid, cylinder, cone, sphere, pyramid, prism. Faces are shaded when filled; hidden edges are dashed; boxes and cylinders can be open at the top ---- */
-const SOLIDS = /^(cube|cylinder|cone|sphere|pyramid|prism)$/;
-const shade = (hex, k) => { if (typeof hex !== 'string' || hex[0] !== '#' || hex === '#fffffe') return hex; const f = v => Math.round(k < 1 ? v * k : v + (255 - v) * (k - 1)).toString(16).padStart(2, '0'), [r, g, b] = hexToRgb(hex); return '#' + f(r) + f(g) + f(b); };
-function solidOps(ops, s, st, L, R, T, B) {
-  const W = R - L, H = B - T, cx = (L + R) / 2, open = !!s.o3, n = v => r2(v);
-  const P = (...q) => q.map((p, i) => (i ? 'L' : 'M') + n(p[0]) + ' ' + n(p[1])).join(''), Z = (...q) => P(...q) + 'Z';
-  const fc = s.fill ? (s.fc || s.color) : null, fa = (s.fo ?? 0.22) * (s.opacity ?? 1), lines = !(s.ns && fc);
-  const face = (d, k) => { if (fc) ops.push({ d, fill: shade(fc, k), fillAlpha: fa }); };
-  const hid = d => { if (lines) ops.push({ d, stroke: st.stroke, width: Math.max(st.width * 0.7, 0.4), alpha: st.alpha * 0.6, dash: [st.width * 2.4, st.width * 2.2] }); };
-  const vis = d => { if (lines) ops.push({ d, ...st, dash: null }); };
-  // half an ellipse as curves, from the left end to the right end (rev: right to left); dn: the lower half
-  const arc = (ex, ey, rx, ry, dn, rev) => { const k = 0.5523, q = dn ? 1 : -1, a = rev ? -1 : 1; return `C${n(ex - a * rx)} ${n(ey + q * k * ry)} ${n(ex - a * k * rx)} ${n(ey + q * ry)} ${n(ex)} ${n(ey + q * ry)}C${n(ex + a * k * rx)} ${n(ey + q * ry)} ${n(ex + a * rx)} ${n(ey + q * k * ry)} ${n(ex + a * rx)} ${n(ey)}`; };
-  switch (s.kind) {
-    case 'cube': {
-      const d = Math.min(W, H) * 0.28, A = [L, T + d], Bq = [R - d, T + d], C = [R - d, B], D = [L, B], A2 = [L + d, T], B2 = [R, T], C2 = [R, B - d], D2 = [L + d, B - d];
-      hid(P(A2, D2, C2) + P(D2, D));
-      face(Z(A, A2, B2, Bq), open ? 0.6 : 1.35); face(Z(A, Bq, C, D), 1); face(Z(Bq, B2, C2, C), 0.82);
-      vis(Z(A, Bq, C, D)); vis(P(A, A2, B2, Bq)); vis(P(B2, C2, C)); if (open) vis(P(A2, [L + d, T + d]));
-      break; }
-    case 'cylinder': {
-      const rx = W / 2, ry = Math.min(H * 0.16, W * 0.3), t = T + ry, b = B - ry;
-      hid(`M${n(L)} ${n(b)}` + arc(cx, b, rx, ry, false));
-      face(`M${n(L)} ${n(t)}L${n(L)} ${n(b)}` + arc(cx, b, rx, ry, true) + `L${n(R)} ${n(t)}` + arc(cx, t, rx, ry, true, true) + 'Z', 1);
-      face(ellipsePath(cx, t, rx, ry), open ? 0.6 : 1.35);
-      vis(ellipsePath(cx, t, rx, ry)); vis(`M${n(L)} ${n(t)}L${n(L)} ${n(b)}` + arc(cx, b, rx, ry, true) + `L${n(R)} ${n(t)}`);
-      break; }
-    case 'cone': {
-      const rx = W / 2, ry = Math.min(H * 0.14, W * 0.3), b = B - ry;
-      hid(`M${n(L)} ${n(b)}` + arc(cx, b, rx, ry, false));
-      face(`M${n(cx)} ${n(T)}L${n(L)} ${n(b)}` + arc(cx, b, rx, ry, true) + 'Z', 1);
-      vis(`M${n(cx)} ${n(T)}L${n(L)} ${n(b)}` + arc(cx, b, rx, ry, true) + 'Z');
-      break; }
-    case 'sphere': {
-      const rx = W / 2, ry = H / 2, cy = (T + B) / 2, ey = ry * 0.3;
-      hid(`M${n(L)} ${n(cy)}` + arc(cx, cy, rx, ey, false)); face(ellipsePath(cx, cy, rx, ry), 1);
-      vis(ellipsePath(cx, cy, rx, ry)); if (lines) ops.push({ d: `M${n(L)} ${n(cy)}` + arc(cx, cy, rx, ey, true), ...st, dash: null, width: Math.max(st.width * 0.7, 0.4) });
-      break; }
-    case 'pyramid': {
-      const d = Math.min(W, H) * 0.24, F1 = [L, B], F2 = [R - d, B], B2 = [R, B - d], B1 = [L + d, B - d], K = [cx, T];
-      hid(P(F1, B1, B2) + P(B1, K)); face(Z(K, F1, F2), 1); face(Z(K, F2, B2), 0.82); vis(Z(K, F1, F2)); vis(P(K, B2, F2));
-      break; }
-    case 'prism': {
-      const d = Math.min(W, H) * 0.26, F1 = [L, B], F2 = [R - d, B], Kf = [(L + R - d) / 2, T + d], B1 = [L + d, B - d], B2 = [R, B - d], Kb = [(L + R - d) / 2 + d, T];
-      hid(P(F1, B1, B2) + P(B1, Kb)); face(Z(F1, F2, Kf), 1); face(Z(F2, B2, Kb, Kf), 0.82); vis(Z(F1, F2, Kf)); vis(P(Kf, Kb, B2, F2));
-      break; }
-  }
-}
 function shapeOps(s) {
   if (s.cover) {   // cover box: solid, in the page colour; tapped open it shows only a faint dashed outline
     const L = Math.min(s.x1, s.x2), R = Math.max(s.x1, s.x2), T = Math.min(s.y1, s.y2), B = Math.max(s.y1, s.y2), d = `M${r2(L)} ${r2(T)}H${r2(R)}V${r2(B)}H${r2(L)}Z`;
@@ -302,7 +253,6 @@ function shapeOps(s) {
     case 'tick': ops.push({ d: `M${r2(L + (R - L) * 0.08)} ${r2(T + (B - T) * 0.55)}L${r2(L + (R - L) * 0.38)} ${r2(B - (B - T) * 0.1)}L${r2(R - (R - L) * 0.06)} ${r2(T + (B - T) * 0.08)}`, ...st, dash: null }); break;
     case 'cross': { const ix = (R - L) * 0.12, iy = (B - T) * 0.12; ops.push({ d: `M${r2(L + ix)} ${r2(T + iy)}L${r2(R - ix)} ${r2(B - iy)}M${r2(R - ix)} ${r2(T + iy)}L${r2(L + ix)} ${r2(B - iy)}`, ...st, dash: null }); break; }
     case 'star': { const cx = (L + R) / 2, cy = (T + B) / 2, rx = (R - L) / 2, ry = (B - T) / 2; let d = ''; for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, k = i % 2 ? 0.42 : 1; d += (i ? 'L' : 'M') + r2(cx + Math.cos(a) * rx * k) + ' ' + r2(cy + Math.sin(a) * ry * k); } ops.push({ d: d + 'Z', ...st, ...fx }); break; }
-    default: if (SOLIDS.test(kind)) solidOps(ops, s, st, L, R, T, B);
   }
   return ops;
 }
@@ -371,7 +321,7 @@ function textLayout(it) {
     });
   }
   lines.push(cur);
-  L = { lines, w: it.bw || Math.max(4, ...lines.map(l => l.w)), h: lines.length * fs * (it.lh || 1.25), gen: FONTGEN }; layCache.set(it, L); return L;
+  L = { lines, w: it.bw || Math.max(4, ...lines.map(l => l.w)), h: lines.length * fs * 1.25, gen: FONTGEN }; layCache.set(it, L); return L;
 }
 // text style: font family, bold, italic, underline, alignment (stored on the item only when set)
 const FONTS = { sans: ['Sans', FONT], outfit: ['Outfit', '"Outfit", ' + FONT], serif: ['Serif', '"Lora", Georgia, "Times New Roman", serif'], mono: ['Mono', '"JetBrains Mono", Menlo, Consolas, monospace'], hand: ['Handwriting', '"Caveat", "Bradley Hand", cursive'] };   // Lora, JetBrains Mono and Caveat are bundled (vendor/fonts): the same look on every device
@@ -408,7 +358,7 @@ function drawItemRaw(ctx, it) {
   if (it.t === 'text') {
     const L = textLayout(it), fs = it.fs; ctx.textBaseline = 'top';
     L.lines.forEach((ln, i) => {
-      const y0 = it.y + i * fs * (it.lh || 1.25) + fs * 0.1, ox = it.x + (it.al === 'c' ? (L.w - ln.w) / 2 : it.al === 'r' ? L.w - ln.w : 0);
+      const y0 = it.y + i * fs * 1.25 + fs * 0.1, ox = it.x + (it.al === 'c' ? (L.w - ln.w) / 2 : it.al === 'r' ? L.w - ln.w : 0);
       for (const f of ln.frags) {
         ctx.font = f.font; ctx.fillStyle = fixC(f.st.color);
         ctx.fillText(f.text, ox + f.x, y0 + (f.st.v === 'sup' ? -fs * 0.12 : f.st.v === 'sub' ? fs * 0.45 : 0));
@@ -455,7 +405,7 @@ function itemPolys(it) {
       case 'triangle': P = [[[(x1 + x2) / 2, y1], [x2, y2], [x1, y2], [(x1 + x2) / 2, y1]]]; break;
       case 'diamond': P = [[[cx, T], [R, cy], [cx, B], [L, cy], [cx, T]]]; break;
       case 'axes': P = [[[L, T], [L, B], [R, B]]]; break;
-      case 'tick': case 'cross': case 'star': case 'cube': case 'cylinder': case 'cone': case 'sphere': case 'pyramid': case 'prism': P = [[[L, T], [R, T], [R, B], [L, B], [L, T]]]; break;
+      case 'tick': case 'cross': case 'star': P = [[[L, T], [R, T], [R, B], [L, B], [L, T]]]; break;
       default: P = [[[x1, y1], [x2, y2]]];
     }
   } else if (it.t === 'sym' && it.rot) P = [symCorners(it)];
@@ -733,7 +683,7 @@ function drawLive() {
   const ctx = X.live; clearCtx(ctx); setView(ctx);
   const sc = S.view.scale;
   drawGuide(ctx, sc);
-  drawTextSel(ctx); drawLift(ctx);
+  drawTextSel(ctx);
   if (drag?.mode === 'ink') drawLiveInk(ctx, drag.item, drag.pred);
   if (drag?.mode === 'shape') drawOps(ctx, computeOps(drag.s));
   if (drag?.mode === 'sym') { if (drag.s.w > 2) drawOps(ctx, symOps(drag.s)); }
@@ -960,7 +910,7 @@ stage.addEventListener('pointerdown', e => {
     drag = { mode: 'shape', follow: true, s: { t: 'shape', kind: 'rect', cover: true, x1: P.x, y1: P.y, x2: P.x, y2: P.y, color: pc, size: 1, opacity: 1 } };
     if (S.sel.size) { S.sel.clear(); updateSelBar(); }
   } else if (tool === 'shape') {
-    drag = { mode: 'shape', follow: true, s: { t: 'shape', kind: S.shape.kind, x1: P.x, y1: P.y, x2: P.x, y2: P.y, color: S.shape.color, size: r2(S.shape.size * penK()), opacity: 1, dash: S.shape.dash, fill: S.shape.fill, fo: S.shape.fo ?? 1, fc: S.shape.fill ? fillColorFor(page) : undefined, ns: S.shape.fill && S.shape.ns ? 1 : undefined, o3: S.shape.o3 && /cube|cylinder/.test(S.shape.kind) ? 1 : undefined } };
+    drag = { mode: 'shape', follow: true, s: { t: 'shape', kind: S.shape.kind, x1: P.x, y1: P.y, x2: P.x, y2: P.y, color: S.shape.color, size: r2(S.shape.size * penK()), opacity: 1, dash: S.shape.dash, fill: S.shape.fill, fo: S.shape.fo ?? 1, fc: S.shape.fill ? fillColorFor(page) : undefined, ns: S.shape.fill && S.shape.ns ? 1 : undefined } };
     if (S.sel.size) { S.sel.clear(); updateSelBar(); }
   } else if (tool === 'eraser') {
     drag = { mode: 'erase', before: page.items, last: P };
@@ -1046,7 +996,6 @@ stage.addEventListener('pointermove', e => {
       g.a = deg * Math.PI / 180; break;
     }
     case 'tsel': textMove(P); break;
-    case 'lift': drag.x1 = P.x; drag.y1 = P.y; invalidate('live'); break;
     case 'lasso': if (drag.rect) { const [ax, ay] = drag.a; drag.pts = [[ax, ay], [P.x, ay], [P.x, P.y], [ax, P.y]]; } else drag.pts.push([P.x, P.y]); break;
     case 'rotate': {
       let deg = (Math.atan2(P.y - drag.cy, P.x - drag.cx) - drag.a0) * 180 / Math.PI;
@@ -1079,7 +1028,6 @@ const endDrag = e => {
   switch (d.mode) {
     case 'pan': if (e && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 4) { const r = stage.getBoundingClientRect(), x = (e.clientX - r.left - S.view.x) / S.view.scale, y = (e.clientY - r.top - S.view.y) / S.view.scale; toggleCoverAt(page, x, y); } break;
     case 'tsel': textUp(); break;
-    case 'lift': liftUp(d); break;
     case 'ink': {
       clearTimeout(d.holdT);
       const it = { ...d.item, id: uid() };
@@ -1391,7 +1339,7 @@ function positionTextEditor() {
   DARK = isDarkPage(curPage()); const col = fixC(t.color); t.raw.set(hexOf(col), t.color);
   Object.assign(ta.style, { left: v.x + t.x * v.scale + 'px', top: v.y + t.y * v.scale + 'px', fontSize: t.fs * v.scale + 'px', color: col, fontFamily: (FONTS[st.font] || FONTS.sans)[1],
     fontWeight: st.b ? 700 : 400, fontStyle: st.i ? 'italic' : 'normal', textDecoration: st.u ? 'underline' : 'none', textAlign: st.al === 'c' ? 'center' : st.al === 'r' ? 'right' : 'left',
-    whiteSpace: t.bw ? 'pre-wrap' : 'pre', width: t.bw ? t.bw * v.scale + 'px' : 'auto', lineHeight: String(t.existing?.lh || 1.25) });
+    whiteSpace: t.bw ? 'pre-wrap' : 'pre', width: t.bw ? t.bw * v.scale + 'px' : 'auto' });
   Object.assign(t.hd.style, { left: ta.offsetLeft + ta.offsetWidth - 3 + 'px', top: ta.offsetTop + 'px', height: ta.offsetHeight + 'px' });
 }
 function finishText() {
@@ -1402,7 +1350,7 @@ function finishText() {
   let items = t.existing ? before.filter(i => i.id !== t.existing.id) : before.slice(), it = null;
   if (spans.some(s => s.t.trim())) {
     it = { id: t.existing?.id || uid(), t: 'text', x: t.x, y: t.y, text: '', color: t.color, fs: t.fs };
-    if (t.st.al) it.al = t.st.al; if (t.bw) it.bw = r2(t.bw); if (t.existing?.rot) it.rot = t.existing.rot; if (t.existing?.lh) it.lh = t.existing.lh;
+    if (t.st.al) it.al = t.st.al; if (t.bw) it.bw = r2(t.bw); if (t.existing?.rot) it.rot = t.existing.rot;
     spansToItem(it, spans, t.color); const L = textLayout(it); it.w = L.w; it.h = L.h;
     if (t.existing) items.splice(before.findIndex(i => i.id === t.existing.id), 0, it); else items.push(it);
   }
@@ -2017,7 +1965,7 @@ function setTool(t) { queueMicrotask(renderTextBar);
   if (PHONE && t !== 'hand' && t !== 'laser') return;   // the phone is for viewing
   if (t !== S.tool) haptic('tick');
   if (S.editingText) finishText();
-  if (t === 'textsel' && S.tool !== 'textsel') { const p = curPage(); toast(p && (p.kind === 'pdf' || p.ocr) ? 'Drag across text or tap a word to copy, highlight or replace it · tap a picture, or drag a box round a figure, to move and resize it' : 'Select text works on PDF pages. This page has none: use the Text tool (T) to edit typed text', 3200); }
+  if (t === 'textsel' && S.tool !== 'textsel') { const p = curPage(); toast(p && (p.kind === 'pdf' || p.ocr) ? 'Drag across the text to select it, or tap a word · then copy, highlight or underline' : 'Select text works on PDF pages. This page has none: use the Text tool (T) to edit typed text', 3200); }
   S.tool = t; if (t === 'textsel') loadChars(curPage()); else if (TS) { TS = null; hideTextBar(); invalidate('live'); }
   if (t !== 'select' && S.sel.size) { S.sel.clear(); updateSelBar(); }
   renderDock(); invalidate('live');
@@ -2180,7 +2128,7 @@ function openToolPopover(tool, anchor) {
     openPopover(anchor, `<div class="penpop">${ppHead('Shapes & arrows', S.shape.color)}
       <div class="shapegrid">${SHAPES.map(k => `<button data-k="${k}" class="${S.shape.kind === k ? 'on' : ''}" title="${SHAPE_NAMES[k]}">${icon('s_' + k)}</button>`).join('')}</div>
       ${ppSlider('w', 'Line width', 1, 24, 0.5, S.shape.size, S.shape.size)}
-      <div class="pp-chips"><label class="pp-chip"><input type="checkbox" data-k="dash" ${S.shape.dash ? 'checked' : ''}><span>┄ Dashed</span></label><label class="pp-chip"><input type="checkbox" data-k="fill" ${S.shape.fill ? 'checked' : ''}><span>■ Filled</span></label><label class="pp-chip" title="Boxes and cylinders without a lid: you see inside"><input type="checkbox" data-k="o3" ${S.shape.o3 ? 'checked' : ''}><span>Open top</span></label></div>
+      <div class="pp-chips"><label class="pp-chip"><input type="checkbox" data-k="dash" ${S.shape.dash ? 'checked' : ''}><span>┄ Dashed</span></label><label class="pp-chip"><input type="checkbox" data-k="fill" ${S.shape.fill ? 'checked' : ''}><span>■ Filled</span></label></div>
       <div data-forow ${S.shape.fill ? '' : 'hidden'}>${fillCtlHTML()}</div>
       <div class="pp-sec">Colour</div>
       ${paletteHTML(S.shape.color)}
@@ -2189,7 +2137,6 @@ function openToolPopover(tool, anchor) {
       el.querySelectorAll('[data-k]').forEach(b => { if (b.tagName === 'BUTTON') b.onclick = () => { S.shape.kind = b.dataset.k; el.querySelectorAll('.shapegrid [data-k]').forEach(x => x.classList.toggle('on', x === b)); back(); }; });
       el.querySelector('[data-k=w]').oninput = e => { S.shape.size = +e.target.value; el.querySelector('[data-v=w]').textContent = e.target.value; back(); };
       el.querySelector('[data-k=dash]').onchange = e => { S.shape.dash = e.target.checked; savePrefs(); };
-      el.querySelector('[data-k=o3]').onchange = e => { S.shape.o3 = e.target.checked; savePrefs(); const pg = curPage(), bf = pg.items, ok = i => S.sel.has(i.id) && i.t === 'shape' && /cube|cylinder/.test(i.kind); if (bf.some(ok)) { pg.items = bf.map(i => { if (!ok(i)) return i; const c = { ...i }; if (S.shape.o3) c.o3 = 1; else delete c.o3; return c; }); commit(pg, bf); invalidate('ink'); } };
       el.querySelector('[data-k=fill]').onchange = e => { S.shape.fill = e.target.checked; el.querySelector('[data-forow]').hidden = !S.shape.fill; savePrefs(); };
       wireFillCtl(el.querySelector('[data-forow]'), () => renderDock());
       el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { S.shape.color = b.dataset.c; el.querySelectorAll('.palette .sw').forEach(x => x.classList.toggle('on', x === b)); back(); });
@@ -2502,7 +2449,7 @@ async function exportPdf(onlyAnnotated, range) {
               const fnt = nm === 'Helvetica' ? font : (tfonts[nm] ||= await out.embedFont(StandardFonts[nm])), k = f.st.v ? 0.62 : 1, t = pdfSafe(f.text); let w = 0; try { w = fnt.widthOfTextAtSize(t, fz * k); } catch {}
               parts.push({ f, fnt, t, w, k });
             }
-            const tot = parts.reduce((a, q) => a + q.w, 0), Y = oy - (it.y + i * it.fs * (it.lh || 1.25) + it.fs * 0.92) * s; let X = ox + it.x * s + (it.al === 'c' ? (L.w * s - tot) / 2 : it.al === 'r' ? L.w * s - tot : 0);
+            const tot = parts.reduce((a, q) => a + q.w, 0), Y = oy - (it.y + i * it.fs * 1.25 + it.fs * 0.92) * s; let X = ox + it.x * s + (it.al === 'c' ? (L.w * s - tot) / 2 : it.al === 'r' ? L.w * s - tot : 0);
             for (const q of parts) {
               const color = col(fixC(q.f.st.color)), dy = q.f.st.v === 'sup' ? fz * 0.36 : q.f.st.v === 'sub' ? -fz * 0.14 : 0;
               try { pg.drawText(q.t, { x: X, y: Y + dy, size: fz * q.k, font: q.fnt, color }); if (q.f.st.u && q.w) pg.drawLine({ start: { x: X, y: Y - fz * 0.12 }, end: { x: X + q.w, y: Y - fz * 0.12 }, thickness: Math.max(0.5, fz * 0.06), color }); } catch (e) { console.warn('text', e); }
@@ -4253,7 +4200,7 @@ function pageRuns(p) {
         const t = pdfjsLib.Util.transform(vp.transform, it.transform), fh = Math.hypot(t[2], t[3]) || 10, ang = Math.atan2(t[1], t[0]);
         if (Math.abs(ang) > 0.2) continue;                                   // skip rotated text
         const w = (it.width || it.str.length * fh * 0.5) * (Math.hypot(t[0], t[1]) / (Math.hypot(it.transform[0], it.transform[1]) || 1));
-        runs.push({ s: it.str, x: t[4] * sx, y: (t[5] - fh * 0.88) * sy, w: w * sx, h: fh * 1.12 * sy, eol: !!it.hasEOL, f: tc.styles?.[it.fontName]?.fontFamily || 'sans-serif' });
+        runs.push({ s: it.str, x: t[4] * sx, y: (t[5] - fh * 0.88) * sy, w: w * sx, h: fh * 1.12 * sy, eol: !!it.hasEOL });
       }
       if (!runs.length && p.ocr) return p.ocr;
       return runs;
@@ -4272,7 +4219,7 @@ async function pageChars(p) {
     L.runs.sort((a, b) => a.x - b.x);
     L.runs.forEach((r, ri) => {
       if (ri) { const prev = L.runs[ri - 1]; if (r.x - (prev.x + prev.w) > r.h * 0.15 && !/\s$/.test(prev.s) && !/^\s/.test(r.s)) chars.push({ c: ' ', x: prev.x + prev.w, y: L.y, w: Math.max(0, r.x - prev.x - prev.w), h: L.h, li }); }
-      const n = r.s.length; for (let i = 0; i < n; i++) chars.push({ c: r.s[i], x: r.x + r.w * i / n, y: L.y, w: r.w / n, h: L.h, li, f: r.f, o: !r.f });
+      const n = r.s.length; for (let i = 0; i < n; i++) chars.push({ c: r.s[i], x: r.x + r.w * i / n, y: L.y, w: r.w / n, h: L.h, li });
     });
     if (li < lines.length - 1) chars.push({ c: '\n', x: 0, y: L.y, w: 0, h: L.h, li, nl: true });
   });
@@ -4296,17 +4243,10 @@ function nearestChar(chars, P) {
   return best;
 }
 const charsSync = new Map(), charsKey = p => p.id + '@' + pdfRot(p) + (p.ocr ? ':o' + p.ocr.length : '');
-async function loadChars(p) { if (p?.kind === 'pdf') loadImgBoxes(p); if (!p || (p.kind !== 'pdf' && !p.ocr)) return []; const k = charsKey(p); if (charsSync.has(k)) return charsSync.get(k); const c = await pageChars(p); charsSync.set(k, c); return c; }
+async function loadChars(p) { if (!p || (p.kind !== 'pdf' && !p.ocr)) return []; const k = charsKey(p); if (charsSync.has(k)) return charsSync.get(k); const c = await pageChars(p); charsSync.set(k, c); return c; }
 function textDown(P, e) {
   const p = curPage(); hideTextBar();
   const chars = charsSync.get(charsKey(p));
-  if (p.kind === 'pdf') {
-    const onText = (chars || []).some(c => !c.nl && P.x >= c.x - c.h * 0.3 && P.x <= c.x + c.w + c.h * 0.3 && P.y >= c.y - c.h * 0.2 && P.y <= c.y + c.h * 1.2);
-    const near = onText || (chars || []).some(c => !c.nl && P.y >= c.y - c.h * 0.8 && P.y <= c.y + c.h * 1.8 && P.x >= c.x - c.h * 3 && P.x <= c.x + c.w + c.h * 3);
-    const box = onText ? null : imgBoxAt(p, P);
-    if (box) { TS = null; invalidate('live'); liftRegion(p, box); return; }   // a picture in the PDF: it becomes movable
-    if (!near && chars) { TS = null; drag = { mode: 'lift', x0: P.x, y0: P.y }; invalidate('live'); return; }   // away from the text: drag a box round a figure
-  }
   if (!chars) { TS = null; toast('Reading the text on this page…', 900); loadChars(p).then(c => { if (!c.length) offerOCR(p); }); return; }
   if (!chars.length) { TS = null; offerOCR(p); return; }
   const i = nearestChar(chars, P); if (i < 0) return;
@@ -4346,113 +4286,35 @@ function showTextBar() {
   $tbar.querySelectorAll('[data-a]').forEach(b => b.onclick = () => textAction(b.dataset.a));
 }
 function hlColor() { const h = S.presets.find(p => p.kind === 'highlighter'); return h?.color || '#ffe14d'; }
-async function textAction(a) {
+function textAction(a) {
   if (!TS) return;
-  const p = curPage(), sel = TS, rects = charRects(TS.chars, TS.a, TS.b), txt = selectedText();
+  const p = curPage(), rects = charRects(TS.chars, TS.a, TS.b), txt = selectedText();
   if (a === 'copy') { navigator.clipboard?.writeText(txt).then(() => toast('Copied text', 1000), () => toast('Could not copy', 1500)); return; }
   if (a === 'find') { hideTextBar(); openFind(txt.split('\n')[0].slice(0, 60)); return; }
-  if (!rects.length) return;
-  const add = [], pen = activePreset()?.kind === 'pen' ? activePreset().color : '#e5302f';
-  const X0 = Math.min(...rects.map(r => r.x0)), X1 = Math.max(...rects.map(r => r.x1)), Y0 = Math.min(...rects.map(r => r.y0)), Y1 = Math.max(...rects.map(r => r.y1));
-  const cols = a === 'wo' || a === 'rp' ? await pdfColors(p, { x: X0, y: Y0, w: X1 - X0, h: Y1 - Y0 }) : null;   // cover in the page's own colour, write in the text's own colour
-  if (cols && (TS !== sel || curPage() !== p)) return;
+  const before = p.items, add = [];
+  const pen = activePreset()?.kind === 'pen' ? activePreset().color : '#e5302f';
   for (const r of rects) {
     const h = r.y1 - r.y0, mid = (r.y0 + r.y1) / 2;
     if (a === 'hl') add.push({ id: uid(), t: 'ink', hl: true, color: hlColor(), size: r2(h * 0.95), opacity: 0.55, style: 'marker', sim: false, mark: 'hl', pts: [[r2(r.x0 + h * 0.3), r2(mid), 0.5], [r2(r.x1 - h * 0.3), r2(mid), 0.5]] });
     if (a === 'ul') add.push({ id: uid(), t: 'ink', color: pen, size: r2(Math.max(0.8, h * 0.07)), opacity: 1, style: 'marker', sim: false, mark: 'ul', pts: [[r2(r.x0), r2(r.y1 - h * 0.06), 0.5], [r2(r.x1), r2(r.y1 - h * 0.06), 0.5]] });
     if (a === 'st') add.push({ id: uid(), t: 'ink', color: pen, size: r2(Math.max(0.8, h * 0.07)), opacity: 1, style: 'marker', sim: false, mark: 'st', pts: [[r2(r.x0), r2(mid + h * 0.04), 0.5], [r2(r.x1), r2(mid + h * 0.04), 0.5]] });
-    if (cols) add.push({ id: uid(), t: 'shape', kind: 'rect', x1: r2(r.x0 - 1), y1: r2(r.y0 - h * 0.04), x2: r2(r.x1 + 1), y2: r2(r.y1 + h * 0.04), color: cols.bg, size: 0.5, opacity: 1, fill: true, fo: 1 });
-  }
-  const before = p.items;
-  if (a === 'rp') {
-    // the new text starts as the old text, in a matching typeface, size and colour, and is edited right on the page; several lines become one paragraph that re-wraps
-    const r = rects[0], m = matchText(sel.chars, sel.a, sel.b, r), n = rects.length, fs = m.fs;
-    const it = { id: uid(), t: 'text', x: r2(n > 1 ? X0 : r.x0), y: r2(r.y0 + (r.y1 - r.y0) / 2 - fs * 0.625), text: n > 1 ? txt.replace(/-\n(?=[a-z])/g, '').replace(/\s*\n\s*/g, ' ') : txt, color: cols.ink, fs };
-    if (m.font) it.font = m.font;
-    if (n > 1) { it.bw = r2(X1 - X0 + fs * 0.25); it.lh = r2(clamp((rects[n - 1].y0 - r.y0) / (n - 1) / fs, 1, 2.4)); }
-    const L = textLayout(it); it.w = L.w; it.h = L.h;
-    p.items = [...before, ...add, it]; commit(p, before); TS = null; hideTextBar(); invalidate('ink', 'live');
-    setTool('text'); startText(it.x, it.y, it); setTimeout(() => { if (S.editingText?.existing === it) { S.editingText.ta.focus(); document.execCommand('selectAll'); } }, 60);
-    toast('Type the new text · it matches the size and style of the old', 2600);
-    return;
+    if (a === 'wo' || a === 'rp') add.push({ id: uid(), t: 'shape', kind: 'rect', x1: r2(r.x0 - 1), y1: r2(r.y0), x2: r2(r.x1 + 1), y2: r2(r.y1), color: '#ffffff', size: 0.5, opacity: 1, fill: true, fo: 1 });
   }
   p.items = [...before, ...add]; commit(p, before); invalidate('ink');
+  if (a === 'rp') {
+    const r = rects[0], fs = r2((r.y1 - r.y0) * 0.78);
+    TS = null; hideTextBar(); invalidate('live');
+    card.innerHTML = `<h2>Replace text</h2><div class="sub">Type the new text. It goes where the old text was.</div><textarea data-t rows="3">${esc(txt)}</textarea><div class="btnrow"><button class="pbtn primary" data-ok>Place text</button><button class="pbtn" data-x>Cancel</button></div>`;
+    modal.hidden = false; const ta = card.querySelector('[data-t]'); ta.focus(); ta.select(); ta.onkeydown = e => e.stopPropagation();
+    card.querySelector('[data-x]').onclick = closeModal;
+    card.querySelector('[data-ok]').onclick = () => {
+      const text = ta.value; closeModal(); if (!text.trim()) return;
+      const m = measureText(text, fs), b2 = p.items; p.items = [...b2, { id: uid(), t: 'text', x: r.x0, y: r.y0 + (r.y1 - r.y0 - m.h / Math.max(1, text.split('\n').length)) / 2, text, color: '#111111', fs, w: m.w, h: m.h }]; commit(p, b2); invalidate('ink');
+    };
+    return;
+  }
   TS = null; hideTextBar(); invalidate('live');
-  toast({ hl: 'Highlighted', ul: 'Underlined', st: 'Struck through', wo: 'Covered in the page colour' }[a], 900);
-}
-
-/* ---- PDF editing helpers: colours of the page under some text, pictures inside the PDF, and lifting a picture or any area off the page so it can be moved and resized ---- */
-const hx2 = v => Math.round(v).toString(16).padStart(2, '0');
-// background and ink colour inside a box of a rendered page canvas (box in page units, sc = canvas scale)
-function sampleColors(cv, b, sc) {
-  try {
-    const x = Math.max(0, Math.floor(b.x * sc) - 2), y = Math.max(0, Math.floor(b.y * sc) - 2), w = Math.min(cv.width - x, Math.ceil(b.w * sc) + 4), h = Math.min(cv.height - y, Math.ceil(b.h * sc) + 4);
-    if (w < 2 || h < 2) return { bg: '#ffffff', ink: '#111111' };
-    const d = cv.getContext('2d', { willReadFrequently: true }).getImageData(x, y, w, h).data, ring = [[], [], []];
-    for (let i = 0; i < w; i++) for (const j of [0, h - 1]) { const o = (j * w + i) * 4; ring[0].push(d[o]); ring[1].push(d[o + 1]); ring[2].push(d[o + 2]); }
-    for (let j = 0; j < h; j++) for (const i of [0, w - 1]) { const o = (j * w + i) * 4; ring[0].push(d[o]); ring[1].push(d[o + 1]); ring[2].push(d[o + 2]); }
-    const med = a => a.sort((p, q) => p - q)[a.length >> 1], bg = ring.map(med); let best = 0, ink = null;
-    for (let o = 0; o < d.length; o += 4) { const k = Math.abs(d[o] - bg[0]) + Math.abs(d[o + 1] - bg[1]) + Math.abs(d[o + 2] - bg[2]); if (k > best) { best = k; ink = [d[o], d[o + 1], d[o + 2]]; } }
-    return { bg: '#' + bg.map(hx2).join(''), ink: ink && best > 90 ? '#' + ink.map(hx2).join('') : '#111111' };
-  } catch (e) { return { bg: '#ffffff', ink: '#111111' }; }
-}
-async function pdfColors(p, b) { if (p.kind !== 'pdf') return { bg: '#ffffff', ink: '#111111' }; try { return sampleColors(await renderPdfToCanvas(p, 2), b, 2); } catch { return { bg: '#ffffff', ink: '#111111' }; } }
-// where the pictures of a PDF page are (page units)
-const imgBoxes = new Map();
-function loadImgBoxes(p) {
-  if (!p || p.kind !== 'pdf') return Promise.resolve([]); const k = pdfKey(p) + '@' + pdfRot(p);
-  if (!imgBoxes.has(k)) { const job = (async () => {
-    try {
-      const { pg, vp } = await pdfPageAndViewport(p), ol = await pg.getOperatorList(), O = pdfjsLib.OPS, U = pdfjsLib.Util, st = [], out = [], sx = p.w / vp.width, sy = p.h / vp.height; let m = [1, 0, 0, 1, 0, 0];
-      for (let i = 0; i < ol.fnArray.length; i++) {
-        const fn = ol.fnArray[i], a = ol.argsArray[i];
-        if (fn === O.save) st.push(m); else if (fn === O.restore) m = st.pop() || m; else if (fn === O.transform) m = U.transform(m, a);
-        else if (fn === O.paintFormXObjectBegin) { st.push(m); if (Array.isArray(a?.[0]) || a?.[0]?.length === 6) m = U.transform(m, a[0]); } else if (fn === O.paintFormXObjectEnd) m = st.pop() || m;
-        else if (fn === O.paintImageXObject || fn === O.paintInlineImageXObject || fn === O.paintImageXObjectRepeat) {
-          const t = U.transform(vp.transform, m), xs = [], ys = []; for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { xs.push((t[0] * u + t[2] * v + t[4]) * sx); ys.push((t[1] * u + t[3] * v + t[5]) * sy); }
-          const b = { x: Math.max(0, Math.min(...xs)), y: Math.max(0, Math.min(...ys)) }; b.w = Math.min(p.w, Math.max(...xs)) - b.x; b.h = Math.min(p.h, Math.max(...ys)) - b.y;
-          if (b.w > 10 && b.h > 10 && b.w * b.h < p.w * p.h * 0.7) out.push(b);
-        }
-      }
-      return out;
-    } catch (e) { console.warn('pdf images', e); return []; }
-  })(); job.then(v => { job.v = v; }); imgBoxes.set(k, job); }
-  return imgBoxes.get(k);
-}
-const imgBoxAt = (p, P) => (imgBoxes.get(pdfKey(p) + '@' + pdfRot(p))?.v || []).filter(b => P.x >= b.x && P.x <= b.x + b.w && P.y >= b.y && P.y <= b.y + b.h).sort((a, b) => a.w * a.h - b.w * b.h)[0];
-// cut an area out of the PDF page: it becomes an ordinary image (move, resize, rotate, delete) and the place it came from is covered in the page's own colour
-let lifting = false;
-async function liftRegion(p, b) {
-  if (lifting || p.kind !== 'pdf') return; lifting = true; toast('Lifting it off the page…', 20000);
-  try {
-    b = { x: Math.max(0, b.x), y: Math.max(0, b.y), w: Math.min(b.w, p.w - Math.max(0, b.x)), h: Math.min(b.h, p.h - Math.max(0, b.y)) };
-    const sc = Math.min(clamp(1800 / Math.max(b.w, b.h), 1.5, 4), 5000 / Math.max(p.w, p.h)), cv = await renderPdfToCanvas(p, sc);
-    const c2 = document.createElement('canvas'); c2.width = Math.max(1, Math.round(b.w * sc)); c2.height = Math.max(1, Math.round(b.h * sc)); c2.getContext('2d').drawImage(cv, -Math.round(b.x * sc), -Math.round(b.y * sc));
-    const { bg } = sampleColors(cv, b, sc), c1 = document.createElement('canvas'); c1.width = c1.height = 4; const x1 = c1.getContext('2d'); x1.fillStyle = bg; x1.fillRect(0, 0, 4, 4);
-    const put = async c => { const blob = await new Promise(r => c.toBlob(r, 'image/png')), key = uid(); await DB.put('blobs', blob, key); const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(blob); }); imgCache.set(key, { img: im }); return key; };
-    const kc = await put(c1), ki = await put(c2);
-    const cover = { id: uid(), t: 'img', key: kc, x: r2(b.x - 0.5), y: r2(b.y - 0.5), w: r2(b.w + 1), h: r2(b.h + 1), patch: 1 }, img = { id: uid(), t: 'img', key: ki, x: r2(b.x), y: r2(b.y), w: r2(b.w), h: r2(b.h) };
-    const before = p.items; p.items = [...before, cover, img]; commit(p, before);
-    TS = null; hideTextBar(); setTool('select'); S.sel = new Set([img.id]); invalidate('ink', 'live'); updateSelBar();
-    toast('It is now a picture: drag, resize, rotate or delete it · Undo puts it back', 3200);
-  } catch (e) { console.error(e); toast('Could not lift that: ' + e.message, 3000); }
-  lifting = false;
-}
-function drawLift(ctx) {
-  if (drag?.mode !== 'lift' || drag.x1 == null) return; const v = S.view;
-  ctx.save(); ctx.strokeStyle = '#8576e6'; ctx.fillStyle = 'rgba(133,118,230,.12)'; ctx.lineWidth = 1.5 / v.scale; ctx.setLineDash([6 / v.scale, 4 / v.scale]);
-  const x = Math.min(drag.x0, drag.x1), y = Math.min(drag.y0, drag.y1), w = Math.abs(drag.x1 - drag.x0), h = Math.abs(drag.y1 - drag.y0); ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h); ctx.restore();
-}
-function liftUp(d) { const p = curPage(), w = Math.abs((d.x1 ?? d.x0) - d.x0), h = Math.abs((d.y1 ?? d.y0) - d.y0); invalidate('live'); if (w > 8 && h > 8) liftRegion(p, { x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), w, h }); }
-// the typeface and size that make new text match the text it replaces
-function matchText(chars, a, b, r) {
-  const li = chars[a].li; let s = '', f = ''; for (let i = a; i <= b && chars[i].li === li; i++) { if (!chars[i].nl) s += chars[i].c; f ||= chars[i].f || ''; }
-  const h = r.y1 - r.y0, W = r.x1 - r.x0, pdf = !!f, nominal = pdf ? h / 1.12 : h * 1.03;   // real PDF text: the exact size; scanned text: from the height of the letters
-  const fit = font => { const m = measureText(s || 'x', 100, { font }).w; return m > 0 ? 100 * W / m : nominal; };
-  let font = /mono|courier/i.test(f) ? 'mono' : /serif/i.test(f) && !/sans/i.test(f) ? 'serif' : f ? '' : null;
-  if (font === null) font = s.trim().length >= 4 && Math.abs(fit('serif') - nominal) + nominal * 0.03 < Math.abs(fit('') - nominal) ? 'serif' : '';   // scanned page: the face whose letter widths agree best
-  const fw = fit(font), fs = !pdf && s.trim().length >= 3 && fw > nominal * 0.7 && fw < nominal * 1.35 ? (fw + nominal) / 2 : nominal;   // scanned: letter height and line width, averaged
-  return { font, fs: r2(fs) };
+  toast({ hl: 'Highlighted', ul: 'Underlined', st: 'Struck through', wo: 'Covered with white' }[a], 900);
 }
 
 /* ---- find (Cmd/Ctrl F) ---- */
