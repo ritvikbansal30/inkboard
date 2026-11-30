@@ -1829,7 +1829,7 @@ dock.addEventListener('click', e => {
   else if (el.dataset.act === 'calc') toggleCalc();
   else if (el.dataset.act === 'qsfill') {
     const wasShape = S.tool === 'shape';
-    if (!wasShape) quickShape(['rect', 'ellipse', 'triangle', 'diamond'].includes(S.qsLast) ? S.qsLast : 'rect');   // nothing chosen yet: a filled rectangle
+    if (!wasShape) { quickShape.keepFill = true; quickShape(['rect', 'ellipse', 'triangle', 'diamond'].includes(S.qsLast) ? S.qsLast : 'rect'); quickShape.keepFill = false; }   // nothing chosen yet: a filled rectangle
     if (S.shape.fill && wasShape) return openFillPopover(dock.querySelector('[data-act=qsfill]'));
     S.shape.fill = true; savePrefs(); renderDock(); toast(wasShape ? 'Shapes: filled · tap again for fill colour & opacity' : 'Filled rectangle · tap again for fill colour & opacity', 1600);
   }
@@ -1980,6 +1980,7 @@ function selectPreset(id) {
 function penColor() { return (S.presets.find(p => p.id === S.lastPen && p.kind === 'pen') || S.presets.find(p => p.kind === 'pen') || {}).color || '#111111'; }
 function quickShape(q) {
   S.qsLast = q; LS.set('qsLast', q);
+  if (!quickShape.keepFill) S.shape.fill = false;   // the plain shape buttons always draw outlines; the fill button is the way to fill
   const [kind, dash] = q === 'darrowd' ? ['arrow', true] : [q, false], pen = S.presets.find(p => p.id === S.lastPen && p.kind === 'pen');
   Object.assign(S.shape, { kind, dash, color: penColor(), size: Math.max(2, (pen?.size || 2) * 1.15) }); savePrefs(); setTool('shape');
 }
