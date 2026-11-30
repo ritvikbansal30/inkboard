@@ -3704,7 +3704,7 @@ function updateCloudUI() {
 const DEV = LS.get('dev', null) || (() => { const d = 'd' + Math.random().toString(36).slice(2, 10); LS.set('dev', d); return d; })();
 let SYNC = LS.get('sync', true);
 const syncable = nb => !!(CLOUD && CS.user && nb && !nb.shared && (SYNC || nb.cloud?.students?.length));
-const untouched = nb => !nb.cloud?.at && nb.pages.length === 1 && !nb.pages[0].items.length && nb.pages[0].kind !== 'pdf';   // empty new boards stay off the cloud until used
+const untouched = nb => !nb.cloud?.students?.length && !nb.cloud?.at && nb.pages.length === 1 && !nb.pages[0].items.length && nb.pages[0].kind !== 'pdf';   // empty new boards stay off the cloud until used
 const pageSig = (nb, p, i) => `${p.v || 0}|${pageVisible(nb, p, i)}|${i}|${p.w}|${p.h}|${JSON.stringify(p.bg || '')}|${p.rot || 0}|${p.ocr?.length || 0}`;
 const metaSigOf = nb => JSON.stringify([nb.name, nb.pages.map(p => p.id), nb.cloud?.students || [], nb.cloud?.roles || {}, nb.cloud?.pages || 'all', nb.cloud?.vis || {}, nb.cloud?.upto || 0, nb.cloud?.auto ?? true, Object.keys(nb.sources || {})]);
 function cloudSoon(now) {
@@ -3963,7 +3963,11 @@ function openShare() {
       if (card.querySelector('[data-upto]')) upto = num('[data-upto]', upto);
       nb.cloud = { ...(nb.cloud || {}), students: list.slice(), roles, pages: mode, vis, upto, auto, metaSig: '' }; markSave(); closeModal();
       toast(list.length ? `Sharing with ${list.length} student${list.length > 1 ? 's' : ''}…` : 'Saved', 1600);
-      await cloudPush(); updateCloudUI(); watchThreads(); watchClassLayers(); if (list.length) toast('Shared · your changes now sync live', 2000);
+      // send it now and say plainly whether it worked (a shared notebook must reach the cloud before students can see it)
+      let ok = true; while (CS.busy) await new Promise(r => setTimeout(r, 200));
+      CS.busy = true; try { await pushNotebook(nb); saveSoon(); } catch (e) { ok = false; console.error(e); toast('Sharing failed: ' + e.message + (/permission/i.test(e.message) ? ' — republish firestore.rules in Firebase' : ''), 7000); } CS.busy = false;
+      updateCloudUI(); watchThreads(); watchClassLayers(); watchOwn(nb);
+      if (ok && list.length) toast(`Shared with ${list.join(', ')}. They sign in with that exact email and it appears under "Shared with me".`, 5000);
     };
     card.querySelector('[data-stop]')?.addEventListener('click', async () => {
       if (!confirm('Stop sharing? Students lose access to this notebook.')) return;
