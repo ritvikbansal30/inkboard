@@ -1087,8 +1087,27 @@ function setShapeEnd(s, x, y, shift) {
   s.x2 = x; s.y2 = y;
 }
 // hold still at the end of a stroke → convert to a clean shape (Drawboard-style)
+function arrowHeadFor(pts) {
+  const page = curPage(), prev = page.items[page.items.length - 1]; if (!prev) return null;
+  let line = null;
+  if (prev.t === 'shape' && prev.kind === 'line') line = prev;
+  else if (prev.t === 'ink' && !prev.hl) { const r = recognize(prev.pts); if (r?.kind === 'line') line = { ...r }; }
+  if (!line) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const size = Math.hypot(x1 - x0, y1 - y0), L = Math.hypot(line.x2 - line.x1, line.y2 - line.y1); if (size > L * 0.7) return null;
+  const near = (ex, ey) => pts.some(([x, y]) => Math.hypot(x - ex, y - ey) < Math.max(size * 0.35, 10 / S.view.scale));
+  const atEnd = near(line.x2, line.y2), atStart = near(line.x1, line.y1); if (!atEnd && !atStart) return null;
+  const ar = atEnd ? { kind: 'arrow', x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2 } : { kind: 'arrow', x1: line.x2, y1: line.y2, x2: line.x1, y2: line.y1 };
+  return { prev, ar };
+}
 function holdSnap() {
   if (!drag || drag.mode !== 'ink' || drag.item.pts.length < 4) return;
+  const head = arrowHeadFor(drag.item.pts);
+  if (head) {   // arrowhead drawn as its own stroke: finish the arrow and drop the V
+    const page = curPage(), before = page.items, p = head.prev;
+    page.items = before.map(o => o === p ? { id: p.id, t: 'shape', ...head.ar, color: p.color, size: p.size, opacity: p.opacity ?? 1, dash: false, fill: false } : o);
+    commit(page, before); drag = null; haptic('snap'); invalidate('ink', 'live'); return;
+  }
   const rec = recognize(drag.item.pts); if (!rec) return;
   const it = drag.item, L = it.pts[it.pts.length - 1];
   drag = { mode: 'shape', follow: rec.kind === 'line', s: { t: 'shape', ...rec, color: it.color, size: it.size, opacity: it.opacity, dash: false, fill: false, hl: it.hl } };
@@ -1133,8 +1152,11 @@ function recognize(pts) {
   }
   let area = 0; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) area += (pts[j][0] + pts[i][0]) * (pts[j][1] - pts[i][1]);
   const ratio = Math.abs(area / 2) / (w * h || 1);
-  if (ratio > 0.86) return sq({ kind: 'rect', x1: x0, y1: y0, x2: x1, y2: y1 });
-  if (ratio > 0.66) return sq({ kind: 'ellipse', x1: x0, y1: y0, x2: x1, y2: y1 });
+  // rectangle or oval? A rectangle's stroke reaches into all four corners of its box; an oval stays well away from them
+  const cornerGap = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([cx, cy]) => Math.min(...pts.map(([x, y]) => Math.hypot(x - cx, y - cy)))).sort((p, q) => q - p);
+  const rectish = cornerGap[1] < diag * 0.12 && cornerGap[0] < diag * 0.2;   // three corners close, the fourth (where the pen starts/ends) a bit looser
+  if (ratio > 0.62 && rectish) return sq({ kind: 'rect', x1: x0, y1: y0, x2: x1, y2: y1 });
+  if (ratio > 0.62) return sq({ kind: 'ellipse', x1: x0, y1: y0, x2: x1, y2: y1 });
   if (ratio > 0.36 && ratio < 0.62) {
     const topBand = pts.filter(p => p[1] < y0 + h * 0.2), botBand = pts.filter(p => p[1] > y1 - h * 0.2);
     const span = arr => arr.length ? Math.max(...arr.map(p => p[0])) - Math.min(...arr.map(p => p[0])) : 0;
