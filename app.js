@@ -3546,7 +3546,7 @@ function openTimer() {
   timerEl.querySelector('[data-t=close]').onclick = () => { timerReset(); timerEl.hidden = true; renderDock(); };
   timerEl.querySelector('.tm-time').onclick = e => openPopover(e.currentTarget, `<h4>Timer</h4>
     <div class="tpresets">${[[30, '30 s'], [60, '1 min'], [120, '2 min'], [180, '3 min'], [300, '5 min'], [600, '10 min'], [900, '15 min'], [1800, '30 min']].map(([s, l]) => `<button class="pbtn" data-s="${s}">${l}</button>`).join('')}</div>
-    <div class="row" style="margin-top:10px"><label>Custom</label><input type="number" min="1" max="180" value="${Math.round(TM.total / 60)}" data-min style="width:70px;height:32px;background:#121418;border:1px solid var(--line);border-radius:8px;padding:0 8px"><span class="val">min</span><button class="pbtn primary" data-go style="flex:none">Start</button></div>
+    <div class="row" style="margin-top:10px"><label>Custom</label><input type="number" min="1" max="180" value="${Math.round(TM.total / 60)}" data-min class="tm-min"><span class="val">min</span><button class="pbtn primary" data-go style="flex:none">Start</button></div>
     <div class="btnrow"><button class="pbtn" data-sw>${icon('timer')}Stopwatch (count up)</button></div>`, el => {
       el.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { closePopover(); timerSet(+b.dataset.s); });
       el.querySelector('[data-go]').onclick = () => { const m = clamp(+el.querySelector('[data-min]').value || 5, 1, 180); closePopover(); timerSet(m * 60); };
