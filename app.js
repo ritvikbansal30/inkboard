@@ -87,6 +87,7 @@ const IC = {
   toc: '<path d="M4 6h2M9 6h11M4 12h2M9 12h11M4 18h2M9 18h11"/>',
   ocr: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 9h8M8 12h8M8 15h5"/>',
   rec: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4" fill="currentColor"/>', stopsq: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>',
+  film: '<rect x="3" y="5" width="13" height="14" rx="2.5"/><path d="M16 10l5-3v10l-5-3"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
   play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>', pause: '<path d="M7 5v14M17 5v14" stroke-width="3"/>',
   eraserp: '<path d="M7 18l-4.3-4.3a2.4 2.4 0 0 1 0-3.4l6.6-6.6a2.4 2.4 0 0 1 3.4 0l5.6 5.6a2.4 2.4 0 0 1 0 3.4L13 18"/><path d="M3 22h2.5M8.5 22H11M14 22h2.5M19.5 22H21"/>',
@@ -3737,8 +3738,7 @@ function recFinish() {
   recCleanup();
   if (!blob.size) return toast('Nothing was recorded', 3000);
   window.__lastRecording = blob;
-  download(blob, name);
-  toast(`Recording saved: ${fmtLong(secs)}, ${(blob.size / 1048576).toFixed(1)} MB (in Downloads)`, 4500);
+  recKeep(blob, name, secs, d.getTime()).then(r => recSavedDialog(r)).catch(e => { console.error(e); download(blob, name); toast('Saved to Downloads', 3000); });
 }
 function recCleanup() {
   cancelAnimationFrame(REC.raf); clearInterval(REC.iv); clearInterval(REC.tick);
@@ -3764,6 +3764,139 @@ function renderRecBar() {
 $('#btnRec').onclick = e => { if (REC.st === 'idle') openRecorder(e.currentTarget); else stopRecording(); };
 window.addEventListener('beforeunload', e => { if (REC.st === 'rec' || REC.st === 'pause') { e.preventDefault(); e.returnValue = ''; } });
 window.__REC = REC;
+
+/* ---- class recordings for students: uploaded to the teacher's own Google Drive (free), listed in the notebook ----
+   nb.recs = [{ f: Drive file id, at, dur, size, t: title }] travels with the notebook's cloud info, so students who can open the notes see them.
+   A recording waits on this device (IndexedDB) until it is uploaded: nothing is lost if the upload fails or the tab closes. */
+const recLocal = () => LS.get('recLocal', []);
+const setRecLocal = l => { LS.set('recLocal', l); updateRecsBtn(); };
+const UP = { k: null, pct: 0 };
+async function recKeep(blob, name, secs, at) {
+  const r = { k: 'rec:' + uid(), nb: S.nb && !S.nb.shared ? S.nb.id : null, t: name.replace(/\.(mp4|webm)$/, ''), name, at, dur: Math.round(secs), size: blob.size, type: blob.type };
+  await DB.put('blobs', blob, r.k); setRecLocal([r, ...recLocal()]); return r;
+}
+async function recDropLocal(k) { setRecLocal(recLocal().filter(x => x.k !== k)); await DB.del('blobs', k).catch(() => {}); }
+const canUploadRecs = () => !!(CLOUD && CS.user && S.nb && !S.nb.shared);
+const recWhen = at => new Date(at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const recMB = b => (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + ' MB';
+function recSavedDialog(r) {
+  const up = canUploadRecs();
+  card.innerHTML = `<h2>Class recorded</h2><div class="sub">${esc(recWhen(r.at))} · ${fmtLong(r.dur)} · ${recMB(r.size)}</div>
+    ${up ? `<p class="rec-p">Put it in this notebook so your students can watch it here, under <b>Recordings</b>. It is stored in your own Google Drive (free), in a folder called “Inkboard class recordings”.</p>`
+      : `<p class="rec-p">${CLOUD ? 'Sign in (Home → account) to put recordings in the notebook for students.' : 'Cloud sharing is off on this device.'} The recording is kept on this device under <b>Recordings</b> until you upload or download it.</p>`}
+    <div class="rec-prog" hidden><i></i><span></span></div>
+    <div class="btnrow rec-acts">${up ? `<button class="pbtn primary" data-up>${icon('upload')}Upload for students</button>` : ''}
+      <button class="pbtn" data-dl>${icon('download')}Download a copy</button><button class="pbtn" data-later>Later</button></div>`;
+  modal.hidden = false;
+  card.querySelector('[data-up]')?.addEventListener('click', () => recUpload(r, card));
+  card.querySelector('[data-dl]').onclick = () => recDownload(r);
+  card.querySelector('[data-later]').onclick = closeModal;
+}
+async function recDownload(r) { const b = await DB.get('blobs', r.k); if (!b) return toast('That recording is no longer on this device', 3000); download(b, r.name); toast('Saved to Downloads', 2500); }
+/* Google Drive (scope drive.file: Inkboard only sees the files it made) */
+const DRV = { tok: null, exp: 0 };
+async function driveTok(fresh) {
+  if (!fresh && DRV.tok && Date.now() < DRV.exp) return DRV.tok;
+  DRV.tok = await CLOUD.driveToken(); DRV.exp = Date.now() + 50 * 60e3; return DRV.tok;
+}
+async function gapi(path, opt = {}, tok) {
+  const r = await fetch('https://www.googleapis.com/drive/v3/' + path, { ...opt, headers: { Authorization: 'Bearer ' + tok, ...(opt.body ? { 'Content-Type': 'application/json' } : {}), ...opt.headers } });
+  if (!r.ok) { let m = r.status + ''; try { m = (await r.json()).error?.message || m; } catch {} throw new Error(m); }
+  return r.status === 204 ? null : r.json();
+}
+async function driveFolder(tok) {
+  const id = LS.get('recFolder', '');
+  if (id) { try { const f = await gapi(`files/${id}?fields=id,trashed`, {}, tok); if (!f.trashed) return id; } catch {} }
+  const f = await gapi('files?fields=id', { method: 'POST', body: JSON.stringify({ name: 'Inkboard class recordings', mimeType: 'application/vnd.google-apps.folder' }) }, tok);
+  LS.set('recFolder', f.id); return f.id;
+}
+function drivePut(url, blob, onp) {
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest(); x.open('PUT', url); x.setRequestHeader('Content-Type', blob.type || 'video/mp4');
+    x.upload.onprogress = e => e.lengthComputable && onp(e.loaded / e.total);
+    x.onload = () => x.status < 300 ? res(JSON.parse(x.responseText || '{}')) : rej(new Error('Upload failed (' + x.status + ')'));
+    x.onerror = () => rej(new Error('Network error while uploading')); x.send(blob);
+  });
+}
+async function recUpload(r, ui) {
+  if (UP.k) return toast('Another recording is uploading', 2500);
+  const nb = S.nb; if (!canUploadRecs() || nb.id !== (r.nb || nb.id)) return toast('Open the notebook this recording belongs to, then upload', 3500);
+  const prog = ui?.querySelector('.rec-prog'), acts = ui?.querySelector('.rec-acts');
+  const show = (p, msg) => { UP.pct = p; if (prog?.isConnected) { prog.hidden = false; prog.querySelector('i').style.width = Math.round(p * 100) + '%'; prog.querySelector('span').textContent = msg; } };
+  UP.k = r.k; if (acts) acts.hidden = true; updateRecsBtn();
+  try {
+    show(0, 'Connecting to Google Drive…');
+    const tok = await driveTok();   // first call opens Google's window: it must come straight from the click
+    const blob = await DB.get('blobs', r.k); if (!blob) throw new Error('the recording is no longer on this device');
+    let fileId;
+    if (CLOUD.kind === 'mock') { for (let i = 1; i <= 10; i++) { await new Promise(z => setTimeout(z, 120)); show(i / 10, `Uploading… ${i * 10}%`); } fileId = 'mock-' + r.k.slice(4); await DB.put('blobs', blob, 'mockdrive:' + fileId); }
+    else {
+      const folder = await driveFolder(tok);
+      const init = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', { method: 'POST',
+        headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': blob.type || 'video/mp4', 'X-Upload-Content-Length': String(blob.size) },
+        body: JSON.stringify({ name: r.name, parents: [folder], description: `Inkboard class recording · ${nb.name}` }) });
+      if (!init.ok) { let m = init.status + ''; try { m = (await init.json()).error?.message || m; } catch {} throw new Error(m); }
+      const url = init.headers.get('Location'); if (!url) throw new Error('Google Drive did not accept the upload');
+      let f, tries = 0;
+      for (;;) { try { f = await drivePut(url, blob, p => show(p, `Uploading… ${Math.round(p * 100)}%`)); break; } catch (e) { if (++tries > 2) throw e; show(0, 'Connection dropped, trying again…'); await new Promise(z => setTimeout(z, 2000 * tries)); } }
+      fileId = f.id;
+      show(1, 'Letting your students open it…');
+      await gapi(`files/${fileId}/permissions?fields=id`, { method: 'POST', body: JSON.stringify({ role: 'reader', type: 'anyone', allowFileDiscovery: false }) }, tok);
+    }
+    nb.recs = [{ f: fileId, at: r.at, dur: r.dur, size: r.size, t: r.t }, ...(nb.recs || [])];
+    await recDropLocal(r.k); saveSoon(); cloudSoon(true);
+    show(1, 'Done'); if (ui?.isConnected) closeModal();
+    toast(nb.cloud?.students?.length ? 'Recording added: your students can watch it under Recordings' : 'Recording added to this notebook. Share the notebook so students can watch it', 4500);
+  } catch (e) {
+    console.error(e);
+    const m = /popup|cancelled|closed/i.test(String(e?.code || e?.message)) ? 'Google sign-in was closed' : /has not been used|is disabled|accessNotConfigured/i.test(e?.message || '') ? 'Google Drive is not switched on for Inkboard yet (see setup)' : e?.message || String(e);
+    toast('Upload failed: ' + m, 5000); if (/401|invalid credentials/i.test(m)) DRV.tok = null;
+    if (prog?.isConnected) { prog.querySelector('span').textContent = 'Upload failed: ' + m + '. The recording is still on this device.'; if (acts) acts.hidden = false; }
+  } finally { UP.k = null; updateRecsBtn(); }
+}
+/* the Recordings button and list (teacher and students; iPhone too) */
+function updateRecsBtn() {
+  const b = $('#btnRecs'); if (!b) return;
+  const nb = S.nb, n = (nb?.recs?.length || 0), local = nb && !nb.shared ? recLocal().filter(x => !x.nb || x.nb === nb.id).length : 0;
+  b.hidden = !nb || !(n + local); b.querySelector('b').textContent = n + local || '';
+  b.classList.toggle('alert', !!local && !nb?.shared); b.classList.toggle('busy', !!UP.k);
+}
+function openRecs(anchor) {
+  const nb = S.nb; if (!nb) return;
+  const owner = !nb.shared, recs = nb.recs || [], local = owner ? recLocal().filter(x => !x.nb || x.nb === nb.id) : [];
+  openPopover(anchor, `<h4>Class recordings</h4>
+    ${local.map(r => `<div class="rec-row local"><button class="rec-play" data-lp="${r.k}" title="Play">${icon('play')}</button><div class="rec-txt"><b>${esc(recWhen(r.at))}</b><span>${fmtLong(r.dur)} · on this device only${UP.k === r.k ? ' · uploading' : ''}</span></div>
+      <button class="ibtn" data-lu="${r.k}" title="Upload for students">${icon('upload')}</button><button class="ibtn" data-ld="${r.k}" title="Download">${icon('download')}</button><button class="ibtn" data-lx="${r.k}" title="Delete from this device">${icon('trash')}</button></div>`).join('')}
+    ${recs.map((r, i) => `<div class="rec-row"><button class="rec-play" data-p="${i}" title="Watch">${icon('play')}</button><div class="rec-txt"><b>${esc(recWhen(r.at))}</b><span>${fmtLong(r.dur)}</span></div>
+      ${owner ? `<button class="ibtn" data-x="${i}" title="Remove from the notebook">${icon('trash')}</button>` : ''}</div>`).join('')}
+    ${!recs.length && !local.length ? '<div class="rec-note">No recordings yet.</div>' : ''}
+    ${owner && recs.length ? `<div class="rec-note">${nb.cloud?.students?.length ? 'Students who can open these notes can watch these.' : 'Share this notebook so students can watch these.'}</div>` : ''}`, el => {
+    el.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { closePopover(); playRec(recs[+b.dataset.p]); });
+    el.querySelectorAll('[data-lp]').forEach(b => b.onclick = () => { closePopover(); playRec(local.find(x => x.k === b.dataset.lp), true); });
+    el.querySelectorAll('[data-lu]').forEach(b => b.onclick = () => { closePopover(); const r = local.find(x => x.k === b.dataset.lu); recSavedDialog(r); });
+    el.querySelectorAll('[data-ld]').forEach(b => b.onclick = () => recDownload(local.find(x => x.k === b.dataset.ld)));
+    el.querySelectorAll('[data-lx]').forEach(b => b.onclick = async () => { if (!confirm('Delete this recording from this device? It has not been uploaded.')) return; closePopover(); await recDropLocal(b.dataset.lx); toast('Deleted'); });
+    el.querySelectorAll('[data-x]').forEach(b => b.onclick = async () => {
+      const r = recs[+b.dataset.x]; if (!confirm('Remove this recording from the notebook? Students will no longer see it. The video stays in your Google Drive (folder “Inkboard class recordings”) until you delete it there.')) return;
+      nb.recs = nb.recs.filter(x => x !== r); closePopover(); saveSoon(); cloudSoon(true); updateRecsBtn(); toast('Removed from the notebook');
+    });
+  }, 'below');
+}
+async function playRec(r, local) {
+  if (!r) return;
+  let src = null, frame = '';
+  if (local) { const b = await DB.get('blobs', r.k); if (!b) return toast('That recording is no longer on this device', 3000); src = URL.createObjectURL(b); }
+  else if (String(r.f).startsWith('mock-')) { const b = await DB.get('blobs', 'mockdrive:' + r.f); if (b) src = URL.createObjectURL(b); }
+  else frame = `https://drive.google.com/file/d/${encodeURIComponent(r.f)}/preview`;
+  card.innerHTML = `<div class="rec-head"><div><h2>Class recording</h2><div class="sub">${esc(recWhen(r.at))} · ${fmtLong(r.dur)}${S.nb ? ' · ' + esc(S.nb.name) : ''}</div></div><button class="ibtn" data-close title="Close">${icon('x')}</button></div>
+    <div class="rec-player">${src ? `<video controls autoplay playsinline src="${src}"></video>` : frame ? `<iframe src="${frame}" allow="autoplay; fullscreen" allowfullscreen></iframe>` : '<div class="rec-note">This recording could not be found.</div>'}</div>
+    ${frame ? `<div class="rec-note">Just uploaded? Google Drive may need a few minutes to get the video ready. <a href="https://drive.google.com/file/d/${encodeURIComponent(r.f)}/view" target="_blank" rel="noopener">Open in Google Drive</a></div>` : ''}`;
+  card.classList.add('rec-card'); modal.hidden = false;
+  const done = () => { card.classList.remove('rec-card'); card.querySelector('video')?.pause(); if (src) setTimeout(() => URL.revokeObjectURL(src), 1000); card.innerHTML = ''; };
+  card.querySelector('[data-close]').onclick = () => { closeModal(); done(); };
+  const obs = new MutationObserver(() => { if (modal.hidden) { obs.disconnect(); if (card.classList.contains('rec-card')) done(); } }); obs.observe(modal, { attributes: true });
+}
+$('#btnRecs').onclick = e => openRecs(e.currentTarget);
 
 /* ================= scientific calculator ================= */
 const calcEl = document.createElement('div'); calcEl.id = 'calc'; calcEl.hidden = true; document.body.appendChild(calcEl);
@@ -3886,7 +4019,7 @@ function updateCloudUI() {
   const cls = { student, viewer: role === 'viewer', editor: role === 'editor' };
   let changed = false; for (const [k, v] of Object.entries(cls)) if (document.body.classList.contains(k) !== v) { document.body.classList.toggle(k, v); changed = true; }
   if (changed) renderDock();
-  $('#btnShare').hidden = student;
+  $('#btnShare').hidden = student; $('#btnRec').hidden = student; updateRecsBtn();
   $('#btnShare').classList.toggle('on', !!nb?.cloud?.students?.length);
   $('#btnComments').hidden = !(nb && (student || nb.cloud?.students?.length));
   $('#nbName').readOnly = student;
@@ -3907,7 +4040,7 @@ let SYNC = LS.get('sync', true);
 const syncable = nb => !!(CLOUD && CS.user && nb && !nb.shared && (SYNC || nb.cloud?.students?.length));
 const untouched = nb => !nb.cloud?.students?.length && !nb.cloud?.at && nb.pages.length === 1 && !nb.pages[0].items.length && nb.pages[0].kind !== 'pdf';   // empty new boards stay off the cloud until used
 const pageSig = (nb, p, i) => `${p.v || 0}|${pageVisible(nb, p, i)}|${i}|${p.w}|${p.h}|${JSON.stringify(p.bg || '')}|${p.rot || 0}|${p.ocr?.length || 0}`;
-const metaSigOf = nb => JSON.stringify([nb.name, nb.pages.map(p => p.id), nb.cloud?.students || [], nb.cloud?.roles || {}, nb.cloud?.pages || 'all', nb.cloud?.vis || {}, nb.cloud?.upto || 0, nb.cloud?.auto ?? true, Object.keys(nb.sources || {})]);
+const metaSigOf = nb => JSON.stringify([nb.name, nb.pages.map(p => p.id), nb.cloud?.students || [], nb.cloud?.roles || {}, nb.cloud?.pages || 'all', nb.cloud?.vis || {}, nb.cloud?.upto || 0, nb.cloud?.auto ?? true, Object.keys(nb.sources || {}), nb.recs || []]);
 function cloudSoon(now) {
   if (!syncable(S.nb)) return;
   clearTimeout(CS.t); CS.t = setTimeout(cloudPush, now ? 0 : S.nb.cloud?.students?.length ? 450 : 1500);
@@ -3932,7 +4065,7 @@ async function pushNotebook(nb, quiet) {
     const m = nb === S.nb ? null : await DB.get('meta', nb.id).catch(() => null);
     c.metaAt = Date.now();
     await CLOUD.putMeta(nb, c.students || [], c.roles || {}, { dev: DEV, at: c.metaAt, kind: nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: (nb === S.nb ? coverImage() : m?.cover) || null, created: nb.created || Date.now(),
-      share: { pages: c.pages || 'all', vis: c.vis || {}, upto: c.upto || 1, auto: c.auto ?? true } });
+      share: { pages: c.pages || 'all', vis: c.vis || {}, upto: c.upto || 1, auto: c.auto ?? true }, recs: nb.recs || [] });
     const ids = new Set(nb.pages.map(p => p.id)); for (const id of c.order || []) if (!ids.has(id)) await CLOUD.delPage(nb.id, id).catch(() => {});
     c.metaSig = sig; c.order = nb.pages.map(p => p.id); sent = true;
   }
@@ -4018,7 +4151,7 @@ async function mergeRemote(nb, m, list) {
     const pages = (m.order || []).map(id => have.get(id) || (byId.get(id) && remotePage(byId.get(id)))).filter(Boolean);
     for (const p of pages) if (!have.has(p.id)) { if (p.bg?.image) await ensureBlob(p.bg.image); for (const it of p.items) if (it.t === 'img') await ensureBlob(it.key); }
     if (pages.length) { reorder = pages.length !== nb.pages.length || pages.some((p, i) => p !== nb.pages[i]); nb.pages = pages; }
-    nb.name = m.name; nb.sources = m.sources || {};
+    nb.name = m.name; nb.sources = m.sources || {}; nb.recs = m.recs || [];
     Object.assign(c, { students: m.students || [], roles: m.roles || {}, ...(m.share || {}), metaAt: m.at }); c.metaSig = metaSigOf(nb); c.order = nb.pages.map(p => p.id); changed = true;
   }
   if (changed) { c.pv ||= {}; nb.pages.forEach((p, i) => { c.pv[p.id] = keep.has(p.id) ? '' : pageSig(nb, p, i); }); nb.updated = Math.max(nb.updated || 0, Date.now()); c.at = nb.updated; }   // what came in doesn't go back out (pages with writing kept from this device do)
@@ -4074,7 +4207,7 @@ async function pullNotebook(id, open = true) {
     for (const k of Object.values(m.sources || {}).map(x => x.blob)) await ensureBlob(k);
     const pages = (m.order || list.map(r => r.id)).filter(pid => byId.has(pid)).map(pid => remotePage(byId.get(pid)));
     for (const p of pages) { if (p.bg?.image) await ensureBlob(p.bg.image); for (const it of p.items) if (it.t === 'img') await ensureBlob(it.key); }
-    const nb = { id, name: m.name, created: m.created || Date.now(), updated: m.at || Date.now(), sources: m.sources || {}, pages: pages.length ? pages : [blankPage()], lastPage: 0,
+    const nb = { id, name: m.name, created: m.created || Date.now(), updated: m.at || Date.now(), sources: m.sources || {}, recs: m.recs || [], pages: pages.length ? pages : [blankPage()], lastPage: 0,
       cloud: { students: m.students || [], roles: m.roles || {}, ...(m.share || {}), metaAt: m.at || 0 } };
     nb.cloud.metaSig = metaSigOf(nb); nb.cloud.order = nb.pages.map(p => p.id); nb.cloud.pv = {}; nb.pages.forEach((p, i) => { nb.cloud.pv[p.id] = pageSig(nb, p, i); }); nb.cloud.at = nb.updated; nb.cloud.pulledAt = m.touched || m.at || 0;
     if (!open) { await DB.put('notebooks', nb); await DB.put('meta', { id, name: nb.name, updated: nb.updated, savedAt: 0, file: null, pages: nb.pages.length, kind: m.kind || 'board', cover: m.cover || null }); return true; }
@@ -4263,13 +4396,13 @@ async function openShared(id) {
     if (first) {
       first = false;
       for (const k of Object.values(meta.sources || {}).map(x => x.blob)) await ensureBlob(k);
-      nb = { id: 'shared-' + id, shared: { id, owner: meta.owner, ownerName: meta.ownerName }, name: meta.name, sources: meta.sources || {}, pages, lastPage: 0, created: Date.now(), updated: Date.now() };
+      nb = { id: 'shared-' + id, shared: { id, owner: meta.owner, ownerName: meta.ownerName }, name: meta.name, sources: meta.sources || {}, recs: meta.recs || [], pages, lastPage: 0, created: Date.now(), updated: Date.now() };
       if (!pages.length) { toast('Your teacher hasn’t made any pages visible yet', 3000); nb.pages = [{ ...blankPage(), base: [] }]; }
       closeHome(); await openNotebook(nb); watchThreads(); watchClassLayers(); return;
     }
     if (S.nb !== nb) return;
     const reorder = pages.length !== nb.pages.length || pages.some((p, i) => p !== nb.pages[i]);
-    if (pages.length) nb.pages = pages; nb.name = meta.name; nb.sources = meta.sources || {}; $('#nbName').value = nb.name;
+    if (pages.length) nb.pages = pages; nb.name = meta.name; nb.sources = meta.sources || {}; nb.recs = meta.recs || []; $('#nbName').value = nb.name; updateRecsBtn();
     if (reorder) { buildThumbs(); const ni = Math.max(0, nb.pages.findIndex(p => p.id === curId)); selectPage(ni); }
     invalidate('bg', 'ink'); updatePageUI(); placePins();
   };

@@ -48,6 +48,13 @@ async function firebaseCloud(cfg) {
       localStorage.setItem('inkboard.signinEmail', email);
     },
     signOut: () => A.signOut(auth),
+    // a short-lived Google Drive token (only files Inkboard itself creates): class recordings live in the teacher's own Drive
+    async driveToken() {
+      const p = new A.GoogleAuthProvider(); p.addScope('https://www.googleapis.com/auth/drive.file');
+      const u = auth.currentUser; if (u?.email) p.setCustomParameters({ login_hint: u.email });
+      const r = !u ? await A.signInWithPopup(auth, p) : u.providerData.some(x => x.providerId === 'google.com') ? await A.reauthenticateWithPopup(u, p) : await A.linkWithPopup(u, p);
+      const t = A.GoogleAuthProvider.credentialFromResult(r)?.accessToken; if (!t) throw new Error('Google Drive access was not given'); return t;
+    },
 
     /* teacher */
     async putMeta(nb, students, roles, extra = {}) {
@@ -165,6 +172,7 @@ function mockCloud(email) {
     kind: 'mock', user,
     onAuth: cb => { cb(user); return () => {}; },
     signInGoogle: async () => { throw new Error('mock: use ?as=email'); }, sendEmailLink: async () => {}, signOut: async () => {},
+    driveToken: async () => 'mock',
     async putMeta(nb, students, roles, extra = {}) { set('nb.' + nb.id, { owner: user.uid, ownerName: user.name, ownerEmail: user.email, name: nb.name, students: students.map(lc), roles: roles || {}, order: nb.pages.map(p => p.id), sources: nb.sources || {}, updated: Date.now(), ...extra }); },
     async putPage(nbId, p, i, vis = true, extra = {}) { const { items, base, others, ...meta } = p; set(`pg.${nbId}.${p.id}`, { ...JSON.parse(JSON.stringify(meta)), i, vis, ...extra, items: JSON.parse(JSON.stringify(items)) }); },
     async listMine() { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(K + 'nb.')) { const m = JSON.parse(localStorage.getItem(k)); if (m.owner === user.uid) out.push({ id: k.slice((K + 'nb.').length), ...m }); } } return out; },
