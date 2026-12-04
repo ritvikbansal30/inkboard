@@ -1616,8 +1616,8 @@ function addBlankPage(after = S.pageIdx, opt) {
   const before = S.nb.pages.slice(), cp = curPage();
   const bg = opt?.bg || (cp && cp.kind === 'blank' && cp.bg ? cp.bg : S.defaultBg);
   const [w, h] = SIZES[opt?.size || S.pageSize] || SIZES.wide;
-  const np = blankPage(bg, w, h); if ((opt?.size || S.pageSize) === 'inf') np.inf = true;
-  S.nb.pages.splice(after + 1, 0, np); commitPages(before); buildThumbs(); gotoPage(after + 1);
+  const inf = (opt?.size || S.pageSize) === 'inf', nps = Array.from({ length: inf ? 1 : opt?.count || 1 }, () => { const np = blankPage(bg, w, h); if (inf) np.inf = true; return np; });
+  S.nb.pages.splice(after + 1, 0, ...nps); if (nps.length > 1) toast(nps.length + ' pages added', 1200); commitPages(before); buildThumbs(); gotoPage(after + 1);
 }
 function deletePage() {
   if (S.nb?.shared) return toast('Only your teacher can change pages', 1500);
@@ -2363,11 +2363,15 @@ function openAddPagePopover(anchor) {
   openPopover(anchor, `<h4 data-wide>New page</h4>
     <div class="row"><label>Size</label><div class="seg">${Object.entries(SIZES).map(([k, v]) => `<button data-z="${k}" class="${size === k ? 'on' : ''}">${v[2]}</button>`).join('')}</div></div>
     ${bgEditorHTML(bg)}
+    <div class="row"><label>How many</label><input type="number" min="1" max="200" value="1" data-n style="width:70px"></div>
     <div class="btnrow"><button class="pbtn primary" data-add>${icon('plus')}Add page</button></div>
     <div class="note">Press B to add another page like this instantly.</div>`, el => {
     wireBgEditor(el, bg, () => {});
     el.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { size = b.dataset.z; el.querySelectorAll('[data-z]').forEach(x => x.classList.toggle('on', x === b)); });
-    el.querySelector('[data-add]').onclick = () => { S.defaultBg = { ...bg }; S.pageSize = size; savePrefs(); closePopover(); addBlankPage(S.pageIdx, { bg: { ...bg }, size }); };
+    const nIn = el.querySelector('[data-n]'), btn = el.querySelector('[data-add]');
+    nIn.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') btn.click(); };
+    nIn.oninput = () => { const n = clamp(Math.round(+nIn.value) || 1, 1, 200); btn.lastChild.textContent = n > 1 ? `Add ${n} pages` : 'Add page'; };
+    btn.onclick = () => { S.defaultBg = { ...bg }; S.pageSize = size; savePrefs(); closePopover(); addBlankPage(S.pageIdx, { bg: { ...bg }, size, count: clamp(Math.round(+nIn.value) || 1, 1, 200) }); };
   }, 'below');
 }
 function pickFile(sel, cb) { const inp = $(sel); inp.value = ''; inp.onchange = () => { const f = inp.files[0]; if (f) cb(f); }; inp.click(); }
