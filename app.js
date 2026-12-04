@@ -86,6 +86,7 @@ const IC = {
   rotate: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
   toc: '<path d="M4 6h2M9 6h11M4 12h2M9 12h11M4 18h2M9 18h11"/>',
   ocr: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 9h8M8 12h8M8 15h5"/>',
+  rec: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4" fill="currentColor"/>', stopsq: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/>',
   play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>', pause: '<path d="M7 5v14M17 5v14" stroke-width="3"/>',
   eraserp: '<path d="M7 18l-4.3-4.3a2.4 2.4 0 0 1 0-3.4l6.6-6.6a2.4 2.4 0 0 1 3.4 0l5.6 5.6a2.4 2.4 0 0 1 0 3.4L13 18"/><path d="M3 22h2.5M8.5 22H11M14 22h2.5M19.5 22H21"/>',
@@ -3563,6 +3564,206 @@ function openTimer() {
 function toggleTimer() { if (timerEl.hidden) openTimer(); else { timerReset(); timerEl.hidden = true; } renderDock(); }
 $('#btnTimer').onclick = toggleTimer;
 window.addEventListener('resize', () => { if (!timerEl.hidden) placeTimer(); });
+
+/* ================= class recording: board + microphone into one video file (all in the browser, nothing uploaded) ================= */
+const REC = { st: 'idle', mr: null, chunks: [], mic: null, ac: null, an: null, out: null, oc: null, disp: null, t0: 0, acc: 0, tick: 0, frameT: 0, iv: 0, raf: 0, mime: '', ext: 'webm', txt: null, ptr: null, src: LS.get('recSrc', 'board'), micId: LS.get('recMic', '') };
+const recBar = document.createElement('div'); recBar.id = 'recBar'; recBar.hidden = true; document.body.appendChild(recBar);
+function recMime() {
+  for (const m of ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'])
+    if (window.MediaRecorder?.isTypeSupported?.(m)) return m;
+  return '';
+}
+const recSecs = () => (REC.acc + (REC.st === 'rec' ? Date.now() - REC.t0 : 0)) / 1000;
+const fmtLong = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
+// where the pen / mouse is, so students can follow what is pointed at
+stage.addEventListener('pointermove', e => { if (REC.st !== 'idle') { const r = stage.getBoundingClientRect(); REC.ptr = { x: e.clientX - r.left, y: e.clientY - r.top, t: performance.now(), down: e.buttons > 0, pen: e.pointerType }; } }, { capture: true, passive: true });
+stage.addEventListener('pointerleave', () => { REC.ptr = null; }, { passive: true });
+// the text box being typed is a DOM element, not on the canvases: draw it into the recording as the student would see it once finished
+function recTextItem() {
+  const t = S.editingText; if (!t) return REC.txt = null;
+  const key = t.ta.innerHTML + '|' + t.x + '|' + t.y + '|' + t.fs + '|' + t.bw + '|' + t.color + '|' + JSON.stringify(t.st);
+  if (REC.txt?.key === key) return REC.txt.it;
+  let it = null;
+  try {
+    const spans = edRead(t);
+    while (spans.length && !(spans.at(-1).t = spans.at(-1).t.replace(/\s+$/, ''))) spans.pop();
+    if (spans.some(s => s.t.trim())) {
+      it = { id: '_rec', t: 'text', x: t.x, y: t.y, text: '', color: t.color, fs: t.fs };
+      if (t.st.al) it.al = t.st.al; if (t.bw) it.bw = r2(t.bw); if (t.existing?.rot) it.rot = t.existing.rot;
+      spansToItem(it, spans, t.color); const L = textLayout(it); it.w = L.w; it.h = L.h;
+    }
+  } catch { it = null; }
+  REC.txt = { key, it }; return it;
+}
+function recFrame() {
+  const oc = REC.oc, W = REC.out.width, H = REC.out.height, cw = C.bg.width, ch = C.bg.height;
+  oc.globalCompositeOperation = 'source-over'; oc.setTransform(1, 0, 0, 1, 0, 0);
+  if (!REC.desk) { const cs = getComputedStyle(document.documentElement), dk = cs.getPropertyValue('--desk').trim(); REC.desk = dk && dk !== 'transparent' ? dk : cs.getPropertyValue('--bg').trim() || '#efedf6'; }
+  oc.fillStyle = REC.desk; oc.fillRect(0, 0, W, H);
+  if (!cw || !ch) return;
+  const s = Math.min(W / cw, H / ch), dw = cw * s, dh = ch * s, ox = (W - dw) / 2, oy = (H - dh) / 2;
+  oc.imageSmoothingQuality = 'high';
+  for (const k of ['bg', 'obj', 'hl', 'ink', 'live']) { oc.globalCompositeOperation = k === 'hl' ? 'multiply' : 'source-over'; oc.drawImage(C[k], ox, oy, dw, dh); }
+  oc.globalCompositeOperation = 'source-over';
+  const d = DPR(), it = S.nb && recTextItem();
+  if (it) {
+    const p = curPage(), v = S.view; DARK = isDarkPage(p);
+    oc.save(); oc.setTransform(s * d * v.scale, 0, 0, s * d * v.scale, ox + s * d * v.x, oy + s * d * v.y);
+    oc.beginPath(); oc.rect(0, 0, p.w, p.h); oc.clip(); drawItem(oc, it); oc.restore();
+    oc.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  const q = REC.ptr;
+  if (q && performance.now() - q.t < 2500) {
+    const x = ox + q.x * d * s, y = oy + q.y * d * s, r = Math.max(4, W / 260) * (q.down ? 0.8 : 1);
+    oc.beginPath(); oc.arc(x, y, r, 0, 7); oc.fillStyle = q.down ? 'rgba(229,48,47,.55)' : 'rgba(133,118,230,.5)'; oc.fill();
+    oc.lineWidth = Math.max(1.5, r / 4); oc.strokeStyle = 'rgba(255,255,255,.9)'; oc.stroke();
+  }
+}
+function recLoop(ts) {
+  if (REC.st === 'idle') return;
+  REC.raf = requestAnimationFrame(recLoop);
+  if (REC.disp || ts - REC.frameT < 1000 / 30) return;
+  REC.frameT = ts; recFrame();
+}
+async function recMicStream(id) {
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+  if (id) audio.deviceId = { exact: id };
+  try { return await navigator.mediaDevices.getUserMedia({ audio }); }
+  catch (e) { if (id) { delete audio.deviceId; return navigator.mediaDevices.getUserMedia({ audio }); } throw e; }
+}
+function recMeter(el) {
+  if (!REC.an || !el) return; const buf = new Uint8Array(REC.an.fftSize);
+  const go = () => {
+    if (!el.isConnected || !REC.an) return; REC.an.getByteTimeDomainData(buf);
+    let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v - 128)); el.style.setProperty('--lv', Math.min(100, m / 128 * 260) + '%');
+    requestAnimationFrame(go);
+  };
+  go();
+}
+function recPrepareMic(id) { const p = REC.micP = recOpenMic(id); p.catch(() => {}).finally(() => { if (REC.micP === p) REC.micP = null; }); return p; }
+async function recOpenMic(id) {
+  recDropMic();
+  REC.mic = await recMicStream(id);
+  // the level meter only: the recording takes the microphone track itself
+  try { REC.ac = new (window.AudioContext || window.webkitAudioContext)(); REC.ac.resume?.().catch(() => {}); const src = REC.ac.createMediaStreamSource(REC.mic); REC.an = REC.ac.createAnalyser(); REC.an.fftSize = 1024; src.connect(REC.an); } catch { REC.an = null; }
+}
+function recDropMic() { REC.mic?.getTracks().forEach(t => t.stop()); REC.mic = null; REC.ac?.close().catch(() => {}); REC.ac = REC.an = null; }
+function openRecorder(anchor) {
+  if (REC.st !== 'idle') return;
+  if (!window.MediaRecorder || !navigator.mediaDevices?.getUserMedia) return toast('This browser cannot record. Use Chrome, Edge or Safari.', 3500);
+  const canTab = !!navigator.mediaDevices.getDisplayMedia && !document.body.classList.contains('phone') && !/Android/i.test(navigator.userAgent);
+  if (!canTab) REC.src = 'board';
+  openPopover(anchor, `<h4>Record this class</h4>
+    <div class="lbl" style="margin-top:0">Microphone</div>
+    <select data-mic class="rec-sel"><option value="">Default microphone</option></select>
+    <div class="rec-meter" title="Speak: the bar should move"><i></i></div>
+    <div class="rec-note" data-mnote>Asking for the microphone…</div>
+    ${canTab ? `<div class="lbl">What to record</div>
+    <div class="seg rec-seg"><button data-src="board"${REC.src === 'board' ? ' class="on"' : ''}>Board only</button><button data-src="tab"${REC.src === 'tab' ? ' class="on"' : ''}>Whole screen</button></div>
+    <div class="rec-note" data-snote></div>` : ''}
+    <div class="btnrow"><button class="pbtn primary" data-go>${icon('rec')}Start recording</button></div>
+    <div class="rec-note">Saved as a video file on this device when you stop. Nothing is uploaded.</div>`, async el => {
+    const sel = el.querySelector('[data-mic]'), note = el.querySelector('[data-mnote]'), snote = el.querySelector('[data-snote]');
+    const setS = () => { if (snote) snote.textContent = REC.src === 'tab' ? 'Records the whole Inkboard window (calculator, timer, menus too). Chrome will ask which tab: pick this one.' : 'Records the page you write on, your pen pointer and typed text. Menus and pop-ups are not recorded.'; };
+    setS();
+    el.querySelectorAll('[data-src]').forEach(b => b.onclick = () => { REC.src = b.dataset.src; LS.set('recSrc', REC.src); el.querySelectorAll('[data-src]').forEach(x => x.classList.toggle('on', x === b)); setS(); });
+    el.addEventListener('pointerdown', () => REC.ac?.resume?.().catch(() => {}));
+    el.querySelector('[data-go]').onclick = e => { if (!REC.mic && REC.micP) e.currentTarget.textContent = 'Waiting for the microphone…'; startRecording(); };
+    sel.onchange = async () => { REC.micId = sel.value; LS.set('recMic', REC.micId); try { await recPrepareMic(REC.micId); recMeter(el.querySelector('.rec-meter')); } catch (e) { note.textContent = 'That microphone could not be opened.'; } };
+    try {
+      await recPrepareMic(REC.micId);
+      if (!el.isConnected) return recDropMic();
+      const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
+      const cur = REC.mic.getAudioTracks()[0]?.getSettings?.().deviceId || '';
+      sel.innerHTML = '<option value="">Default microphone</option>' + devs.map(d => `<option value="${esc(d.deviceId)}"${d.deviceId === REC.micId ? ' selected' : ''}>${esc(d.label || 'Microphone')}</option>`).join('');
+      note.textContent = 'Speak to check the level. ' + (REC.mic.getAudioTracks()[0]?.label ? 'Using: ' + REC.mic.getAudioTracks()[0].label : '');
+      if (!REC.micId && cur) sel.value = devs.some(d => d.deviceId === cur) ? cur : '';
+      recMeter(el.querySelector('.rec-meter'));
+    } catch (e) {
+      note.textContent = 'No microphone access. Allow the microphone for this site (lock icon in the address bar), then try again. You can still record without sound.';
+    }
+  }, 'below');
+  const obs = new MutationObserver(() => { if (pop.hidden || !pop.querySelector('.rec-meter')) { obs.disconnect(); if (REC.st === 'idle') recDropMic(); } });
+  obs.observe(pop, { attributes: true, childList: true });
+}
+async function startRecording() {
+  if (REC.st !== 'idle') return;
+  const mime = recMime(); if (!mime) return toast('This browser cannot make video files.', 3000);
+  try {
+    let video;
+    if (REC.src === 'tab') {
+      REC.disp = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 24, width: { max: 1920 }, height: { max: 1080 } }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include', surfaceSwitching: 'exclude' });
+      video = REC.disp.getVideoTracks()[0];
+      video.addEventListener('ended', () => stopRecording());
+    } else {
+      const k = Math.min(DPR(), 2), bw = stage.clientWidth * k, bh = stage.clientHeight * k, f = Math.min(1, 1920 / bw, 1080 / bh);
+      REC.out = document.createElement('canvas'); REC.out.width = Math.max(2, Math.round(bw * f / 2) * 2); REC.out.height = Math.max(2, Math.round(bh * f / 2) * 2);
+      REC.oc = REC.out.getContext('2d', { alpha: false }); recFrame();
+      video = REC.out.captureStream(30).getVideoTracks()[0];
+    }
+    if (!REC.mic) { try { await (REC.micP || recPrepareMic(REC.micId)); } catch { toast('Recording without sound: the microphone is blocked', 3500); } }
+    REC.ac?.resume?.().catch(() => {});
+    const tracks = [video, ...(REC.mic ? REC.mic.getAudioTracks().filter(t => t.readyState === 'live') : [])];
+    const mr = REC.mr = new MediaRecorder(new MediaStream(tracks), { mimeType: mime, videoBitsPerSecond: 2_500_000, audioBitsPerSecond: 128_000 });
+    REC.mime = mime; REC.ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm'; REC.chunks = []; REC.started = new Date();
+    mr.ondataavailable = e => { if (e.data?.size) REC.chunks.push(e.data); };
+    mr.onstop = recFinish;
+    mr.onerror = e => { console.error('recorder', e); toast('Recording error: saving what was recorded', 3500); stopRecording(); };
+    mr.start(2000);
+    REC.st = 'rec'; REC.t0 = Date.now(); REC.acc = 0; REC.frameT = 0;
+    if (!REC.disp) { REC.raf = requestAnimationFrame(recLoop); REC.iv = setInterval(() => { if (document.hidden && REC.st !== 'idle') recFrame(); }, 1000); }
+    closePopover(); showRecBar(); toast('Recording started');
+  } catch (e) {
+    console.error(e); recCleanup();
+    toast(e?.name === 'NotAllowedError' ? 'Recording cancelled' : 'Could not start recording: ' + (e?.message || e), 3500);
+  }
+}
+function pauseRecording() {
+  if (!REC.mr) return;
+  if (REC.st === 'rec') { REC.mr.pause(); REC.acc += Date.now() - REC.t0; REC.st = 'pause'; }
+  else if (REC.st === 'pause') { REC.mr.resume(); REC.t0 = Date.now(); REC.st = 'rec'; }
+  renderRecBar();
+}
+function stopRecording() {
+  if (!REC.mr || REC.st === 'idle' || REC.st === 'saving') return;
+  if (REC.st === 'rec') REC.acc += Date.now() - REC.t0;
+  REC.st = 'saving'; renderRecBar();
+  try { if (REC.mr.state !== 'inactive') { REC.mr.requestData?.(); REC.mr.stop(); } else recFinish(); } catch { recFinish(); }
+}
+function recFinish() {
+  const secs = REC.acc / 1000, blob = new Blob(REC.chunks, { type: REC.mime.split(';')[0] });
+  const d = REC.started || new Date(), p2 = n => String(n).padStart(2, '0');
+  const name = `${S.nb ? safeName() : 'Inkboard'} - class ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}.${p2(d.getMinutes())}.${REC.ext}`;
+  recCleanup();
+  if (!blob.size) return toast('Nothing was recorded', 3000);
+  window.__lastRecording = blob;
+  download(blob, name);
+  toast(`Recording saved: ${fmtLong(secs)}, ${(blob.size / 1048576).toFixed(1)} MB (in Downloads)`, 4500);
+}
+function recCleanup() {
+  cancelAnimationFrame(REC.raf); clearInterval(REC.iv); clearInterval(REC.tick);
+  REC.disp?.getTracks().forEach(t => t.stop()); REC.disp = null;
+  recDropMic(); REC.mr = null; REC.chunks = []; REC.out = REC.oc = null; REC.txt = null; REC.desk = ''; REC.st = 'idle';
+  recBar.hidden = true; $('#btnRec')?.classList.remove('recording');
+}
+function showRecBar() {
+  recBar.innerHTML = `<span class="rb-dot"></span><span class="rb-time">0:00</span><span class="rb-lv"><i></i></span>
+    <button data-r="pause" title="Pause / resume (the video skips the paused part)"></button><button data-r="stop" class="rb-stop" title="Stop and save the video">${icon('stopsq')}Stop</button>`;
+  recBar.hidden = false; $('#btnRec')?.classList.add('recording');
+  recBar.querySelector('[data-r=pause]').onclick = pauseRecording;
+  recBar.querySelector('[data-r=stop]').onclick = stopRecording;
+  recMeter(recBar.querySelector('.rb-lv'));
+  renderRecBar(); REC.tick = setInterval(renderRecBar, 500);
+}
+function renderRecBar() {
+  if (recBar.hidden) return;
+  recBar.className = REC.st;
+  recBar.querySelector('.rb-time').textContent = REC.st === 'saving' ? 'Saving…' : fmtLong(recSecs()) + (REC.st === 'pause' ? ' paused' : '');
+  recBar.querySelector('[data-r=pause]').innerHTML = icon(REC.st === 'pause' ? 'play' : 'pause');
+}
+$('#btnRec').onclick = e => { if (REC.st === 'idle') openRecorder(e.currentTarget); else stopRecording(); };
+window.addEventListener('beforeunload', e => { if (REC.st === 'rec' || REC.st === 'pause') { e.preventDefault(); e.returnValue = ''; } });
+window.__REC = REC;
 
 /* ================= scientific calculator ================= */
 const calcEl = document.createElement('div'); calcEl.id = 'calc'; calcEl.hidden = true; document.body.appendChild(calcEl);

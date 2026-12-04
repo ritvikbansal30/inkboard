@@ -922,3 +922,24 @@ body.phone #cpanel{width:100%;border-radius:0}
 .card .cov{background-color:#f6f4fb;color:#b3acd0}
 #popover .toggle input[type=checkbox]::before{background:#fff;box-shadow:0 1px 3px rgba(60,45,130,.3)}
 #popover input[type=range]::-webkit-slider-thumb,#popover .penpop input[type=range]::-moz-range-thumb{background:#fff}
+/* class recording */
+#btnRec .i{color:#e5302f}
+#btnRec.recording{background:rgba(229,48,47,.12);color:#c22a29}
+@media(max-width:1360px){#btnRec{font-size:0;gap:0;padding:0 9px}}
+.rec-sel{width:100%;height:34px;border-radius:9px;border:1px solid var(--line);background:#f6f5fb;padding:0 8px;font:inherit;font-size:12.5px;color:var(--text)}
+.rec-meter,#recBar .rb-lv{height:6px;border-radius:6px;background:#dedbec;overflow:hidden;margin:8px 0 4px}
+.rec-meter i,#recBar .rb-lv i{display:block;height:100%;width:var(--lv,0%);background:linear-gradient(90deg,#4cc38a,#ffb000 75%,#e5302f);transition:width .08s}
+.rec-note{font-size:11.5px;color:var(--muted);margin:4px 2px;line-height:1.35}
+.rec-seg{margin-bottom:2px}
+#recBar{position:fixed;z-index:61;top:112px;right:18px;display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;background:rgba(233,231,242,0.96);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(229,48,47,.35);border-radius:14px;box-shadow:var(--shadow)}
+#recBar[hidden]{display:none}
+#recBar .rb-dot{width:11px;height:11px;border-radius:50%;background:#e5302f;animation:recpulse 1.2s ease-in-out infinite}
+#recBar.pause .rb-dot,#recBar.saving .rb-dot{animation:none;background:#a39fb8}
+#recBar .rb-time{font:600 16px/1 ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums;color:#232032;min-width:64px}
+#recBar .rb-lv{width:54px;margin:0}
+#recBar button{height:32px;min-width:32px;border-radius:9px;display:flex;align-items:center;justify-content:center;gap:5px;color:#403b5c;padding:0 6px}
+#recBar button:hover{background:rgba(90,80,150,0.08)}
+#recBar .rb-stop{background:#e5302f;color:#fff;font-weight:600;padding:0 10px}
+#recBar .rb-stop:hover{background:#c92726}
+#recBar .rb-stop .i{width:14px;height:14px}
+@keyframes recpulse{50%{opacity:.35}}
