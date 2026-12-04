@@ -159,7 +159,7 @@ const GAPS = [[24, 'Small'], [40, 'Medium'], [64, 'Large']];
 const DEFAULT_TKEYS = [{ combo: 'KeyP', action: 'pen' }, { combo: 'KeyE', action: 'eraser' }, { combo: 'KeyH', action: 'hl' }, { combo: 'KeyV', action: 'select' },
   { combo: 'Cmd+KeyZ', action: 'undo' }, { combo: 'Space', action: 'panHold' }, { combo: 'ArrowRight', action: 'nextPage' }, { combo: 'KeyF', action: 'focus' }];
 const LASER_COLORS = ['#ff2d2d', '#22e06b', '#2d8cff', '#ffd400', '#ff3df2', '#ffffff'];
-const SIZES = { wide: [1600, 900, '16:9'], tablet: [1600, 1000, '16:10'], std: [1600, 1200, '4:3'], a4: [1240, 1754, 'A4'], square: [1400, 1400, 'Square'] };
+const SIZES = { wide: [1600, 900, '16:9'], tablet: [1600, 1000, '16:10'], std: [1600, 1200, '4:3'], a4: [1240, 1754, 'A4'], square: [1400, 1400, 'Square'], inf: [3200, 2000, '∞ Infinite'] };
 const SHAPES = ['line', 'arrow', 'darrow', 'rect', 'ellipse', 'triangle', 'diamond', 'axes', 'tick', 'cross', 'star'];
 const SHAPE_NAMES = { line: 'Line', arrow: 'Arrow', darrow: 'Double arrow', rect: 'Rectangle', ellipse: 'Ellipse', triangle: 'Triangle', diamond: 'Diamond', axes: 'Axes', tick: 'Tick stamp', cross: 'Cross stamp', star: 'Star stamp' };
 
@@ -783,8 +783,67 @@ function drawLive() {
 }
 
 /* ================= view ================= */
+
+/* ---- infinite boards: the page grows to cover whatever you can see, in any direction ---- */
+const INF_CHUNK = 1600, INF_MAX = 80000;
+function contentBox(p) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const it of allItems(p)) { const b = itemBBox(it); if (!b) continue; x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
+  return x0 === Infinity ? null : { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+function shiftInf(p, dx, dy) {
+  const mv = arr => arr.map(it => transformItem(it, (x, y) => [x + dx, y + dy]));
+  p.items = mv(p.items);
+  for (const h of [...S.undo, ...S.redo]) if (h.pid === p.id) { h.before = mv(h.before); h.after = h.after === h.before ? h.before : mv(h.after); }
+  if (p.la) p.la = p.la.slice();
+  p.w += dx; p.h += dy; S.view.x -= dx * S.view.scale; S.view.y -= dy * S.view.scale;
+  p.v = (p.v || 0) + 1; nbCache.delete(p); S.sel.clear(); $('#selBar').hidden = true;
+}
+let growing = false;
+function growInf() {
+  const p = S.nb && curPage(); if (!p?.inf || growing || S.editingText) return;
+  if (drag && !/^(pan|tpan|tpinch)$/.test(drag.mode)) return;
+  growing = true;
+  const v = S.view, x0 = -v.x / v.scale, y0 = -v.y / v.scale, x1 = x0 + stage.clientWidth / v.scale, y1 = y0 + stage.clientHeight / v.scale;
+  const up = n => Math.ceil(n / INF_CHUNK) * INF_CHUNK; let changed = false;
+  if (x0 < 0 && p.w < INF_MAX) { shiftInf(p, up(-x0), 0); changed = true; }
+  if (y0 < 0 && p.h < INF_MAX) { shiftInf(p, 0, up(-y0)); changed = true; }
+  const nx1 = -v.x / v.scale + stage.clientWidth / v.scale, ny1 = -v.y / v.scale + stage.clientHeight / v.scale;
+  if (nx1 > p.w && p.w < INF_MAX) { p.w = Math.min(INF_MAX, p.w + up(nx1 - p.w)); changed = true; }
+  if (ny1 > p.h && p.h < INF_MAX) { p.h = Math.min(INF_MAX, p.h + up(ny1 - p.h)); changed = true; }
+  growing = false;
+  if (changed) { markSave(); thumbDirty(p); }
+}
+function fitInf(p) {
+  const W = stage.clientWidth, H = stage.clientHeight, b = contentBox(p) || { x: p.w / 2 - 800, y: p.h / 2 - 450, w: 1600, h: 900 };
+  const m = 60, s = clamp(Math.min((W - m * 2) / Math.max(b.w, 400), (H - m * 2 - 60) / Math.max(b.h, 300)), 0.05, 2);
+  S.view.scale = s; S.view.x = W / 2 - (b.x + b.w / 2) * s; S.view.y = (H - 60) / 2 - (b.y + b.h / 2) * s;
+  S.autoFit = false; viewChanged();
+}
+// For export: an infinite board becomes one page cut to its drawing, or several pages of a fixed size.
+function infExportPages(p, mode) {
+  const b = contentBox(p); if (!b) return [];
+  const pad = 60, X = b.x - pad, Y = b.y - pad, W = b.w + pad * 2, H = b.h + pad * 2;
+  const cut = (x, y, w, h) => ({ ...p, inf: false, base: null, others: null, id: p.id + ':' + x + ':' + y, w, h, items: allItems(p).filter(it => { const q = itemBBox(it); return q && q.x < x + w && q.x + q.w > x && q.y < y + h && q.y + q.h > y; }).map(it => transformItem(it, (a, c) => [a - x, c - y])) });
+  if (mode === 'one') return [cut(X, Y, W, H)];
+  const [tw, th] = mode === 'a4' ? (W > H ? [1754, 1240] : [1240, 1754]) : [1600, 900], out = [];
+  const nx = Math.ceil(W / tw), ny = Math.ceil(H / th), ox = X - (nx * tw - W) / 2, oy = Y - (ny * th - H) / 2;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const t = cut(ox + i * tw, oy + j * th, tw, th); if (t.items.length) out.push(t); }
+  return out;
+}
+function askInfExport() {
+  return new Promise(res => {
+    card.innerHTML = `<h2>Infinite board</h2><div class="sub">How should the board go into the PDF?</div>
+      <div class="btnrow" style="flex-wrap:wrap"><button class="pbtn primary" data-m="one">One big page</button><button class="pbtn" data-m="a4">Split into A4 pages</button><button class="pbtn" data-m="wide">Split into 16:9 pages</button><button class="pbtn" data-x>Cancel</button></div>
+      <div class="note">One big page keeps everything together and zooms nicely. Split pages print well; empty parts are skipped.</div>`;
+    modal.hidden = false;
+    card.querySelector('[data-x]').onclick = () => { closeModal(); res(null); };
+    card.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { closeModal(); res(b.dataset.m); });
+  });
+}
 function fitPage() {
   const p = curPage(); if (!p) return;
+  if (p.inf) return fitInf(p);
   const W = stage.clientWidth, H = stage.clientHeight;
   const pad = S.present ? 8 : 28, bottom = 76;
   const availW = W - pad * 2, availH = H - pad - bottom;
@@ -797,7 +856,7 @@ function zoomAt(f, sx, sy) {
   const v = S.view, ns = clamp(v.scale * f, 0.05, 24), k = ns / v.scale;
   v.x = sx - (sx - v.x) * k; v.y = sy - (sy - v.y) * k; v.scale = ns; S.autoFit = false; viewChanged();
 }
-function viewChanged() { placePins(); followScroll(); updateCursor(); if (cellEd) finishCell(); invalidate('bg', 'ink', 'live'); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%'; if (S.editingText) positionTextEditor(); }
+function viewChanged() { growInf(); placePins(); followScroll(); updateCursor(); if (cellEd) finishCell(); invalidate('bg', 'ink', 'live'); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%'; if (S.editingText) positionTextEditor(); }
 
 /* ================= history ================= */
 // writing added on this device since the page was last uploaded: kept if a newer copy of the page arrives from another device first
@@ -1533,6 +1592,7 @@ async function imageToText(it) {
 
 /* ================= pages ================= */
 function blankPage(bg = S.defaultBg, w = 1600, h = 900) { return { id: uid(), kind: 'blank', w, h, bg: { ...bg }, items: [] }; }
+function newInfBoard() { const p = blankPage(S.defaultBg, 3200, 2000); p.inf = true; return newNotebook('Untitled infinite board', [p]); }
 function newNotebook(name, pages) { return { id: uid(), name, created: Date.now(), updated: Date.now(), sources: {}, pages: pages || [blankPage()], lastPage: 0 }; }
 function gotoPage(i) {
   if (S.editingText) finishText(); if (cellEd) finishCell();
@@ -1556,7 +1616,7 @@ function addBlankPage(after = S.pageIdx, opt) {
   const before = S.nb.pages.slice(), cp = curPage();
   const bg = opt?.bg || (cp && cp.kind === 'blank' && cp.bg ? cp.bg : S.defaultBg);
   const [w, h] = SIZES[opt?.size || S.pageSize] || SIZES.wide;
-  const np = blankPage(bg, w, h);
+  const np = blankPage(bg, w, h); if ((opt?.size || S.pageSize) === 'inf') np.inf = true;
   S.nb.pages.splice(after + 1, 0, np); commitPages(before); buildThumbs(); gotoPage(after + 1);
 }
 function deletePage() {
@@ -2422,7 +2482,11 @@ async function exportPng() {
 const PDF_MAP = { '−': '-', '–': '-', 'ν': 'v', 'λ': 'lambda', 'γ': 'gamma', 'α': 'alpha', 'β': 'beta', 'θ': 'theta', 'φ': 'phi', 'π': 'pi', 'Δ': 'D', 'μ': 'u', '∞': 'inf', '₀': '0', '₁': '1', '₂': '2', '₃': '3', 'ₘ': 'm', 'ₐ': 'a', 'ₓ': 'x', 'ᵢ': 'i', 'ₙ': 'n', 'ₚ': 'p', 'ₛ': 's', '⁻': '-', '⁺': '+', '⁴': '4', '\u0304': '', '⊙': 'o', '⊗': 'x' };
 const pdfSafe = s => String(s).replace(/[^\x20-\x7E\xA0-\xFF]/g, ch => PDF_MAP[ch] ?? '');
 async function exportPdf(onlyAnnotated, range) {
-  const pages = S.nb.pages.filter((p, i) => (!onlyAnnotated || p.items.length) && (!range || (i >= range[0] && i <= range[1])));
+  let pages = S.nb.pages.filter((p, i) => (!onlyAnnotated || p.items.length) && (!range || (i >= range[0] && i <= range[1])));
+  if (pages.some(p => p.inf)) {
+    const mode = pdfQuiet ? 'one' : await askInfExport(); if (!mode) return;
+    pages = pages.flatMap(p => p.inf ? infExportPages(p, mode) : [p]);
+  }
   if (!pages.length) return toast('No annotated pages yet');
   if (!pdfQuiet) toast('Building PDF…', 60000);
   try {
@@ -2549,6 +2613,7 @@ async function openLibrary() {
   card.innerHTML = `<h2>Notebooks</h2><div class="sub">Everything is saved automatically on this computer.</div>
     <div class="lib-actions">
       <button class="pbtn primary" data-a="board">${icon('plus')}New whiteboard</button>
+      <button class="pbtn" data-a="infboard">${icon('board')}Infinite board</button>
       <button class="pbtn" data-a="pdf">${icon('file')}Open PDF…</button>
       <button class="pbtn" data-a="restore">${icon('upload')}Restore backup…</button>
     </div>
@@ -2558,6 +2623,7 @@ async function openLibrary() {
       <button class="x" data-del="${m.id}" title="Delete notebook">${icon('trash')}</button></div>`).join('')}</div>`;
   modal.hidden = false;
   card.querySelector('[data-a=board]').onclick = async () => { closeModal(); await openNotebook(newNotebook('Untitled board')); saveNow(); };
+  card.querySelector('[data-a=infboard]').onclick = async () => { closeModal(); await openNotebook(newInfBoard()); saveNow(); };
   card.querySelector('[data-a=pdf]').onclick = () => { closeModal(); pickFile('#filePdf', f => importPdf(f, false)); };
   card.querySelector('[data-a=restore]').onclick = () => { closeModal(); pickFile('#fileBackup', importBackup); };
   card.querySelectorAll('.card').forEach(c => c.onclick = async e => {
@@ -2714,6 +2780,7 @@ function renderHome(focusSearch) {
       ${nav('all', 'grid', PHONE ? 'All' : 'All notebooks', all.length)}${nav('board', 'board', PHONE ? 'Boards' : 'Whiteboards', cnt('board'))}${nav('pdf', 'file', 'PDFs', cnt('pdf'))}${CLOUD ? nav('shared', 'share', PHONE ? 'Shared' : 'Shared with me') : ''}
       <div class="hm-lbl">Create</div>
       <button class="hm-nav" data-a="board">${icon('plus')}<span>New whiteboard</span></button>
+      <button class="hm-nav" data-a="infboard">${icon('board')}<span>New infinite board</span></button>
       <button class="hm-nav" data-a="pdf">${icon('file')}<span>Open PDF…</span></button>
       <button class="hm-nav" data-a="import">${icon('folder')}<span>Import notes…</span></button>
       <button class="hm-nav" data-a="restore">${icon('upload')}<span>Import backup file…</span></button>
@@ -2749,6 +2816,7 @@ function renderHome(focusSearch) {
   on('back', closeHome);
   const mkBoard = async () => { closeHome(); await openNotebook(newNotebook('Untitled board')); saveNow(); };
   on('board', mkBoard); on('board2', mkBoard); on('board3', mkBoard);
+  on('infboard', async () => { closeHome(); await openNotebook(newInfBoard()); saveNow(); });
   on('help', openHelp);
   on('acct', () => !CS.user ? openAccount() : CS.syncStat?.failed.length && SYNC ? syncAll(true) : openSettings(home.querySelector('[data-a=acct]')));
   on('pdf', () => pickFile('#filePdf', f => { closeHome(); importPdf(f, false); }));
