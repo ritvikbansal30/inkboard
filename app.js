@@ -1791,6 +1791,7 @@ function sizeChoices() {
   const p = activePreset(); return { vals: p.kind === 'highlighter' ? [14, 24, 40] : [2, 4, 8], cur: p.size };
 }
 function renderDock() {
+  queueMicrotask(updateCursor);   // the dot follows the pen colour
   const t = S.tool, cc = currentColor(), sz = sizeChoices();
   const b = (id, ic, title, extra = '') => `<button class="tool${t === id ? ' on' : ''}" data-tool="${id}" title="${title}">${icon(ic)}${extra}</button>`;
   dock.innerHTML =
@@ -3432,6 +3433,11 @@ function updateCursor() {
     const p = activePreset(), d = clamp(Math.round((p?.size || 3) * S.view.scale * penK()), 5, 110), W = d + 6, c = W / 2;
     const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${W}' height='${W}'><circle cx='${c}' cy='${c}' r='${d / 2}' fill='none' stroke='white' stroke-width='2.6'/><circle cx='${c}' cy='${c}' r='${d / 2}' fill='none' stroke='%23111' stroke-width='1.1'/><circle cx='${c}' cy='${c}' r='1.3' fill='%23111'/></svg>`;
     baseCursor = `url("data:image/svg+xml,${svg.replace(/</g, '%3C').replace(/>/g, '%3E').replace(/"/g, "'")}") ${c} ${c}, crosshair`;
+  }
+  else if (S.nb && ['ink', 'shape', 'cover'].includes(S.tool)) {   // writing tools: a small dot in the pen colour instead of the arrow
+    const col = (S.tool === 'shape' ? S.shape.color : activePreset()?.color) || '#222', fill = lum(col) > 0.85 ? '%23888' : col.replace('#', '%23');
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12'><circle cx='6' cy='6' r='4.2' fill='white' fill-opacity='.9'/><circle cx='6' cy='6' r='2.8' fill='${fill}'/></svg>`;
+    baseCursor = `url("data:image/svg+xml,${svg.replace(/</g, '%3C').replace(/>/g, '%3E')}") 6 6, crosshair`;
   }
   stage.style.cursor = baseCursor;
 }
