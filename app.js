@@ -3,6 +3,8 @@ import { getStroke } from './vendor/perfect-freehand.mjs';
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { SYMS, CHAPTERS, symOps } from './physics.js';
 import { initCloud } from './cloud.js';
+import { FIREBASE_CONFIG } from './cloud-config.js';
+const CLOUD_KEY = FIREBASE_CONFIG?.apiKey || '';
 import { evaluate as calcEval, pretty as calcPretty, plain as calcPlain, CONSTS } from './calc.js';
 pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 const PDF_OPTS = { cMapUrl: './vendor/cmaps/', cMapPacked: true, standardFontDataUrl: './vendor/standard_fonts/' };
@@ -3815,8 +3817,18 @@ function stopRecording() {
   REC.st = 'saving'; renderRecBar();
   try { if (REC.mr.state !== 'inactive') { REC.mr.requestData?.(); REC.mr.stop(); } else recFinish(); } catch { recFinish(); }
 }
-function recFinish() {
-  const secs = REC.acc / 1000, blob = new Blob(REC.chunks, { type: REC.mime.split(';')[0] });
+// WebM files from the browser recorder have no length written in them, so players (and Google Drive) can't seek or
+// sometimes show only the sound. Write the length in before saving.
+async function recFixWebm(blob, secs) {
+  if (!blob.type.includes('webm')) return blob;
+  try {
+    if (!window.ysFixWebmDuration) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = './vendor/fix-webm-duration.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+    return await window.ysFixWebmDuration(blob, Math.round(secs * 1000), { logger: false });
+  } catch (e) { console.warn('webm duration', e); return blob; }
+}
+async function recFinish() {
+  const secs = REC.acc / 1000; let blob = new Blob(REC.chunks, { type: REC.mime.split(';')[0] });
+  if (blob.size) blob = await recFixWebm(blob, secs);
   const d = REC.started || new Date(), p2 = n => String(n).padStart(2, '0');
   const name = `${S.nb ? safeName() : 'Inkboard'} - class ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}.${p2(d.getMinutes())}.${REC.ext}`;
   recCleanup();
@@ -3971,11 +3983,19 @@ async function playRec(r, local) {
   let src = null, frame = '';
   if (local) { const b = await DB.get('blobs', r.k); if (!b) return toast('That recording is no longer on this device', 3000); src = URL.createObjectURL(b); }
   else if (String(r.f).startsWith('mock-')) { const b = await DB.get('blobs', 'mockdrive:' + r.f); if (b) src = URL.createObjectURL(b); }
-  else frame = `https://drive.google.com/file/d/${encodeURIComponent(r.f)}/preview`;
+  else { frame = `https://drive.google.com/file/d/${encodeURIComponent(r.f)}/preview`; src = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(r.f)}?alt=media&key=${encodeURIComponent(CLOUD_KEY)}`; }
   card.innerHTML = `<div class="rec-head"><div><h2>Class recording</h2><div class="sub">${esc(recWhen(r.at))} · ${fmtLong(r.dur)}${S.nb ? ' · ' + esc(S.nb.name) : ''}</div></div><button class="ibtn" data-close title="Close">${icon('x')}</button></div>
     <div class="rec-player">${src ? `<video controls autoplay playsinline src="${src}"></video>` : frame ? `<iframe src="${frame}" allow="autoplay; fullscreen" allowfullscreen></iframe>` : '<div class="rec-note">This recording could not be found.</div>'}</div>
     ${frame ? `<div class="rec-note">Just uploaded? Google Drive may need a few minutes to get the video ready. <a href="https://drive.google.com/file/d/${encodeURIComponent(r.f)}/view" target="_blank" rel="noopener">Open in Google Drive</a></div>` : ''}`;
   card.classList.add('rec-card'); modal.hidden = false;
+  // streaming the file straight from Drive; if that fails (or only sound comes through), fall back to Drive's own player
+  const vid = card.querySelector('video');
+  if (vid && frame) {
+    const fallback = () => { const box = card.querySelector('.rec-player'); if (box && !box.querySelector('iframe')) box.innerHTML = `<iframe src="${frame}" allow="autoplay; fullscreen" allowfullscreen></iframe>`; };
+    vid.addEventListener('error', fallback, { once: true });
+    vid.addEventListener('loadedmetadata', () => { if (!vid.videoWidth) fallback(); }, { once: true });
+    setTimeout(() => { if (vid.isConnected && vid.readyState === 0) fallback(); }, 8000);
+  }
   const done = () => { card.classList.remove('rec-card'); card.querySelector('video')?.pause(); if (src) setTimeout(() => URL.revokeObjectURL(src), 1000); card.innerHTML = ''; };
   card.querySelector('[data-close]').onclick = () => { closeModal(); done(); };
   const obs = new MutationObserver(() => { if (modal.hidden) { obs.disconnect(); if (card.classList.contains('rec-card')) done(); } }); obs.observe(modal, { attributes: true });
