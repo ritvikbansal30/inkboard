@@ -3427,7 +3427,13 @@ $('#selBar').addEventListener('click', e => {
 
 /* ================= cursor: the pen-size ring is the real system cursor (moves in sync, no shake) ================= */
 let baseCursor = '';
+let cursorKey = '';
+const wantCursorKey = () => { const p = activePreset(); return [S.nb ? 1 : 0, S.tool, S.tablet.sizeRing, p?.color, p?.size, S.shape.color, Math.round(S.view.scale * 100)].join('|'); };
+// re-checked on every hover move, so switching pens, colours or tools from anywhere always updates the pointer
+stage.addEventListener('pointerenter', () => updateCursor());
+stage.addEventListener('pointermove', () => { if (!drag && !S.guide && cursorKey !== wantCursorKey()) updateCursor(); });
 function updateCursor() {
+  cursorKey = wantCursorKey();
   baseCursor = '';
   if (S.tool === 'ink' && S.tablet.sizeRing && S.nb) {
     const p = activePreset(), d = clamp(Math.round((p?.size || 3) * S.view.scale * penK()), 5, 110), W = d + 6, c = W / 2;
