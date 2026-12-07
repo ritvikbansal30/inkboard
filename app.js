@@ -2795,6 +2795,7 @@ function renderHome(focusSearch) {
       ${CLOUD ? (CS.user ? `<button class="hm-nav" data-a="acct" title="Signed in as ${esc(CS.user.email)}">${icon('live')}<span>${esc(syncLabel())}</span></button>` : `<button class="hm-nav" data-a="acct">${icon('share')}<span>Sign in to sync</span></button>`) : ''}
       ${matchMedia('(display-mode: standalone)').matches ? '' : `<button class="hm-nav" data-a="install">${icon('download')}<span>Install as app</span></button>`}
       ${folderOK ? `<button class="hm-nav hm-folder" data-a="folder" title="Change notes folder">${icon('folder')}<span>${esc(FS.dir.name)}<small>${unsaved ? 'Saving…' : 'All saved'} · change</small></span></button>` : ''}
+      <button class="hm-nav" data-a="settings">${icon('gear')}<span>Settings</span></button>
       <div class="hm-help"><div class="q">?</div><b>Shortcuts & help</b><p>Every tool, key and what's new in Inkboard.</p><button data-a="help">Open help</button></div>
     </aside>
     <main class="hm-main">
@@ -2826,6 +2827,7 @@ function renderHome(focusSearch) {
   on('board', mkBoard); on('board2', mkBoard); on('board3', mkBoard);
   on('infboard', async () => { closeHome(); await openNotebook(newInfBoard()); saveNow(); });
   on('help', openHelp);
+  on('settings', () => openSettings(home.querySelector('[data-a=settings]')));
   on('acct', () => !CS.user ? openAccount() : CS.syncStat?.failed.length && SYNC ? syncAll(true) : openSettings(home.querySelector('[data-a=acct]')));
   on('pdf', () => pickFile('#filePdf', f => { closeHome(); importPdf(f, false); }));
   on('restore', () => pickFile('#fileBackup', f => { closeHome(); importBackup(f); }));
