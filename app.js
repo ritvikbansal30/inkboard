@@ -928,7 +928,19 @@ function buttonAction(e) {
 
 stage.addEventListener('pointerdown', e => {
   if (e.target.closest?.('#selBar, #zoomCtl, .text-editor, .cell-editor')) return;
-  if (e.pointerType === 'touch' && !S.tablet.fingerDraw) { closePopover(); touchDown(e); return; }
+  if (e.pointerType === 'pen') LS.set('seenPen', 1);
+  if (e.pointerType === 'touch' && !S.tablet.fingerDraw) { closePopover(); maybeAskSmartboard(); touchDown(e); return; }
+  if (e.pointerType === 'touch' && S.tablet.fingerDraw) {   // smartboard / touch-writes mode
+    SB.pos.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (SB.pos.size >= 2 || touches.size) {   // a second finger: it's a move/zoom, not writing — drop the stroke just started
+      if (drag && drag.touch) { drag = null; invalidate('live'); }
+      if (SB.tmp) { setTool(SB.tmp); SB.tmp = null; }
+      for (const [id, p] of SB.pos) touches.set(id, p);
+      capture(e); startTouchGesture(); return;
+    }
+    // palm or the side of the hand (big contact) rubs out, like a real board duster
+    if (S.tablet.palmErase !== false && (e.width || 0) * (e.height || 0) > 40 * 40 && S.tool !== 'eraser') { SB.tmp = S.tool; setTool('eraser'); }
+  }
   if (drag && (drag.mode === 'tpan' || drag.mode === 'tpinch')) drag = null;
   closePopover();
   if (S.editingText) { const was = S.editingText; finishText(); if (S.tool === 'text' && !was.fresh) return; if (S.tool === 'text') return; }
@@ -960,7 +972,7 @@ stage.addEventListener('pointerdown', e => {
   if (tool === 'ink') {
     const pr = activePreset();
     drag = {
-      mode: 'ink', anchor: { sx: P.sx, sy: P.sy }, holdT: S.tablet.snap ? setTimeout(holdSnap, HOLD_MS) : 0,
+      mode: 'ink', touch: e.pointerType === 'touch', anchor: { sx: P.sx, sy: P.sy }, holdT: S.tablet.snap ? setTimeout(holdSnap, HOLD_MS) : 0,
       item: { t: 'ink', hl: pr.kind === 'highlighter', color: pr.color, size: r2(pr.size * penK()), opacity: pr.opacity, style: pr.style,
         sim: e.pointerType !== 'pen' && pr.pressure && pr.kind === 'pen', pts: [[r2(P.x), r2(P.y), pressureOf(e, pr)]] },
     };
@@ -1122,6 +1134,24 @@ const endDrag = e => {
   C.live.style.mixBlendMode = 'normal';
   invalidate('live');
 };
+const SB = { pos: new Map(), tmp: null };   // smartboard touches
+const sbUp = e => { if (e.pointerType !== 'touch') return; SB.pos.delete(e.pointerId); if (!SB.pos.size && SB.tmp) { const t = SB.tmp; SB.tmp = null; setTimeout(() => setTool(t), 0); } };
+stage.addEventListener('pointerup', sbUp, true); stage.addEventListener('pointercancel', sbUp, true);
+stage.addEventListener('pointermove', e => { if (e.pointerType === 'touch' && SB.pos.has(e.pointerId)) SB.pos.set(e.pointerId, { x: e.clientX, y: e.clientY }); }, true);
+// first touch on a big touch screen where no pen has ever been seen: probably a smartboard — offer touch-writes once
+function maybeAskSmartboard() {
+  if (LS.get('sbAsked', false) || LS.get('seenPen', false) || PHONE || Math.max(screen.width, screen.height) < 1500) return;
+  LS.set('sbAsked', true);
+  card.innerHTML = `<h2>Writing on a smartboard?</h2><div class="sub">Turn on <b>Touch writes</b>: the board pen (or a finger) writes, <b>two fingers</b> move and zoom the page, and your <b>palm</b> rubs out. You can switch it any time with the ✍️ button in the top bar.</div>
+    <div class="btnrow"><button class="pbtn primary" data-y>Turn on Touch writes</button><button class="pbtn" data-n>No, touch moves the page</button></div>`;
+  modal.hidden = false;
+  card.querySelector('[data-y]').onclick = () => { setTouchWrites(true); closeModal(); };
+  card.querySelector('[data-n]').onclick = closeModal;
+}
+function setTouchWrites(on) {
+  S.tablet.fingerDraw = on; savePrefs(); drag = null; touches.clear(); SB.pos.clear();
+  $('#btnTouch')?.classList.toggle('on', on); toast(on ? 'Touch writes: one finger/board pen writes · two fingers move & zoom · palm erases' : 'Touch moves the page (pen writes)', 2600);
+}
 stage.addEventListener('pointerup', endDrag);
 stage.addEventListener('pointercancel', endDrag);
 stage.addEventListener('pointerleave', () => { if (!drag) { S.hover = null; invalidate('live'); } });
@@ -3120,6 +3150,7 @@ function openTablet() {
   card.querySelector('[data-scrib]').onchange = e => { T.scribble = e.target.checked; savePrefs(); };
   card.querySelector('[data-finger]').onchange = e => { T.fingerDraw = e.target.checked; savePrefs(); };
 }
+{ const b = $('#btnTouch'); if (navigator.maxTouchPoints > 0 && !PHONE) b.hidden = false; b.classList.toggle('on', !!S.tablet.fingerDraw); b.onclick = () => setTouchWrites(!S.tablet.fingerDraw); }
 $('#btnSettings').onclick = e => openSettings(e.currentTarget);
 
 /* ================= ruler & protractor (Drawboard-style) ================= */
