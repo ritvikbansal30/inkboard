@@ -507,7 +507,8 @@ const ensurePdfDebounced = debounce((p, s) => ensurePdf(p, s), 160);
 /* ================= stage & rendering ================= */
 const stage = $('#stage');
 const C = { bg: $('#bgC'), obj: $('#objC'), hl: $('#hlC'), ink: $('#inkC'), live: $('#liveC') };
-const X = Object.fromEntries(Object.entries(C).map(([k, c]) => [k, c.getContext('2d')]));
+// the live layer (what you're drawing right now) skips the browser's compositor queue: ink appears a frame or two sooner
+const X = Object.fromEntries(Object.entries(C).map(([k, c]) => [k, k === 'live' ? (c.getContext('2d', { desynchronized: true }) || c.getContext('2d')) : c.getContext('2d')]));
 function resizeCanvases() {
   const w = stage.clientWidth, h = stage.clientHeight, d = DPR();
   for (const c of Object.values(C)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
@@ -1033,6 +1034,7 @@ stage.addEventListener('pointermove', e => {
     case 'ink': {
       const pr = activePreset();
       for (const ev of evs.length ? evs : [e]) { const q = evPt(ev), [qx, qy] = drag.snap ? guideSnap(q.x, q.y, drag.item.size) : [q.x, q.y]; drag.item.pts.push([r2(qx), r2(qy), pressureOf(ev, pr)]); }
+      if (canDrawIncrementally(drag) && !raf) { drawInkIncrement(X.live, drag); }   // draw now, not at the next screen refresh
       if (HAP.feel) { const n = drag.item.pts.length; if (n > 1) { const A = drag.item.pts[n - 2], B = drag.item.pts[n - 1]; hapticFeel(e, Math.hypot(B[0] - A[0], B[1] - A[1]) * S.view.scale); } }
       drag.pred = null;
       if (drag.snap) drag.pred = [];
