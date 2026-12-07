@@ -507,8 +507,7 @@ const ensurePdfDebounced = debounce((p, s) => ensurePdf(p, s), 160);
 /* ================= stage & rendering ================= */
 const stage = $('#stage');
 const C = { bg: $('#bgC'), obj: $('#objC'), hl: $('#hlC'), ink: $('#inkC'), live: $('#liveC') };
-// the live layer (what you're drawing right now) skips the browser's compositor queue: ink appears a frame or two sooner
-const X = Object.fromEntries(Object.entries(C).map(([k, c]) => [k, k === 'live' ? (c.getContext('2d', { desynchronized: true }) || c.getContext('2d')) : c.getContext('2d')]));
+const X = Object.fromEntries(Object.entries(C).map(([k, c]) => [k, k === 'live' ? c.getContext('2d') : c.getContext('2d')]));
 function resizeCanvases() {
   const w = stage.clientWidth, h = stage.clientHeight, d = DPR();
   for (const c of Object.values(C)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
@@ -933,14 +932,18 @@ stage.addEventListener('pointerdown', e => {
   if (e.pointerType === 'touch' && !S.tablet.fingerDraw) { closePopover(); maybeAskSmartboard(); touchDown(e); return; }
   if (e.pointerType === 'touch' && S.tablet.fingerDraw) {   // smartboard / touch-writes mode
     SB.pos.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (SB.pos.size >= 2 || touches.size) {   // a second finger: it's a move/zoom, not writing — drop the stroke just started
+    const others = [...SB.pos].filter(([id]) => id !== e.pointerId).map(([, p]) => p);
+    const farFinger = others.some(p => Math.hypot(p.x - e.clientX, p.y - e.clientY) > 80);   // some boards report a second, ghost contact right next to the pen: ignore it
+    if (!farFinger && others.length) { SB.pos.delete(e.pointerId); return; }
+    if (farFinger || touches.size) {   // a second finger: it's a move/zoom, not writing — drop the stroke just started
       if (drag && drag.touch) { drag = null; invalidate('live'); }
       if (SB.tmp) { setTool(SB.tmp); SB.tmp = null; }
       for (const [id, p] of SB.pos) touches.set(id, p);
       capture(e); startTouchGesture(); return;
     }
     // palm or the side of the hand (big contact) rubs out, like a real board duster
-    if (S.tablet.palmErase !== false && (e.width || 0) * (e.height || 0) > 40 * 40 && S.tool !== 'eraser') { SB.tmp = S.tool; setTool('eraser'); }
+    // off unless switched on: many boards report the pen itself as a wide contact
+    if (S.tablet.palmErase && Math.min(e.width || 0, e.height || 0) > 90 && S.tool !== 'eraser') { SB.tmp = S.tool; setTool('eraser'); }
   }
   if (drag && (drag.mode === 'tpan' || drag.mode === 'tpinch')) drag = null;
   closePopover();
@@ -1033,7 +1036,12 @@ stage.addEventListener('pointermove', e => {
     case 'pan': S.view.x = drag.vx + e.clientX - drag.sx; S.view.y = drag.vy + e.clientY - drag.sy; limitScroll(); S.autoFit = false; viewChanged(); return;
     case 'ink': {
       const pr = activePreset();
-      for (const ev of evs.length ? evs : [e]) { const q = evPt(ev), [qx, qy] = drag.snap ? guideSnap(q.x, q.y, drag.item.size) : [q.x, q.y]; drag.item.pts.push([r2(qx), r2(qy), pressureOf(ev, pr)]); }
+      for (const ev of evs.length ? evs : [e]) {
+        const q = evPt(ev); let [qx, qy] = drag.snap ? guideSnap(q.x, q.y, drag.item.size) : [q.x, q.y];
+        // board / finger input is jittery and coarse: smooth it a little so lines come out clean instead of choppy
+        const L = drag.touch && drag.item.pts[drag.item.pts.length - 1]; if (L) { qx = L[0] + (qx - L[0]) * 0.6; qy = L[1] + (qy - L[1]) * 0.6; }
+        drag.item.pts.push([r2(qx), r2(qy), pressureOf(ev, pr)]);
+      }
       if (canDrawIncrementally(drag) && !raf) { drawInkIncrement(X.live, drag); }   // draw now, not at the next screen refresh
       if (HAP.feel) { const n = drag.item.pts.length; if (n > 1) { const A = drag.item.pts[n - 2], B = drag.item.pts[n - 1]; hapticFeel(e, Math.hypot(B[0] - A[0], B[1] - A[1]) * S.view.scale); } }
       drag.pred = null;
@@ -1144,7 +1152,7 @@ stage.addEventListener('pointermove', e => { if (e.pointerType === 'touch' && SB
 function maybeAskSmartboard() {
   if (LS.get('sbAsked', false) || LS.get('seenPen', false) || PHONE || Math.max(screen.width, screen.height) < 1500) return;
   LS.set('sbAsked', true);
-  card.innerHTML = `<h2>Writing on a smartboard?</h2><div class="sub">Turn on <b>Touch writes</b>: the board pen (or a finger) writes, <b>two fingers</b> move and zoom the page, and your <b>palm</b> rubs out. You can switch it any time with the ✍️ button in the top bar.</div>
+  card.innerHTML = `<h2>Writing on a smartboard?</h2><div class="sub">Turn on <b>Touch writes</b>: the board pen (or a finger) writes, <b>two fingers</b> move and zoom the page, and your <b>palm</b> can rub out (turn on in ⚙ → Pen & tablet settings). You can switch it any time with the ✍️ button in the top bar.</div>
     <div class="btnrow"><button class="pbtn primary" data-y>Turn on Touch writes</button><button class="pbtn" data-n>No, touch moves the page</button></div>`;
   modal.hidden = false;
   card.querySelector('[data-y]').onclick = () => { setTouchWrites(true); closeModal(); };
@@ -1152,7 +1160,7 @@ function maybeAskSmartboard() {
 }
 function setTouchWrites(on) {
   S.tablet.fingerDraw = on; savePrefs(); drag = null; touches.clear(); SB.pos.clear();
-  $('#btnTouch')?.classList.toggle('on', on); toast(on ? 'Touch writes: one finger/board pen writes · two fingers move & zoom · palm erases' : 'Touch moves the page (pen writes)', 2600);
+  $('#btnTouch')?.classList.toggle('on', on); toast(on ? 'Touch writes: one finger/board pen writes · two fingers move & zoom' : 'Touch moves the page (pen writes)', 2600);
 }
 stage.addEventListener('pointerup', endDrag);
 stage.addEventListener('pointercancel', endDrag);
@@ -3097,6 +3105,7 @@ function openTablet() {
         <label class="toggle"><input type="checkbox" data-ring ${T.sizeRing ? 'checked' : ''}> Show a pen-size ring instead of the normal pointer</label>
         <label class="toggle"><input type="checkbox" data-spen ${T.screenPens !== false ? 'checked' : ''}> Same pen thickness at every zoom and page size</label>
         <label class="toggle"><input type="checkbox" data-scrib ${T.scribble ? 'checked' : ''}> Scribble over ink to erase it</label>
+        <label class="toggle"><input type="checkbox" data-palm ${T.palmErase ? 'checked' : ''}> Smartboard: palm rubs out (very wide touches erase)</label>
         <label class="toggle"><input type="checkbox" data-finger ${T.fingerDraw ? 'checked' : ''}> Draw with finger (off: fingers pan and pinch-zoom, palm ignored)</label>
         <div class="note">Soft gives thick lines with light pressure; Firm needs more force. Pressure only affects pens with "Use pen pressure" on.</div>
       </div>
@@ -3150,6 +3159,7 @@ function openTablet() {
   card.querySelector('[data-ring]').onchange = e => { T.sizeRing = e.target.checked; savePrefs(); updateCursor(); };
   card.querySelector('[data-spen]').onchange = e => { T.screenPens = e.target.checked; savePrefs(); updateCursor(); };
   card.querySelector('[data-scrib]').onchange = e => { T.scribble = e.target.checked; savePrefs(); };
+  card.querySelector('[data-palm]').onchange = e => { T.palmErase = e.target.checked; savePrefs(); };
   card.querySelector('[data-finger]').onchange = e => { T.fingerDraw = e.target.checked; savePrefs(); };
 }
 { const b = $('#btnTouch'); if (navigator.maxTouchPoints > 0 && !PHONE) b.hidden = false; b.classList.toggle('on', !!S.tablet.fingerDraw); b.onclick = () => setTouchWrites(!S.tablet.fingerDraw); }

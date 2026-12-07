@@ -1,5 +1,5 @@
 // Inkboard offline cache: the app keeps working when the local server is off.
-const CACHE = 'inkboard-v77';
+const CACHE = 'inkboard-v78';
 const CORE = ['./', './index.html', './styles.css', './app.js', './physics.js', './calc.js', './cloud.js', './cloud-config.js', './manifest.webmanifest', './icon.svg', './icon-512.png', './vendor/fonts/outfit-latin-400-normal.woff2', './vendor/fonts/outfit-latin-600-normal.woff2',
   './vendor/pdf.min.mjs', './vendor/pdf.worker.min.mjs', './vendor/perfect-freehand.mjs', './vendor/pdf-lib.esm.min.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE))); self.skipWaiting(); });
