@@ -22,7 +22,7 @@ It's a single-page web app: vanilla JavaScript ES modules, **no build step**. De
 |---|---|---|
 | GitHub | user **`ritvikbansal30`**, repo **`ritvikbansal30/inkboard`** (branch `main`) | Source of truth. Pushing to `main` deploys the site. |
 | GitHub Pages | **https://ritvikbansal30.github.io/inkboard/** | Serves the repo root. `.nojekyll` present. |
-| Firebase | project **`inkboard-ba960`** (Auth + Firestore, no Storage bucket) | Console: https://console.firebase.google.com/project/inkboard-ba960 . Sign-in methods enabled: Google, Email link. Authorized domains include `ritvikbansal30.github.io`. |
+| Firebase | project **`inkboard-ba960`** (Auth + Firestore, no Storage bucket) | Console: https://console.firebase.google.com/project/inkboard-ba960 . Sign-in methods enabled: Google, Email link, and (needed for "Password for other browsers") Email/Password. Authorized domains include `ritvikbansal30.github.io`. |
 | Firestore rules | file `firestore.rules` in the repo | After any change, the owner must paste it into Firebase console → Firestore → Rules → **Publish** (select all, replace). |
 | GitHub Actions | workflow `.github/workflows/android.yml` | Builds the Android APK. Optional repo secrets (owner adds them in GitHub → Settings → Secrets and variables → Actions): `KEYSTORE_B64` (base64 of a release keystore, alias `inkboard`), `KEYSTORE_PASS`, `OCS_AUTH_CODE` (Oppo pen approval code, once granted). Without the keystore secrets each build uses a temporary key. |
 | Oppo developer platform | https://developers.oppomobile.com (not registered yet) | Needed for the Stylo 2 pen permission (see section 9). |

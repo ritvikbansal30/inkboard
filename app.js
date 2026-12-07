@@ -1975,7 +1975,7 @@ function openSettings(anchor) {
   const acct = !CLOUD ? '' : CS.user
     ? `<div class="lbl">Sync across devices</div><label class="pp-switch"><span><b>Sync my notebooks</b><small>${esc(CS.user.email)} · same account on Mac and tablet</small></span><input type="checkbox" data-sync ${SYNC ? 'checked' : ''}><i></i></label>
        <div class="note" data-sst>${CS.syncStat ? (CS.syncStat.running ? `Syncing… ${CS.syncStat.done} of ${CS.syncStat.total || '?'}` : `Last sync: ${CS.syncStat.done} of ${CS.syncStat.total} notebooks${CS.syncStat.failed.length ? ` · couldn't sync ${CS.syncStat.failed.map(esc).join(', ')}` : ' · all good'}`) : ''}</div>
-       <div class="menu" style="margin:4px -6px 0"><button data-syncnow>${icon('live')}Sync all notebooks now</button><button data-out>${icon('x')}Sign out</button></div>`
+       <div class="menu" style="margin:4px -6px 0"><button data-syncnow>${icon('live')}Sync all notebooks now</button><button data-pw>${icon('share')}Password for other browsers…</button><button data-out>${icon('x')}Sign out</button></div>`
     : `<div class="lbl">Sync across devices</div><div class="menu" style="margin:0 -6px"><button data-in>${icon('share')}Sign in to sync…</button></div>`;
   openPopover(anchor, `<h4>Settings</h4>
     <div class="menu" style="margin:0 -6px 4px"><button data-tab>${icon('pen')}Pen & tablet settings…</button>
@@ -1984,6 +1984,7 @@ function openSettings(anchor) {
     el.querySelector('[data-in]')?.addEventListener('click', () => { closePopover(); openAccount(); });
     el.querySelector('[data-out]')?.addEventListener('click', async () => { closePopover(); await CLOUD.signOut(); toast('Signed out', 1200); });
     el.querySelector('[data-syncnow]')?.addEventListener('click', () => { closePopover(); syncAll(true); });
+    el.querySelector('[data-pw]')?.addEventListener('click', () => { closePopover(); openPasswordDialog(); });
     el.querySelector('[data-sync]')?.addEventListener('change', e => { SYNC = e.target.checked; LS.set('sync', SYNC); watchMineList(); if (SYNC) { watchOwn(S.nb); cloudSoon(true); syncAll(); toast('Syncing your notebooks', 1500); } else { watchOwn(null); toast('Sync off: notebooks stay on this device', 2000); } });
     el.querySelector('[data-tab]').onclick = () => { closePopover(); openTablet(); };
     el.querySelector('[data-dtap]').onclick = () => { closePopover(); learnDoubleTap(); };
@@ -4329,7 +4330,15 @@ function signInBlock(why) {
   return `<div class="sh-sign"><p>${why}</p>
     <button class="pbtn primary" data-g>${icon('share')}Continue with Google</button>
     <div class="sh-or">or get a sign-in link by email</div>
-    <div class="sh-row"><input type="email" data-em placeholder="you@example.com"><button class="pbtn" data-el>Send link</button></div></div>`;
+    <div class="sh-row"><input type="email" data-em placeholder="you@example.com"><button class="pbtn" data-el>Send link</button></div>
+    <details class="sh-more"><summary>Google and email aren't signed in on this browser?</summary>
+      <div class="sh-or">sign in with your Inkboard password</div>
+      <div class="sh-row"><input type="email" data-pe placeholder="you@example.com" autocomplete="username"><input type="password" data-pp placeholder="Password" autocomplete="current-password"><button class="pbtn primary" data-pi>Sign in</button></div>
+      <div class="sh-hint">Set the password once on a device where you're already signed in: ⚙ Settings → Password for other browsers. <a href="#" data-pr>Forgot it?</a></div>
+      <div class="sh-or">or paste a sign-in link you opened on your phone</div>
+      <div class="sh-row"><input data-pl placeholder="https://…  (the link from the email)"><button class="pbtn" data-pg>Use link</button></div>
+      <div class="sh-hint">Send the link above to your email, open the email on your phone, copy the link (long-press → Copy link) and paste it here.</div>
+    </details></div>`;
 }
 function wireSignIn(root, after) {
   root.querySelector('[data-g]')?.addEventListener('click', async () => { try { await CLOUD.signInGoogle(); after?.(); } catch (e) { toast(e.message, 3000); } });
@@ -4337,7 +4346,37 @@ function wireSignIn(root, after) {
     const em = root.querySelector('[data-em]').value.trim(); if (!/\S+@\S+\.\S+/.test(em)) return toast('Enter your email address', 1500);
     try { await CLOUD.sendEmailLink(em); toast('Sign-in link sent. Open it from your email on this device.', 4000); } catch (e) { toast(e.message, 3500); }
   });
-  root.querySelector('[data-em]')?.addEventListener('keydown', e => e.stopPropagation());
+  root.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => e.stopPropagation()));
+  const authMsg = e => /operation-not-allowed/.test(e.code || e.message) ? 'Password sign-in is switched off. In Firebase console → Authentication → Sign-in method, enable "Email/Password".'
+    : /invalid-credential|wrong-password|user-not-found|invalid-login/.test(e.code || e.message) ? 'Wrong email or password (or no password set yet for this account).' : e.message;
+  const em = () => (root.querySelector('[data-pe]')?.value || root.querySelector('[data-em]')?.value || '').trim();
+  root.querySelector('[data-pi]')?.addEventListener('click', async () => {
+    const pw = root.querySelector('[data-pp]').value; if (!/\S+@\S+\.\S+/.test(em()) || !pw) return toast('Enter your email and password', 1800);
+    try { await CLOUD.signInPassword(em(), pw); toast('Signed in', 1200); after?.(); } catch (e) { toast(authMsg(e), 5000); }
+  });
+  root.querySelector('[data-pp]')?.addEventListener('keydown', e => { if (e.key === 'Enter') root.querySelector('[data-pi]').click(); });
+  root.querySelector('[data-pr]')?.addEventListener('click', async e => { e.preventDefault(); if (!/\S+@\S+\.\S+/.test(em())) return toast('Type your email first', 1800); try { await CLOUD.resetPassword(em()); toast('Password reset email sent', 3000); } catch (er) { toast(authMsg(er), 4000); } });
+  root.querySelector('[data-pg]')?.addEventListener('click', async () => {
+    const link = root.querySelector('[data-pl]').value.trim(); let e2 = em() || prompt('Which email was the link sent to?') || '';
+    try { await CLOUD.finishLink(link, e2); toast('Signed in', 1200); after?.(); } catch (e) { toast(authMsg(e), 4000); }
+  });
+}
+// set or change the password used to sign in on other browsers
+function openPasswordDialog() {
+  const has = CLOUD.hasPassword?.();
+  card.innerHTML = `<h2>${has ? 'Change' : 'Set'} password for other browsers</h2>
+    <div class="sub">Lets you sign in as <b>${esc(CS.user.email)}</b> on any browser, even where Google and your email aren't signed in. Use at least 8 characters.</div>
+    <div class="sh-row"><input type="password" data-a1 placeholder="New password" autocomplete="new-password"></div>
+    <div class="sh-row"><input type="password" data-a2 placeholder="Type it again" autocomplete="new-password"></div>
+    <div class="btnrow"><button class="pbtn" data-x>Cancel</button><button class="pbtn primary" data-ok>Save password</button></div>`;
+  modal.hidden = false; card.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => e.stopPropagation()));
+  card.querySelector('[data-x]').onclick = closeModal;
+  card.querySelector('[data-ok]').onclick = async () => {
+    const p1 = card.querySelector('[data-a1]').value, p2 = card.querySelector('[data-a2]').value;
+    if (p1.length < 8) return toast('Use at least 8 characters', 1800); if (p1 !== p2) return toast("The two passwords don't match", 1800);
+    try { await CLOUD.setPassword(p1); closeModal(); toast('Password saved. On another browser: Sign in → "Google and email aren\'t signed in…"', 5000); }
+    catch (e) { toast(/requires-recent-login/.test(e.code || e.message) ? 'For safety, sign out and back in on this device, then set the password again.' : /operation-not-allowed/.test(e.code || e.message) ? 'Password sign-in is switched off. In Firebase console → Authentication → Sign-in method, enable "Email/Password".' : e.message, 6000); }
+  };
 }
 
 /* ---------- teacher: share dialog (students, roles, visible pages) ---------- */

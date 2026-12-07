@@ -972,3 +972,7 @@ body.phone #cpanel{width:100%;border-radius:0}
 .rec-player video,.rec-player iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;object-fit:contain}
 .rec-player .rec-note{color:#ddd}
 body.phone .modal-card.rec-card{width:100vw;padding:14px}
+.sh-more{margin-top:12px;font-size:13px}
+.sh-more summary{cursor:pointer;color:#5a4cc8;font-weight:500}
+.sh-hint{font-size:12px;color:var(--muted);margin:4px 2px 8px;line-height:1.4}
+.sh-row input[type=password]{flex:1}

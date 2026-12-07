@@ -48,6 +48,20 @@ async function firebaseCloud(cfg) {
       localStorage.setItem('inkboard.signinEmail', email);
     },
     signOut: () => A.signOut(auth),
+    // password sign-in, for browsers where Google and the mailbox are not signed in
+    hasPassword: () => !!auth.currentUser?.providerData.some(x => x.providerId === 'password'),
+    async setPassword(pw) {
+      const u = auth.currentUser; if (!u) throw new Error('Sign in first');
+      if (u.providerData.some(x => x.providerId === 'password')) return A.updatePassword(u, pw);
+      return A.linkWithCredential(u, A.EmailAuthProvider.credential(u.email, pw));
+    },
+    signInPassword: (email, pw) => A.signInWithEmailAndPassword(auth, lc(email), pw),
+    resetPassword: email => A.sendPasswordResetEmail(auth, lc(email)),
+    // a sign-in link copied from the email (opened on a phone, pasted here)
+    async finishLink(link, email) {
+      if (!A.isSignInWithEmailLink(auth, link)) throw new Error('That is not an Inkboard sign-in link');
+      return A.signInWithEmailLink(auth, lc(email), link);
+    },
     // a short-lived Google Drive token (only files Inkboard itself creates): class recordings live in the teacher's own Drive
     async driveToken() {
       const p = new A.GoogleAuthProvider(); p.addScope('https://www.googleapis.com/auth/drive.file');
@@ -172,6 +186,7 @@ function mockCloud(email) {
     kind: 'mock', user,
     onAuth: cb => { cb(user); return () => {}; },
     signInGoogle: async () => { throw new Error('mock: use ?as=email'); }, sendEmailLink: async () => {}, signOut: async () => {},
+    hasPassword: () => !!localStorage.getItem(K + 'pw.' + user?.email), setPassword: async pw => localStorage.setItem(K + 'pw.' + user.email, pw), signInPassword: async () => { throw new Error('mock: use ?as=email'); }, resetPassword: async () => {}, finishLink: async () => { throw new Error('mock'); },
     driveToken: async () => 'mock',
     async putMeta(nb, students, roles, extra = {}) { set('nb.' + nb.id, { owner: user.uid, ownerName: user.name, ownerEmail: user.email, name: nb.name, students: students.map(lc), roles: roles || {}, order: nb.pages.map(p => p.id), sources: nb.sources || {}, updated: Date.now(), ...extra }); },
     async putPage(nbId, p, i, vis = true, extra = {}) { const { items, base, others, ...meta } = p; set(`pg.${nbId}.${p.id}`, { ...JSON.parse(JSON.stringify(meta)), i, vis, ...extra, items: JSON.parse(JSON.stringify(items)) }); },
