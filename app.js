@@ -14,7 +14,8 @@ const MAG = { centres: null, els: null };   // dock magnification state
 const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const DPR = () => window.devicePixelRatio || 1;
+let DPR_CAP = 0;   // big screens in fast mode: fewer canvas pixels to push
+const DPR = () => { const d = window.devicePixelRatio || 1; return DPR_CAP ? Math.min(d, DPR_CAP) : d; };
 const r2 = n => Math.round(n * 100) / 100;
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 function hexToRgb(h) { h = h.replace('#', ''); if (h.length === 3) h = [...h].map(c => c + c).join(''); const n = parseInt(h, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
@@ -506,10 +507,16 @@ const ensurePdfDebounced = debounce((p, s) => ensurePdf(p, s), 160);
 
 /* ================= stage & rendering ================= */
 const stage = $('#stage');
-const C = { bg: $('#bgC'), obj: $('#objC'), hl: $('#hlC'), ink: $('#inkC'), live: $('#liveC') };
+const C = { bg: $('#bgC'), obj: $('#objC'), hl: $('#hlC'), ink: $('#inkC'), live: $('#liveC'), tip: $('#tipC') };
 const X = Object.fromEntries(Object.entries(C).map(([k, c]) => [k, k === 'live' ? c.getContext('2d') : c.getContext('2d')]));
+const fastMode = () => S.tablet.fast ?? !!S.tablet.fingerDraw;
+let stRect = null, tipBox = null;
+addEventListener('scroll', () => { stRect = null; }, true); addEventListener('resize', () => { stRect = null; });
 function resizeCanvases() {
-  const w = stage.clientWidth, h = stage.clientHeight, d = DPR();
+  const w = stage.clientWidth, h = stage.clientHeight, raw = window.devicePixelRatio || 1;
+  // fast mode (on by default with Touch writes): cap the canvases near 4 million pixels so a 4K board stays quick
+  DPR_CAP = fastMode() && w * h * raw * raw > 5e6 ? Math.max(1, Math.sqrt(4.2e6 / (w * h))) : 0;
+  const d = DPR(); stRect = null; tipBox = null;
   for (const c of Object.values(C)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
   invalidate('bg', 'ink', 'live');
 }
@@ -684,6 +691,7 @@ function drawInk() {
 function drawLive() {
   DARK = isDarkPage(curPage());
   if (drag?.mode === 'ink' && canDrawIncrementally(drag)) return drawInkIncrement(X.live, drag);
+  clearTip();
   const ctx = X.live; clearCtx(ctx); setView(ctx);
   const sc = S.view.scale;
   drawGuide(ctx, sc);
@@ -914,7 +922,7 @@ function coverImage() {
 let drag = null, spaceDown = false;
 const capture = e => { try { stage.setPointerCapture(e.pointerId); } catch {} };
 const HOLD_MS = 550;
-function evPt(e) { const r = stage.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top; return { sx, sy, x: (sx - S.view.x) / S.view.scale, y: (sy - S.view.y) / S.view.scale }; }
+function evPt(e) { const r = stRect || (stRect = stage.getBoundingClientRect()), sx = e.clientX - r.left, sy = e.clientY - r.top; return { sx, sy, x: (sx - S.view.x) / S.view.scale, y: (sy - S.view.y) / S.view.scale }; }
 const CURVES = { soft: 0.55, normal: 1, firm: 1.7 };
 function curvePressure(raw) { const m = S.tablet.min, g = CURVES[S.tablet.curve] || 1; return clamp(m + (1 - m) * Math.pow(clamp(raw, 0.001, 1), g), 0.03, 1); }
 function pressureOf(e, preset) { return (e.pointerType === 'pen' && preset.pressure) ? curvePressure(e.pressure || 0.5) : 0.5; }
@@ -927,6 +935,7 @@ function buttonAction(e) {
 }
 
 stage.addEventListener('pointerdown', e => {
+  stRect = null;
   if (e.target.closest?.('#selBar, #zoomCtl, .text-editor, .cell-editor')) return;
   if (e.pointerType === 'pen') LS.set('seenPen', 1);
   if (e.pointerType === 'touch' && !S.tablet.fingerDraw) { closePopover(); maybeAskSmartboard(); touchDown(e); return; }
@@ -1041,6 +1050,7 @@ stage.addEventListener('pointermove', e => {
         // board / finger input is jittery and coarse: smooth it a little so lines come out clean instead of choppy
         const L = drag.touch && drag.item.pts[drag.item.pts.length - 1]; if (L) { qx = L[0] + (qx - L[0]) * 0.6; qy = L[1] + (qy - L[1]) * 0.6; }
         drag.item.pts.push([r2(qx), r2(qy), pressureOf(ev, pr)]);
+        drag.raw = drag.touch && !drag.snap ? [q.x, q.y] : null;
       }
       if (canDrawIncrementally(drag) && !raf) { drawInkIncrement(X.live, drag); }   // draw now, not at the next screen refresh
       if (HAP.feel) { const n = drag.item.pts.length; if (n > 1) { const A = drag.item.pts[n - 2], B = drag.item.pts[n - 1]; hapticFeel(e, Math.hypot(B[0] - A[0], B[1] - A[1]) * S.view.scale); } }
@@ -1115,11 +1125,15 @@ const endDrag = e => {
     case 'tsel': textUp(); break;
     case 'ink': {
       clearTimeout(d.holdT);
+      if (d.raw && !d.straight) { const L = d.item.pts[d.item.pts.length - 1]; if (Math.hypot(L[0] - d.raw[0], L[1] - d.raw[1]) > 0.5 / S.view.scale) d.item.pts.push([r2(d.raw[0]), r2(d.raw[1]), L[2]]); }   // touch strokes are smoothed and trail the finger: finish exactly where it lifted
       const it = { ...d.item, id: uid() };
       if (S.tablet.scribble && !it.hl && !d.snap && !d.straight && scribbleErase(page, it)) { invalidate('ink'); break; }
       const before = page.items; page.items = [...before, it]; commit(page, before);
       if (it.hl) { S.lastHl = activePreset().id; } else S.lastPen = activePreset().id;
-      invalidate('ink'); break;
+      // plain ink goes straight on top of the ink layer: no need to redraw every stroke on the page after each one
+      if (!it.hl && (it.opacity ?? 1) >= 1 && !dirty.ink) { const c = X.ink; DARK = isDarkPage(page); setView(c); c.save(); c.beginPath(); c.rect(0, 0, page.w, page.h); c.clip(); drawItem(c, it); c.restore(); }
+      else invalidate('ink');
+      break;
     }
     case 'shape': { clearTimeout(d.mt);
       const s = d.s, tiny = Math.abs(s.x2 - s.x1) < 3 / S.view.scale && Math.abs(s.y2 - s.y1) < 3 / S.view.scale, stamp = /tick|cross|star/.test(s.kind);
@@ -1159,7 +1173,7 @@ function maybeAskSmartboard() {
   card.querySelector('[data-n]').onclick = closeModal;
 }
 function setTouchWrites(on) {
-  S.tablet.fingerDraw = on; savePrefs(); drag = null; touches.clear(); SB.pos.clear();
+  S.tablet.fingerDraw = on; savePrefs(); drag = null; touches.clear(); SB.pos.clear(); resizeCanvases();
   $('#btnTouch')?.classList.toggle('on', on); toast(on ? 'Touch writes: one finger/board pen writes · two fingers move & zoom' : 'Touch moves the page (pen writes)', 2600);
 }
 stage.addEventListener('pointerup', endDrag);
@@ -1395,6 +1409,7 @@ function startText(x, y, existing) {
     hd.addEventListener('pointermove', move); hd.addEventListener('pointerup', up);
   });
   hd.addEventListener('dblclick', e => { e.preventDefault(); e.stopPropagation(); t.bw = 0; t.noAuto = true; t.dirty = true; positionTextEditor(); });
+  try { ta.focus({ preventScroll: true }); } catch {}   // focus inside the tap itself so the on-screen keyboard opens on touch screens
   setTimeout(() => { ta.focus(); if (existing) { const r = document.createRange(); r.selectNodeContents(ta); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } }, 0);
   renderTextBar();
 }
@@ -3106,6 +3121,7 @@ function openTablet() {
         <label class="toggle"><input type="checkbox" data-spen ${T.screenPens !== false ? 'checked' : ''}> Same pen thickness at every zoom and page size</label>
         <label class="toggle"><input type="checkbox" data-scrib ${T.scribble ? 'checked' : ''}> Scribble over ink to erase it</label>
         <label class="toggle"><input type="checkbox" data-palm ${T.palmErase ? 'checked' : ''}> Smartboard: palm rubs out (very wide touches erase)</label>
+        <label class="toggle"><input type="checkbox" data-fast ${fastMode() ? 'checked' : ''}> Faster drawing on big screens (4K boards; ink is slightly softer)</label>
         <label class="toggle"><input type="checkbox" data-finger ${T.fingerDraw ? 'checked' : ''}> Draw with finger (off: fingers pan and pinch-zoom, palm ignored)</label>
         <div class="note">Soft gives thick lines with light pressure; Firm needs more force. Pressure only affects pens with "Use pen pressure" on.</div>
       </div>
@@ -3160,7 +3176,8 @@ function openTablet() {
   card.querySelector('[data-spen]').onchange = e => { T.screenPens = e.target.checked; savePrefs(); updateCursor(); };
   card.querySelector('[data-scrib]').onchange = e => { T.scribble = e.target.checked; savePrefs(); };
   card.querySelector('[data-palm]').onchange = e => { T.palmErase = e.target.checked; savePrefs(); };
-  card.querySelector('[data-finger]').onchange = e => { T.fingerDraw = e.target.checked; savePrefs(); };
+  card.querySelector('[data-finger]').onchange = e => { T.fingerDraw = e.target.checked; savePrefs(); resizeCanvases(); };
+  card.querySelector('[data-fast]').onchange = e => { T.fast = e.target.checked; savePrefs(); resizeCanvases(); };
 }
 { const b = $('#btnTouch'); if (navigator.maxTouchPoints > 0 && !PHONE) b.hidden = false; b.classList.toggle('on', !!S.tablet.fingerDraw); b.onclick = () => setTouchWrites(!S.tablet.fingerDraw); }
 $('#btnSettings').onclick = e => openSettings(e.currentTarget);
@@ -3506,16 +3523,32 @@ function drawInkIncrement(ctx, d) {
   const it = d.item, pts = it.pts, v = S.view, key = v.scale + ',' + v.x + ',' + v.y;
   if (!d.inc || d.inc.key !== key) {
     clearCtx(ctx); setView(ctx); drawGuide(ctx, v.scale); drawLiveInk(ctx, it);
-    d.inc = { key, i: Math.max(1, pts.length - 1) }; return;
+    d.inc = { key, i: Math.max(1, pts.length - 1) }; drawTip(d); return;
   }
-  if (pts.length - 2 < d.inc.i) return;
-  setView(ctx); ctx.globalAlpha = 1; ctx.strokeStyle = fixC(it.color); ctx.lineWidth = it.size; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  ctx.beginPath();
-  for (let i = d.inc.i; i <= pts.length - 2; i++) {
-    const a = i === 1 ? pts[0] : [(pts[i - 1][0] + pts[i][0]) / 2, (pts[i - 1][1] + pts[i][1]) / 2];
-    ctx.moveTo(a[0], a[1]); ctx.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+  if (pts.length - 2 >= d.inc.i) {
+    setView(ctx); ctx.globalAlpha = 1; ctx.strokeStyle = fixC(it.color); ctx.lineWidth = it.size; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = d.inc.i; i <= pts.length - 2; i++) {
+      const a = i === 1 ? pts[0] : [(pts[i - 1][0] + pts[i][0]) / 2, (pts[i - 1][1] + pts[i][1]) / 2];
+      ctx.moveTo(a[0], a[1]); ctx.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+    }
+    ctx.stroke(); d.inc.i = pts.length - 1;
   }
-  ctx.stroke(); d.inc.i = pts.length - 1;
+  drawTip(d);
+}
+// The smooth curve above always ends half a step behind the pen. This small top layer joins it to where the pen really is,
+// and is wiped and redrawn on every move, so the ink stays glued to the tip.
+function clearTip() { if (!tipBox) return; const c = X.tip; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(...tipBox); tipBox = null; }
+function drawTip(d) {
+  clearTip();
+  const it = d.item, pts = it.pts, n = pts.length; if (n < 2) return;
+  const L = pts[n - 1], A = n === 2 ? pts[0] : [(pts[n - 2][0] + L[0]) / 2, (pts[n - 2][1] + L[1]) / 2], path = [A, L]; if (d.raw) path.push(d.raw);
+  const c = X.tip, v = S.view, k = DPR(), pad = it.size * v.scale * k / 2 + 3;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of path) { const px = (x * v.scale + v.x) * k, py = (y * v.scale + v.y) * k; x0 = Math.min(x0, px); y0 = Math.min(y0, py); x1 = Math.max(x1, px); y1 = Math.max(y1, py); }
+  setView(c); c.strokeStyle = fixC(it.color); c.lineWidth = it.size; c.lineCap = 'round'; c.lineJoin = 'round';
+  c.beginPath(); c.moveTo(A[0], A[1]); for (let i = 1; i < path.length; i++) c.lineTo(path[i][0], path[i][1]); c.stroke();
+  tipBox = [Math.floor(x0 - pad), Math.floor(y0 - pad), Math.ceil(x1 - x0 + pad * 2) + 1, Math.ceil(y1 - y0 + pad * 2) + 1];
 }
 
 /* ================= scribble to erase ================= */
@@ -3610,10 +3643,13 @@ function startTouchGesture() {
   if (pts.length === 1) drag = { mode: 'tpan', sx: pts[0].x, sy: pts[0].y, vx: S.view.x, vy: S.view.y, t0: performance.now(), n: 1 };
   else if (pts.length >= 2) { const [a, b] = pts; drag = { mode: 'tpinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, m0: [(a.x + b.x) / 2, (a.y + b.y) / 2], s0: S.view.scale, vx: S.view.x, vy: S.view.y, t0: performance.now(), n: pts.length, moved: false }; }
 }
+// a finger tap is followed by a pretend mouse click, which would take the cursor straight back out of a new text box
+stage.addEventListener('touchend', e => { if (S.tool === 'text' && !S.tablet.fingerDraw && !e.target.closest?.('.text-editor, .cell-editor, .te-h, #selBar, #zoomCtl, button, input')) e.preventDefault(); }, { passive: false });
 function touchDown(e) {
   capture(e); touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (drag && drag.mode !== 'tpan' && drag.mode !== 'tpinch') return;   // stylus is busy: ignore the palm
   startTouchGesture();
+  if (drag) drag.ed = !!S.editingText;
 }
 function touchMove(e) {
   touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -3634,7 +3670,11 @@ function touchUp(e) {
   // quick one-finger tap: reveal a cover box
   if (d.mode === 'tpan' && !touches.size && performance.now() - d.t0 < 250 && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 10 && !S.tablet.fingerDraw && !PHONE) {
     const P = evPt(e);
-    toggleCoverAt(curPage(), P.x, P.y);
+    if (S.tool === 'text') {   // tap with a finger or board pen to type there (or to edit the text under it)
+      if (S.editingText || d.ed) { if (S.editingText) finishText(); }
+      else { const tb = tableAt(P.x, P.y), hit = !tb && [...curPage().items].reverse().find(it => it.t === 'text' && itemHit(it, P.x, P.y, 12 / S.view.scale));
+        if (tb) { const [r, c] = cellAt(tb, P.x, P.y); editCell(tb, r, c); } else startText(hit ? hit.x : P.x, hit ? hit.y : P.y - S.text.fs * penK() * 0.6, hit); }
+    } else toggleCoverAt(curPage(), P.x, P.y);
   }
   if (touches.size) startTouchGesture();
 }

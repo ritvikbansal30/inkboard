@@ -353,7 +353,8 @@ body.present.dock-free.peek #dock{opacity:1;pointer-events:auto}
 .tbtn,.ibtn{transition:background .12s,color .12s}
 .tbtn svg.i,.ibtn svg.i{opacity:.92}
 .tb-center{background:rgba(90,80,150,0.035);border-radius:11px;padding:2px 4px}
-@media (max-width:1380px){ .tb-right .tbtn:not(.save){font-size:0;gap:0;padding:0 9px} }
+@media (max-width:1560px){ .tb-right .tbtn:not(.save){font-size:0;gap:0;padding:0 9px} }
+.tb-left{overflow:hidden}
 /* dock icons: one consistent weight and size */
 #dock svg.i{width:19px;height:19px;stroke-width:1.7}
 #dock .tool.on svg.i{stroke-width:2}
