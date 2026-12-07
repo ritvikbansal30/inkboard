@@ -109,7 +109,7 @@ async function firebaseCloud(cfg) {
       await F.setDoc(d('nbs', id), { owner: u.uid, deleted: true, dev: dev || '', at: Date.now(), name: '', students: [], roles: {}, order: [] });
     },
     async touch(id, patch) { await F.updateDoc(d('nbs', id), patch); },
-    async unshare(nbId) { await F.updateDoc(d('nbs', nbId), { students: [] }); },
+    async unshare(nbId) { await F.updateDoc(d('nbs', nbId), { students: [], linkView: false }); },
 
     /* student */
     async listShared() {
@@ -198,9 +198,9 @@ function mockCloud(email) {
     async delPage(nbId, pid) { localStorage.removeItem(`${K}pg.${nbId}.${pid}`); bump(`pg.${nbId}.${pid}`); },
     async hasBlob(key) { return !!get('blob.' + key); },
     async putBlob(nbId, key, blob) { set('blob.' + key, { nb: nbId, type: blob.type, data: await b64(blob) }); },
-    async unshare(nbId) { const m = get('nb.' + nbId); if (m) set('nb.' + nbId, { ...m, students: [] }); },
+    async unshare(nbId) { const m = get('nb.' + nbId); if (m) set('nb.' + nbId, { ...m, students: [], linkView: false }); },
     async listShared() { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(K + 'nb.')) { const m = JSON.parse(localStorage.getItem(k)); if (m.students.includes(user.email) && m.owner !== user.uid) out.push({ id: k.slice((K + 'nb.').length), ...m }); } } return out; },
-    watchNotebook: (id, cb) => watch(k => k === K + 'nb.' + id, () => { const m = get('nb.' + id); cb(m && (m.students.includes(user.email) || m.owner === user.uid) ? { id, ...m } : null); }),
+    watchNotebook: (id, cb) => watch(k => k === K + 'nb.' + id, () => { const m = get('nb.' + id); cb(m && (m.linkView || (user && (m.students.includes(user.email) || m.owner === user.uid))) ? { id, ...m } : null); }),
     watchPages: (id, cb, err, owner) => watch(k => k.startsWith(`${K}pg.${id}.`), () => {
       const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(`${K}pg.${id}.`)) { const v = JSON.parse(localStorage.getItem(k)); if (owner || v.vis !== false) out.push({ id: k.slice(`${K}pg.${id}.`.length), ...v }); } }
       cb(out, false);

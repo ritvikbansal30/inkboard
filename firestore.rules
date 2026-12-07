@@ -12,21 +12,24 @@ service cloud.firestore {
     function isStudent(id) { return signedIn() && myEmail() in nb(id).students; }
     function role(id) { return nb(id).roles.get(myEmail(), 'commenter'); }
     function canRead(id) { return isOwner(id) || isStudent(id); }
+    // "Anyone with the link can view": no sign-in, visible pages and their files only
+    function linkView(id) { return nb(id).get('linkView', false) == true; }
     function canComment(id) { return isOwner(id) || (isStudent(id) && role(id) in ['commenter', 'editor']); }
     function canEdit(id) { return isStudent(id) && role(id) == 'editor'; }
     function mine(docId) { return docId.matches(request.auth.uid + '_.*'); }
 
     match /nbs/{id} {
-      allow read: if signedIn() && (resource.data.owner == request.auth.uid || myEmail() in resource.data.students);
+      allow read: if resource.data.get('linkView', false) == true
+                  || (signedIn() && (resource.data.owner == request.auth.uid || myEmail() in resource.data.students));
       allow create: if signedIn() && request.resource.data.owner == request.auth.uid;
       allow update, delete: if signedIn() && resource.data.owner == request.auth.uid
                             && request.resource.data.owner == request.auth.uid;
 
       match /pages/{pid} {
-        allow read: if isOwner(id) || (isStudent(id) && resource.data.vis == true);
+        allow read: if isOwner(id) || ((isStudent(id) || linkView(id)) && resource.data.vis == true);
         allow write: if isOwner(id);
         match /chunks/{k} {
-          allow read: if isOwner(id) || (isStudent(id) && get(/databases/$(db)/documents/nbs/$(id)/pages/$(pid)).data.vis == true);
+          allow read: if isOwner(id) || ((isStudent(id) || linkView(id)) && get(/databases/$(db)/documents/nbs/$(id)/pages/$(pid)).data.vis == true);
           allow write: if isOwner(id);
         }
       }
@@ -55,11 +58,11 @@ service cloud.firestore {
 
     // PDFs and pictures used by shared notebooks, split into parts
     match /blobs/{key} {
-      allow read: if signedIn() && canRead(resource.data.nb);
+      allow read: if (signedIn() && canRead(resource.data.nb)) || linkView(resource.data.nb);
       allow create: if signedIn() && request.resource.data.owner == request.auth.uid;
       allow update: if signedIn() && resource.data.owner == request.auth.uid;
       match /parts/{k} {
-        allow read: if signedIn() && canRead(get(/databases/$(db)/documents/blobs/$(key)).data.nb);
+        allow read: if (signedIn() && canRead(get(/databases/$(db)/documents/blobs/$(key)).data.nb)) || linkView(get(/databases/$(db)/documents/blobs/$(key)).data.nb);
         allow write: if signedIn() && get(/databases/$(db)/documents/blobs/$(key)).data.owner == request.auth.uid;
       }
     }

@@ -4109,6 +4109,7 @@ const $pins = document.createElement('div'); $pins.id = 'pins'; $('#stage').appe
 const $cpanel = document.createElement('aside'); $cpanel.id = 'cpanel'; $cpanel.hidden = true; $('#main').appendChild($cpanel);
 const $chip = document.createElement('div'); $chip.id = 'classChip'; $chip.hidden = true; $('#stage').appendChild($chip);
 const shareLink = id => location.origin + location.pathname + '#shared=' + id;
+const viewLink = id => location.origin + location.pathname + '#view=' + id;   // anyone with it can look, no sign-in
 const ROLES = [['viewer', 'Viewer', 'can only look'], ['commenter', 'Commenter', 'own notes, doubts & comments'], ['editor', 'Editor', 'can also write for the class']];
 const roleName = r => (ROLES.find(x => x[0] === r) || ROLES[1])[1];
 const nbKeys = nb => { const k = new Set(Object.values(nb.sources || {}).map(x => x.blob)); for (const p of nb.pages) { if (p.bg?.image) k.add(p.bg.image); for (const it of p.items) if (it.t === 'img') k.add(it.key); } return k; };
@@ -4144,10 +4145,10 @@ function updateCloudUI() {
 /* ---------- push changes: live sharing with students, and your own notebooks to your other devices ---------- */
 const DEV = LS.get('dev', null) || (() => { const d = 'd' + Math.random().toString(36).slice(2, 10); LS.set('dev', d); return d; })();
 let SYNC = LS.get('sync', true);
-const syncable = nb => !!(CLOUD && CS.user && nb && !nb.shared && (SYNC || nb.cloud?.students?.length));
-const untouched = nb => !nb.cloud?.students?.length && !nb.cloud?.at && nb.pages.length === 1 && !nb.pages[0].items.length && nb.pages[0].kind !== 'pdf';   // empty new boards stay off the cloud until used
+const syncable = nb => !!(CLOUD && CS.user && nb && !nb.shared && (SYNC || nb.cloud?.students?.length || nb.cloud?.link));
+const untouched = nb => !nb.cloud?.students?.length && !nb.cloud?.link && !nb.cloud?.at && nb.pages.length === 1 && !nb.pages[0].items.length && nb.pages[0].kind !== 'pdf';   // empty new boards stay off the cloud until used
 const pageSig = (nb, p, i) => `${p.v || 0}|${pageVisible(nb, p, i)}|${i}|${p.w}|${p.h}|${JSON.stringify(p.bg || '')}|${p.rot || 0}|${p.ocr?.length || 0}`;
-const metaSigOf = nb => JSON.stringify([nb.name, nb.pages.map(p => p.id), nb.cloud?.students || [], nb.cloud?.roles || {}, nb.cloud?.pages || 'all', nb.cloud?.vis || {}, nb.cloud?.upto || 0, nb.cloud?.auto ?? true, Object.keys(nb.sources || {}), nb.recs || []]);
+const metaSigOf = nb => JSON.stringify([!!nb.cloud?.link, nb.name, nb.pages.map(p => p.id), nb.cloud?.students || [], nb.cloud?.roles || {}, nb.cloud?.pages || 'all', nb.cloud?.vis || {}, nb.cloud?.upto || 0, nb.cloud?.auto ?? true, Object.keys(nb.sources || {}), nb.recs || []]);
 function cloudSoon(now) {
   if (!syncable(S.nb)) return;
   clearTimeout(CS.t); CS.t = setTimeout(cloudPush, now ? 0 : S.nb.cloud?.students?.length ? 450 : 1500);
@@ -4172,7 +4173,7 @@ async function pushNotebook(nb, quiet) {
     const m = nb === S.nb ? null : await DB.get('meta', nb.id).catch(() => null);
     c.metaAt = Date.now();
     await CLOUD.putMeta(nb, c.students || [], c.roles || {}, { dev: DEV, at: c.metaAt, kind: nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: (nb === S.nb ? coverImage() : m?.cover) || null, created: nb.created || Date.now(),
-      share: { pages: c.pages || 'all', vis: c.vis || {}, upto: c.upto || 1, auto: c.auto ?? true }, recs: nb.recs || [] });
+      share: { pages: c.pages || 'all', vis: c.vis || {}, upto: c.upto || 1, auto: c.auto ?? true }, recs: nb.recs || [], linkView: !!c.link });
     const ids = new Set(nb.pages.map(p => p.id)); for (const id of c.order || []) if (!ids.has(id)) await CLOUD.delPage(nb.id, id).catch(() => {});
     c.metaSig = sig; c.order = nb.pages.map(p => p.id); sent = true;
   }
@@ -4392,7 +4393,7 @@ function openShare() {
   if (!CS.user) { card.innerHTML = `<h2>Share with students</h2>${signInBlock('Sign in first, so students know the notes are from you.')}`; modal.hidden = false; wireSignIn(card, openShare); return; }
   const list = [...(nb.cloud?.students || [])], roles = { ...(nb.cloud?.roles || {}) };
   let mode = ['some', 'upto'].includes(nb.cloud?.pages) ? nb.cloud.pages : 'all', vis = { ...(nb.cloud?.vis || {}) }, newRole = 'commenter';
-  let upto = nb.cloud?.upto || S.pageIdx + 1, auto = nb.cloud?.auto ?? true;
+  let upto = nb.cloud?.upto || S.pageIdx + 1, auto = nb.cloud?.auto ?? true, linkOn = !!nb.cloud?.link;
   const roleSel = (cur, attr) => `<select ${attr}>${ROLES.map(([v, l, d]) => `<option value="${v}" ${cur === v ? 'selected' : ''} title="${d}">${l}</option>`).join('')}</select>`;
   const draw = () => {
     const nVis = nb.pages.filter(p => vis[p.id]).length;
@@ -4409,8 +4410,12 @@ function openShare() {
         <div class="sh-pages">${nb.pages.map((p, i) => `<button data-pv="${p.id}" class="${vis[p.id] ? 'on' : ''}">${i + 1}</button>`).join('')}</div>
         <div class="sh-pgact"><span>${nVis} of ${nb.pages.length} visible</span><button data-pa="all">All</button><button data-pa="none">None</button><button data-pa="cur">+ Current page</button></div>
         <div class="note">Tip: in the page sidebar, click the eye on any page to show or hide it. New pages stay hidden until you show them.</div>` : ''}
+      <div class="sh-sec">Link sharing</div>
+      <label class="pp-switch"><span><b>Anyone with the link can view</b><small>No sign-in needed. They see the pages above, live, but can't write, comment or download your files.</small></span><input type="checkbox" data-lv ${linkOn ? 'checked' : ''}><i></i></label>
+      ${linkOn ? `<div class="sh-link"><input readonly value="${esc(viewLink(nb.id))}"><button class="pbtn primary" data-copyv>Copy view link</button></div>` : ''}
+      <div class="sh-sec">Link for students you added</div>
       <div class="sh-link"><input readonly value="${esc(shareLink(nb.id))}"><button class="pbtn" data-copy>Copy link</button></div>
-      <div class="btnrow"><button class="pbtn primary" data-save>${nb.cloud?.students?.length ? 'Save' : 'Share now'}</button><button class="pbtn" data-mail>${icon('share')}Email students</button>${nb.cloud?.students?.length ? '<button class="pbtn danger" data-stop>Stop sharing</button>' : ''}</div>
+      <div class="btnrow"><button class="pbtn primary" data-save>${nb.cloud?.students?.length ? 'Save' : 'Share now'}</button><button class="pbtn" data-mail>${icon('share')}Email students</button>${nb.cloud?.students?.length || nb.cloud?.link ? '<button class="pbtn danger" data-stop>Stop sharing</button>' : ''}</div>
       <div class="note">Signed in as ${esc(CS.user.email)} · <a href="#" data-out>sign out</a></div>`;
     const inp = card.querySelector('[data-add]');
     const add = () => { const v = inp.value; v.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(x => /\S+@\S+\.\S+/.test(x) && !list.includes(x)).forEach(x => { list.push(x); roles[x] = newRole; }); inp.value = ''; draw(); card.querySelector('[data-add]').focus(); };
@@ -4431,6 +4436,8 @@ function openShare() {
     card.querySelector('[data-rs]')?.addEventListener('click', () => range(true));
     card.querySelector('[data-ra]')?.addEventListener('click', () => range(false));
     card.querySelectorAll('[data-pa]').forEach(b => b.onclick = () => { const a = b.dataset.pa; if (a === 'cur') vis[curPage().id] = true; else nb.pages.forEach(p => { vis[p.id] = a === 'all'; }); draw(); });
+    card.querySelector('[data-lv]').onchange = e => { linkOn = e.target.checked; draw(); };
+    card.querySelector('[data-copyv]')?.addEventListener('click', () => { navigator.clipboard?.writeText(viewLink(nb.id)); toast('View link copied. Save to switch it on.', 1800); });
     card.querySelector('[data-copy]').onclick = () => { navigator.clipboard?.writeText(shareLink(nb.id)); toast('Link copied', 1200); };
     card.querySelector('[data-mail]').onclick = () => {
       const body = `Hi,\n\nI've shared my class notes "${nb.name}" with you on Inkboard. Open this link and sign in with this email address (Google, or a sign-in link):\n\n${shareLink(nb.id)}\n\nYou'll see the notes live during class.`;
@@ -4440,13 +4447,14 @@ function openShare() {
       if (inp.value.trim()) add();
       for (const e of Object.keys(roles)) if (!list.includes(e)) delete roles[e];
       if (card.querySelector('[data-upto]')) upto = num('[data-upto]', upto);
-      nb.cloud = { ...(nb.cloud || {}), students: list.slice(), roles, pages: mode, vis, upto, auto, metaSig: '' }; markSave(); closeModal();
+      nb.cloud = { ...(nb.cloud || {}), students: list.slice(), roles, pages: mode, vis, upto, auto, link: linkOn, metaSig: '' }; markSave(); closeModal();
       toast(list.length ? `Sharing with ${list.length} student${list.length > 1 ? 's' : ''}…` : 'Saved', 1600);
       // send it now and say plainly whether it worked (a shared notebook must reach the cloud before students can see it)
       let ok = true; while (CS.busy) await new Promise(r => setTimeout(r, 200));
       CS.busy = true; try { await pushNotebook(nb); saveSoon(); } catch (e) { ok = false; console.error(e); toast('Sharing failed: ' + e.message + (/permission/i.test(e.message) ? ' — republish firestore.rules in Firebase' : ''), 7000); } CS.busy = false;
       updateCloudUI(); watchThreads(); watchClassLayers(); watchOwn(nb);
-      if (ok && list.length) toast(`Shared with ${list.join(', ')}. They sign in with that exact email and it appears under "Shared with me".`, 5000);
+      if (ok && linkOn) { navigator.clipboard?.writeText(viewLink(nb.id)).catch(() => {}); toast('Link sharing is on. View link copied: anyone with it can watch, no sign-in.', 5000); }
+      else if (ok && list.length) toast(`Shared with ${list.join(', ')}. They sign in with that exact email and it appears under "Shared with me".`, 5000);
     };
     card.querySelector('[data-stop]')?.addEventListener('click', async () => {
       if (!confirm('Stop sharing? Students lose access to this notebook.')) return;
@@ -4512,6 +4520,8 @@ function placeChip() {
   $chip.querySelector('[data-c]').onclick = async () => { for (const id of ids()) await CLOUD.delShared(S.nb.id, id).catch(() => {}); toast('Cleared students’ writing on this page', 1400); };
 }
 async function openSharedFromLink() {
+  const v = location.hash.match(/view=([\w-]+)/);
+  if (v && CLOUD) { if (!CS.user) { history.replaceState(null, '', location.pathname + location.search); return openShared(v[1], true); } location.hash = '#shared=' + v[1]; }
   const m = location.hash.match(/shared=([\w-]+)/); if (!m || !CLOUD) return;
   if (!CS.user) { openHome(); return; }
   history.replaceState(null, '', location.pathname + location.search);
@@ -4521,8 +4531,9 @@ async function ensureBlob(k) {
   if (!k || await DB.has('blobs', k)) return;
   const b = await CLOUD.getBlob(k).catch(() => null); if (b) { await DB.put('blobs', b, k); imgCache.delete(k); }
 }
-async function openShared(id) {
-  if (!CLOUD?.user) return openHome();
+async function openShared(id, linkOnly) {
+  if (!CLOUD?.user && !linkOnly) return openHome();
+  CS.linkView = !CLOUD?.user;   // watching through a view link, not signed in
   toast('Opening shared notes…', 1500);
   CS.unsubs.forEach(f => f()); CS.unsubs = []; CS.mineSaved = new Map(); CS.writeClass = false;
   let mine = {};
@@ -4552,14 +4563,15 @@ async function openShared(id) {
     invalidate('bg', 'ink'); updatePageUI(); placePins();
   };
   CS.unsubs.push(CLOUD.watchNotebook(id, async m => {
+    if (!m && CS.linkView) { toast('This link isn\'t shared (or link sharing was switched off).', 4000); openHome(); return; }
     if (!m) { toast("You don't have access to these notes (ask your teacher to add your email).", 4000); if (S.nb?.shared?.id === id) openHome(); return; }
-    if (m.owner === CS.user.uid) {   // it's your own notebook (opened from its link or on another device): open it as the teacher
+    if (CS.user && m.owner === CS.user.uid) {   // it's your own notebook (opened from its link or on another device): open it as the teacher
       CS.unsubs.forEach(f => f()); CS.unsubs = [];
       const local = await DB.get('notebooks', id).catch(() => null);
       if (local) { closeHome(); await openNotebook(local); } else await pullNotebook(id);
       return;
     }
-    const role = m.roles?.[CS.user.email] || 'commenter', firstMeta = !meta;
+    const role = CS.user ? m.roles?.[CS.user.email] || 'commenter' : 'viewer', firstMeta = !meta;
     if (CS.role && CS.role !== role && !firstMeta) toast(`Your access changed to ${roleName(role)}`, 2500);
     CS.role = role; meta = m;
     if (firstMeta && role !== 'viewer') mine = await CLOUD.loadMine(id).catch(() => ({}));
@@ -5026,8 +5038,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveN
   let nb = lastId && await DB.get('notebooks', lastId).catch(() => null);
   FS.dir = await DB.get('blobs', '__fsroot').catch(() => null);
   if (!nb) nb = newNotebook('Untitled board');
-  await openNotebook(nb);
-  openHome();
+  if (!S.nb?.shared) { await openNotebook(nb); if (!S.nb?.shared) openHome(); }   // a view/share link may already have opened the shared notes
   autoReconnectFolder();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').then(watchForNewVersion).catch(() => {});
   checkForUpdate();
