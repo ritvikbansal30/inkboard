@@ -1328,7 +1328,8 @@ function eraseAt(x, y) {
   const page = curPage(), r = S.eraser.size / 2 / S.view.scale;
   let changed = false; const out = [];
   for (const it of page.items) {
-    if ((S.eraser.mode === 'hl' && !it.hl) || !itemHit(it, x, y, r)) { out.push(it); continue; }
+    // filled boxes (cover boxes, filled shapes) are backgrounds you write on: the eraser leaves them alone unless asked
+    if ((S.eraser.mode === 'hl' && !it.hl) || (it.t === 'shape' && (it.fill || it.cover) && !S.eraser.boxes) || !itemHit(it, x, y, r)) { out.push(it); continue; }
     changed = true;
     const src = S.eraser.mode === 'partial' && it.t === 'shape' && !it.cover && SPLITTABLE.test(it.kind) ? shapeToInk(it) : it;
     if (S.eraser.mode === 'partial' && src.t === 'ink') {
@@ -2341,6 +2342,7 @@ function openToolPopover(tool, anchor) {
     openPopover(anchor, `<div class="penpop">${ppHead('Eraser')}
       ${ppModes([['stroke', 'Whole stroke', 'eraser'], ['partial', 'Precise', 'eraserp'], ['hl', 'Highlights', 'm_hl']], S.eraser.mode)}
       <div class="pp-erow">${ppSlider('size', 'Size', 6, 120, 1, S.eraser.size, S.eraser.size)}<span class="pp-ering"><i style="width:${Math.min(44, S.eraser.size / 2.4)}px;height:${Math.min(44, S.eraser.size / 2.4)}px"></i></span></div>
+      ${ppSwitch('boxes', 'Erase filled boxes too', 'Off: the eraser only removes writing on top of a box', !!S.eraser.boxes, '')}
       ${ppSwitch('scrib', 'Scribble to erase', 'Scribble over ink with a pen to remove it', S.tablet.scribble, 'W')}
       <div class="pp-tips"><span>The side button on your pen erases too.</span></div>
       <button class="pp-danger" data-clear>${icon('trash')}Clear this page</button></div>`, el => {
@@ -2348,6 +2350,7 @@ function openToolPopover(tool, anchor) {
       el.querySelector('[data-k=size]').oninput = e => { S.eraser.size = +e.target.value; el.querySelector('[data-v=size]').textContent = e.target.value; const d = Math.min(44, S.eraser.size / 2.4) + 'px', r = el.querySelector('.pp-ering i'); r.style.width = r.style.height = d; savePrefs(); renderDock(); popAnchor = dock.querySelector('[data-tool=eraser]'); };
       el.querySelector('[data-clear]').onclick = () => { clearPage(); closePopover(); };
       el.querySelector('[data-k=scrib]').onchange = e => { S.tablet.scribble = e.target.checked; savePrefs(); };
+      el.querySelector('[data-k=boxes]').onchange = e => { S.eraser.boxes = e.target.checked; savePrefs(); };
     });
   } else if (tool === 'laser') {
     const L = S.laserCfg;
