@@ -216,7 +216,7 @@ const S = {
   recent: LS.get('recent', []),
   defaultBg: LS.get('defaultBg', { color: '#ffffff', pattern: 'none', gap: 40, image: null }),
   pageSize: LS.get('pageSize', 'wide'),
-  tablet: Object.assign({ curve: 'normal', min: 0.12, btn2: 'eraser', btn1: 'pan', snap: true, sizeRing: false, fingerDraw: false, scribble: true }, LS.get('tablet', {})),
+  tablet: Object.assign({ curve: 'normal', min: 0.12, btn2: 'eraser', btn1: 'pan', snap: true, sizeRing: false, fingerDraw: false, scribble: true, steady: 1 }, LS.get('tablet', {})),
   laserCfg: Object.assign({ mode: 'trail', color: '#ff2d2d', size: 1, fade: 3 }, LS.get('laser', {})),
   penBar: LS.get('penBar', 'pens'),
   dockLocked: LS.get('dockLocked', true), qsOpen: LS.get('qsOpen', true), qsLast: LS.get('qsLast', 'line'),
@@ -246,6 +246,7 @@ function svgFromOutline(pts) {
   }
   d.push('Z'); return d.join(' ');
 }
+const STEADY_R = [0, 5, 9, 15], STEADY_L = ['Off', 'Light', 'Medium', 'Strong'];
 function inkOptions(it, last = true) {
   const st = STYLES[it.style] || STYLES.ballpoint;
   return { size: it.size, thinning: st.thinning, smoothing: st.smoothing, streamline: st.streamline, simulatePressure: !!it.sim, last,
@@ -1085,9 +1086,12 @@ const onStageMove = e => {
       for (const ev of evs.length ? evs : [e]) {
         const q = evPt(ev); let [qx, qy] = drag.snap ? guideSnap(q.x, q.y, drag.item.size) : [q.x, q.y];
         // board / finger input is jittery and coarse: smooth it a little so lines come out clean instead of choppy
-        const L = drag.touch && drag.item.pts[drag.item.pts.length - 1]; if (L) { qx = L[0] + (qx - L[0]) * 0.6; qy = L[1] + (qy - L[1]) * 0.6; }
+        const L = drag.item.pts[drag.item.pts.length - 1], stR = STEADY_R[S.tablet.steady ?? 1] || 0;
+        if (L && drag.touch) { qx = L[0] + (qx - L[0]) * 0.6; qy = L[1] + (qy - L[1]) * 0.6; }
+        // steady hand: tiny tremors / sensor jitter are damped, real movement passes straight through (so no visible lag)
+        else if (L && stR && !drag.snap) { const d = Math.hypot(qx - L[0], qy - L[1]) * S.view.scale, k = Math.min(1, Math.max(0.28, d / stR)); qx = L[0] + (qx - L[0]) * k; qy = L[1] + (qy - L[1]) * k; }
         drag.item.pts.push([r2(qx), r2(qy), pressureOf(ev, pr)]);
-        drag.raw = drag.touch && !drag.snap ? [q.x, q.y] : null;
+        drag.raw = (drag.touch || stR) && !drag.snap ? [q.x, q.y] : null;
       }
       if (canDrawIncrementally(drag) && !raf) { drawInkIncrement(X.live, drag); }   // draw now, not at the next screen refresh
       if (HAP.feel) { const n = drag.item.pts.length; if (n > 1) { const A = drag.item.pts[n - 2], B = drag.item.pts[n - 1]; hapticFeel(e, Math.hypot(B[0] - A[0], B[1] - A[1]) * S.view.scale); } }
@@ -2245,6 +2249,7 @@ function openPenPopover(anchor) {
     ${styles}
     ${slider('size', 'Thickness', isHl ? 6 : 0.5, isHl ? 90 : 40, 0.5, p.size, p.size)}
     ${slider('opacity', 'Opacity', 0.1, 1, 0.05, p.opacity, Math.round(p.opacity * 100) + '%')}
+    ${isHl ? '' : `<div class="pp-slider" data-wrap="steady"><div class="pp-sl-top"><span>Steady hand <small style="opacity:.6">(this device)</small></span><b data-v="steady">${STEADY_L[S.tablet.steady ?? 1]}</b></div><input type="range" data-k="steady" min="0" max="3" step="1" value="${S.tablet.steady ?? 1}"></div>`}
     ${isHl ? sw('straight', 'Straight lines', 'Keeps highlights level', p.straight) : sw('pressure', 'Pen pressure', 'Lines get thicker as you press', p.pressure)}
     <div class="pp-sec">Colour</div>
     ${paletteHTML(p.color)}
@@ -2276,6 +2281,7 @@ function openPenPopover(anchor) {
     prev(); samples(); el.querySelectorAll('input[type=range]').forEach(fill);
     const upd = () => { savePrefs(); renderDock(); prev(); samples(); el.querySelector('.pp-dot').style.background = p.color; const a = dock.querySelector(`[data-preset="${p.id}"]`); if (a) popAnchor = a; };
     el.querySelectorAll('input[type=range]').forEach(r => r.oninput = () => { fill(r); p[r.dataset.k] = +r.value; el.querySelector(`[data-v="${r.dataset.k}"]`).textContent = r.dataset.k === 'opacity' ? Math.round(r.value * 100) + '%' : r.value; upd(); });
+    const sr = el.querySelector('[data-k=steady]'); if (sr) sr.oninput = () => { fill(sr); delete p.steady; S.tablet.steady = +sr.value; el.querySelector('[data-v=steady]').textContent = STEADY_L[+sr.value]; savePrefs(); };
     el.querySelector('[data-a=bar]').onclick = () => { S.penBar = S.penBar === 'dots' ? 'pens' : 'dots'; savePrefs(); renderDock(); closePopover(); };
     el.querySelector('[data-k=pressure]')?.addEventListener('change', e => { p.pressure = e.target.checked; upd(); });
     el.querySelector('[data-k=straight]')?.addEventListener('change', e => { p.straight = e.target.checked; upd(); });
@@ -3651,6 +3657,20 @@ function crossCount(A, B) {
   }
   return n;
 }
+// Big back-and-forth sweeps along the stroke's long axis. A scribble goes over the same ground again and again;
+// handwriting ("value", "minimum") only wiggles up and down while it moves steadily along the line, so it scores 0.
+function sweeps(rs) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of rs) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const ax = x1 - x0 >= y1 - y0 ? 0 : 1, hys = Math.max(x1 - x0, y1 - y0) * 0.45;
+  let n = 0, dir = 0, hi = rs[0][ax], lo = hi;
+  for (const p of rs) {
+    const v = p[ax]; hi = Math.max(hi, v); lo = Math.min(lo, v);
+    if (dir >= 0 && hi - v > hys) { if (dir > 0) n++; dir = -1; lo = hi = v; }
+    else if (dir <= 0 && v - lo > hys) { if (dir < 0) n++; dir = 1; lo = hi = v; }
+  }
+  return n;
+}
 function zigzags(rs) {
   let rev = 0;
   for (let i = 1; i < rs.length - 1; i++) {
@@ -3666,8 +3686,8 @@ function zigzags(rs) {
 // Plain handwriting has no zig-zag over other ink, so it is left alone.
 function scribbleErase(page, it) {
   const rs = scribblePoints(it.pts); if (rs.length < 5) return false;
-  const dense = isScribble(rs), rev = zigzags(rs);
-  if (!dense && rev < 2) return false;
+  const sw = sweeps(rs), dense = isScribble(rs) && sw >= 2, rev = zigzags(rs);
+  if (!dense && (rev < 2 || sw < 2)) return false;
   const r = Math.max(it.size, 6 / S.view.scale);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of rs) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   const bx0 = x0 - r, by0 = y0 - r, bx1 = x1 + r, by1 = y1 + r;
