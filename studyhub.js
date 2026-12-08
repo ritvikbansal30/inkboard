@@ -25,14 +25,15 @@ export async function subjects() {
   const v = r.data && r.data[0] && r.data[0].v; return ((v && v.subjects) || []).map(s => ({ code: s.code, name: s.short || s.name || s.code }));
 }
 // One Study Hub note per notebook: the note id comes from the permanent notebook id, so renames update the same note.
-export async function push(nb, file, subject) {
+export async function push(nb, file, subject, share) {
   const c = await sb(); const { data: { session } } = await c.auth.getSession(); if (!session) throw new Error('Sign in to Study Hub first');
   if (file.size > 45e6) throw new Error('PDF is over 45 MB');
-  const path = session.user.id + '/ink-' + nb.id + '.pdf', opt = { contentType: 'application/pdf', upsert: true };
+  const path = session.user.id + '/ink-' + nb.id + '.pdf', opt = { contentType: 'application/pdf', upsert: true, cacheControl: '60' };
   let up = await c.storage.from('notes').upload(path, file, opt);
   if (up.error) { up = await c.storage.from('notes').update(path, file, opt); if (up.error) throw up.error; }
   const nid = 'ink-' + nb.id, name = (nb.name || 'Inkboard').replace(/[\\/:*?"<>|]+/g, '-') + '.pdf';
   const f = { subject, name, kind: 'file', cat: 'annotated', path, size: file.size, mtime: Math.floor(Date.now() / 1000) };
+  if (share === 'yes') f.shared = true; else if (share === 'no') f.shared = false;   // anything else: leave the sharing choice as set in Study Hub
   const ex = await c.from('notes').select('id').eq('id', nid).maybeSingle();   // 'shared' is never sent, so your sharing choice stays
   const r = ex.data ? await c.from('notes').update(f).eq('id', nid) : await c.from('notes').insert({ id: nid, ...f });
   if (r.error) throw r.error;

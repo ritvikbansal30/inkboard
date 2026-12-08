@@ -2796,7 +2796,7 @@ async function shSync(why) {
   try {
     if (!(await SH.session())) { if (manual) toast('Sign in to Study Hub first', 4000); return; }
     const hit = await makePdf(true); if (!hit || S.nb !== nb) return;
-    await SH.push(nb, hit.file, nb.shub.subject);
+    await SH.push(nb, hit.file, nb.shub.subject, nb.shub.share);
     nb.shub.key = key; nb.shub.at = Date.now(); saveSoon(); if (manual) toast('Sent to Study Hub', 3000);
   } catch (e) { console.warn('Study Hub sync', e); if (manual) toast('Study Hub sync failed: ' + (e.message || e), 6000); }
   shBusy = false;
@@ -2821,13 +2821,15 @@ async function openShModal() {
     card.innerHTML = `<h2>Study Hub sync</h2><div class="sub">${esc2(nb.name)}</div>
       <label class="note" style="display:block;margin:10px 0 4px">Subject in Study Hub</label>
       <select id="shS" style="width:100%">${subs.map(s => `<option value="${esc2(s.code)}" ${s.code === sh.subject ? 'selected' : ''}>${esc2(s.name)}</option>`).join('') || '<option value="general">General</option>'}</select>
+      <label class="note" style="display:block;margin:10px 0 4px">Friends in Study Hub</label>
+      <select id="shShare" style="width:100%"><option value="" ${!sh.share ? 'selected' : ''}>Leave as set in Study Hub</option><option value="yes" ${sh.share === 'yes' ? 'selected' : ''}>Share with friends (they get every update)</option><option value="no" ${sh.share === 'no' ? 'selected' : ''}>Keep private</option></select>
       <label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input id="shOn" type="checkbox" ${sh.on ? 'checked' : ''}> Keep this notebook synced</label>
       <div class="note">Sends the annotated PDF about every 2 hours while you work, and when you leave the tab. Renaming the notebook updates the same Study Hub note. Last sent: ${esc2(at)}.</div>
       <div class="btnrow" style="margin-top:12px"><button class="pbtn primary" data-save>Save and sync now</button><button class="pbtn" data-out>Sign out of Study Hub</button><button class="pbtn" data-x>Close</button></div>`;
     modal.hidden = false; card.querySelector('[data-x]').onclick = closeModal;
     card.querySelector('[data-out]').onclick = async () => { await SH.logout(); draw(); };
     card.querySelector('[data-save]').onclick = async () => {
-      nb.shub = { ...(nb.shub || {}), on: card.querySelector('#shOn').checked, subject: card.querySelector('#shS').value }; saveSoon(); closeModal();
+      nb.shub = { ...(nb.shub || {}), on: card.querySelector('#shOn').checked, subject: card.querySelector('#shS').value, share: card.querySelector('#shShare').value }; saveSoon(); closeModal();
       if (nb.shub.on) shSync('manual');
     };
   };
