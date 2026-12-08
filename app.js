@@ -985,7 +985,7 @@ stage.addEventListener('pointerdown', e => {
   if (tool === 'ink') {
     const pr = activePreset();
     drag = {
-      mode: 'ink', touch: e.pointerType === 'touch', anchor: { sx: P.sx, sy: P.sy }, holdT: S.tablet.snap ? setTimeout(holdSnap, HOLD_MS) : 0,
+      mode: 'ink', pid: e.pointerId, touch: e.pointerType === 'touch', anchor: { sx: P.sx, sy: P.sy }, holdT: S.tablet.snap ? setTimeout(holdSnap, HOLD_MS) : 0,
       item: { t: 'ink', hl: pr.kind === 'highlighter', color: pr.color, size: r2(pr.size * penK()), opacity: pr.opacity, style: pr.style,
         sim: e.pointerType !== 'pen' && pr.pressure && pr.kind === 'pen', pts: [[r2(P.x), r2(P.y), pressureOf(e, pr)]] },
     };
@@ -1036,7 +1036,12 @@ stage.addEventListener('pointerdown', e => {
   }
   invalidate('live');
 });
-stage.addEventListener('pointermove', e => {
+// Chrome lines pointermove up with screen refreshes (a frame of delay). pointerrawupdate arrives as soon as the
+// pen/board reports a position, so while writing we take ink points from it and ignore the late copies.
+const RAW_INPUT = 'onpointerrawupdate' in window;
+const onStageMove = e => {
+  if (e.type === 'pointerrawupdate') { if (drag?.mode !== 'ink' || e.pointerId !== drag.pid) return; drag.gotRaw = true; }
+  else if (drag?.mode === 'ink' && drag.gotRaw) return;
   if (e.pointerType === 'touch' && touches.has(e.pointerId)) { touchMove(e); return; }
   const P = evPt(e); S.hover = P;
   if (!drag) { if (S.guide) { const gh = guideHit(P.x, P.y); stage.style.cursor = gh === 'rotate' ? 'alias' : gh === 'move' || (gh === 'edge' && S.tool !== 'ink') ? 'move' : baseCursor; invalidate('live'); } if (S.tool === 'eraser' || S.tool === 'laser' || S.tool === 'sym') invalidate('live'); return; }
@@ -1114,7 +1119,9 @@ stage.addEventListener('pointermove', e => {
     case 'laser': if (S.laserCfg.mode === 'trail' || S.laserCfg.mode === 'ink') for (const ev of evs.length ? evs : [e]) { const q = evPt(ev), L = S.laser[S.laser.length - 1]; if (!L || L.s !== S.laserStroke || Math.hypot(q.x - L.x, q.y - L.y) > 1.5 / S.view.scale) S.laser.push({ x: q.x, y: q.y, t: performance.now(), s: S.laserStroke }); } break;
   }
   invalidate('live');
-});
+};
+stage.addEventListener('pointermove', onStageMove);
+if (RAW_INPUT) stage.addEventListener('pointerrawupdate', onStageMove);
 const endDrag = e => {
   if (e?.pointerType === 'touch' && touches.has(e.pointerId)) { touchUp(e); return; }
   if (!drag) return;
