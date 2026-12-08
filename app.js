@@ -3,6 +3,7 @@ import { getStroke } from './vendor/perfect-freehand.mjs';
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { SYMS, CHAPTERS, symOps } from './physics.js';
 import { initCloud } from './cloud.js';
+import * as SH from './studyhub.js';
 import { FIREBASE_CONFIG } from './cloud-config.js';
 const CLOUD_KEY = FIREBASE_CONFIG?.apiKey || '';
 import { evaluate as calcEval, pretty as calcPretty, plain as calcPlain, CONSTS } from './calc.js';
@@ -2509,6 +2510,7 @@ $('#btnExport').onclick = e => menu(e.currentTarget, [
   { label: 'Pages as PDF (choose range)…', icon: 'file', run: exportRange },
   { label: 'This page as PNG', icon: 'image', run: exportPng },
   '-',
+  ...(S.nb && !S.nb.shared && SH.isOwner(CLOUD?.user) ? [{ label: 'Study Hub sync…', icon: 'upload', run: openShModal }, '-'] : []),
   { label: 'Backup notebook (.inkboard)', icon: 'save', run: exportBackup },
   { label: 'Restore from backup…', icon: 'upload', run: () => pickFile('#fileBackup', importBackup) },
 ], 'below');
@@ -2781,6 +2783,56 @@ async function exportPdf(onlyAnnotated, range) {
   } catch (e) { console.error(e); toast('Export failed: ' + e.message, 5000); }
 }
 const blobToDataURL = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
+/* ================= Study Hub sync (owner only) =================
+   Each notebook maps to ONE Study Hub note through its permanent notebook id, so renaming never makes a duplicate.
+   Sends the annotated PDF when the notebook changed AND it has been 2 hours since the last send (checked every 10 min while open),
+   when the tab is hidden after 15+ minutes, or when you press "Sync now". */
+let shBusy = false; const SH_2H = 2 * 3600e3, SH_15M = 15 * 60e3;
+async function shSync(why) {
+  const nb = S.nb; if (!nb || nb.shared || !nb.shub || !nb.shub.on || shBusy || !SH.isOwner(CLOUD?.user)) return;
+  const key = pdfKeyOf(nb), manual = why === 'manual';
+  if (!manual) { if (key === nb.shub.key) return; const gap = why === 'hidden' ? SH_15M : SH_2H; if (Date.now() - (nb.shub.at || 0) < gap) return; }
+  shBusy = true;
+  try {
+    if (!(await SH.session())) { if (manual) toast('Sign in to Study Hub first', 4000); return; }
+    const hit = await makePdf(true); if (!hit || S.nb !== nb) return;
+    await SH.push(nb, hit.file, nb.shub.subject);
+    nb.shub.key = key; nb.shub.at = Date.now(); saveSoon(); if (manual) toast('Sent to Study Hub', 3000);
+  } catch (e) { console.warn('Study Hub sync', e); if (manual) toast('Study Hub sync failed: ' + (e.message || e), 6000); }
+  shBusy = false;
+}
+setInterval(() => shSync('timer'), 10 * 60e3);
+document.addEventListener('visibilitychange', () => { if (document.hidden) shSync('hidden'); });
+async function openShModal() {
+  const nb = S.nb; if (!nb) return;
+  const esc2 = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const draw = async () => {
+    const ses = await SH.session().catch(() => null);
+    if (!ses) {
+      card.innerHTML = `<h2>Study Hub sync</h2><div class="sub">Sign in once with your Study Hub login. Only the Study Hub owner can sync.</div>
+        <div style="display:grid;gap:8px;margin:10px 0"><input id="shE" type="email" value="${SH.OWNER_EMAIL}" autocomplete="username"><input id="shP" type="password" placeholder="Study Hub password" autocomplete="current-password"></div>
+        <div id="shErr" class="note" style="color:#e5484d"></div><div class="btnrow"><button class="pbtn primary" data-go>Sign in</button><button class="pbtn" data-x>Cancel</button></div>`;
+      modal.hidden = false; card.querySelector('[data-x]').onclick = closeModal;
+      card.querySelector('[data-go]').onclick = async () => { try { await SH.login(card.querySelector('#shE').value, card.querySelector('#shP').value); draw(); } catch (e) { card.querySelector('#shErr').textContent = e.message || 'Sign-in failed'; } };
+      return;
+    }
+    let subs = []; try { subs = await SH.subjects(); } catch {}
+    const sh = nb.shub || {}, at = sh.at ? new Date(sh.at).toLocaleString() : 'never';
+    card.innerHTML = `<h2>Study Hub sync</h2><div class="sub">${esc2(nb.name)}</div>
+      <label class="note" style="display:block;margin:10px 0 4px">Subject in Study Hub</label>
+      <select id="shS" style="width:100%">${subs.map(s => `<option value="${esc2(s.code)}" ${s.code === sh.subject ? 'selected' : ''}>${esc2(s.name)}</option>`).join('') || '<option value="general">General</option>'}</select>
+      <label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input id="shOn" type="checkbox" ${sh.on ? 'checked' : ''}> Keep this notebook synced</label>
+      <div class="note">Sends the annotated PDF about every 2 hours while you work, and when you leave the tab. Renaming the notebook updates the same Study Hub note. Last sent: ${esc2(at)}.</div>
+      <div class="btnrow" style="margin-top:12px"><button class="pbtn primary" data-save>Save and sync now</button><button class="pbtn" data-out>Sign out of Study Hub</button><button class="pbtn" data-x>Close</button></div>`;
+    modal.hidden = false; card.querySelector('[data-x]').onclick = closeModal;
+    card.querySelector('[data-out]').onclick = async () => { await SH.logout(); draw(); };
+    card.querySelector('[data-save]').onclick = async () => {
+      nb.shub = { ...(nb.shub || {}), on: card.querySelector('#shOn').checked, subject: card.querySelector('#shS').value }; saveSoon(); closeModal();
+      if (nb.shub.on) shSync('manual');
+    };
+  };
+  draw();
+}
 async function exportBackup() {
   toast('Packing backup…', 20000);
   const keys = new Set(Object.values(S.nb.sources).map(s => s.blob));
