@@ -977,3 +977,9 @@ body.phone .modal-card.rec-card{width:100vw;padding:14px}
 .sh-more summary{cursor:pointer;color:#5a4cc8;font-weight:500}
 .sh-hint{font-size:12px;color:var(--muted);margin:4px 2px 8px;line-height:1.4}
 .sh-row input[type=password]{flex:1}
+/* pages panel on the right */
+body.side-right #main{flex-direction:row-reverse}
+body.side-right #sidebar{margin:4px 12px 12px 0;border-right:1px solid var(--glass-line);transition:margin-right .2s}
+body.side-right #sidebar.hidden{margin-left:0;margin-right:-214px}
+#btnSideSwap{flex:none;min-width:26px;font-size:14px;color:var(--muted)}
+#btnSideSwap:hover{color:#2c2840}

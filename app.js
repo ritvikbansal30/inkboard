@@ -2073,7 +2073,7 @@ function openSettings(anchor) {
        <div class="menu" style="margin:4px -6px 0"><button data-syncnow>${icon('live')}Sync all notebooks now</button><button data-pw>${icon('share')}Password for other browsers…</button><button data-out>${icon('x')}Sign out</button></div>`
     : `<div class="lbl">Sync across devices</div><div class="menu" style="margin:0 -6px"><button data-in>${icon('share')}Sign in to sync…</button></div>`;
   openPopover(anchor, `<h4>Settings</h4>
-    <div class="menu" style="margin:0 -6px 4px"><button data-tab>${icon('pen')}Pen & tablet settings…</button>
+    <div class="menu" style="margin:0 -6px 4px"><button data-side>${icon('sidebar')}Pages panel: ${LS.get('sideRight', false) ? 'right · move to left' : 'left · move to right'}</button><button data-tab>${icon('pen')}Pen & tablet settings…</button>
       <button data-dtap>${icon('eraser')}Pen double tap → eraser: ${DTAP.sig ? 'set · learn again' : 'learn…'}</button>${DTAP.sig ? `<button data-dtapx>${icon('x')}Forget pen double tap</button>` : ''}</div>
     ${acct}${hp}`, el => {
     el.querySelector('[data-in]')?.addEventListener('click', () => { closePopover(); openAccount(); });
@@ -2082,6 +2082,7 @@ function openSettings(anchor) {
     el.querySelector('[data-pw]')?.addEventListener('click', () => { closePopover(); openPasswordDialog(); });
     el.querySelector('[data-sync]')?.addEventListener('change', e => { SYNC = e.target.checked; LS.set('sync', SYNC); watchMineList(); if (SYNC) { watchOwn(S.nb); cloudSoon(true); syncAll(); toast('Syncing your notebooks', 1500); } else { watchOwn(null); toast('Sync off: notebooks stay on this device', 2000); } });
     el.querySelector('[data-tab]').onclick = () => { closePopover(); openTablet(); };
+    el.querySelector('[data-side]')?.addEventListener('click', () => { closePopover(); swapSidebar(); });
     el.querySelector('[data-dtap]').onclick = () => { closePopover(); learnDoubleTap(); };
     el.querySelector('[data-dtapx]')?.addEventListener('click', () => { DTAP.sig = null; LS.set('dtapSig', null); closePopover(); toast('Forgotten', 1000); });
     el.querySelectorAll('[data-hl] button').forEach(b => b.onclick = () => { HAP.level = b.dataset.v; saveHaptics(); el.querySelectorAll('[data-hl] button').forEach(x => x.classList.toggle('on', x === b)); haptic('snap'); });
@@ -3220,6 +3221,11 @@ function openTablet() {
   card.querySelector('[data-fast]').onchange = e => { T.fast = e.target.checked; savePrefs(); resizeCanvases(); };
 }
 { const b = $('#btnTouch'); if (navigator.maxTouchPoints > 0 && !PHONE) b.hidden = false; b.classList.toggle('on', !!S.tablet.fingerDraw); b.onclick = () => setTouchWrites(!S.tablet.fingerDraw); }
+// pages / bookmarks / contents panel: left or right side (per device — handy on a smartboard)
+function applySidebarSide() { document.body.classList.toggle('side-right', LS.get('sideRight', false)); requestAnimationFrame(() => { resizeCanvases(); invalidate('bg', 'ink', 'live'); fitDock(); }); }
+function swapSidebar() { LS.set('sideRight', !LS.get('sideRight', false)); applySidebarSide(); toast(LS.get('sideRight', false) ? 'Pages panel on the right' : 'Pages panel on the left', 1200); }
+$('#btnSideSwap').onclick = swapSidebar;
+applySidebarSide();
 $('#btnSettings').onclick = e => openSettings(e.currentTarget);
 
 /* ================= ruler & protractor (Drawboard-style) ================= */
