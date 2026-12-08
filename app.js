@@ -1886,6 +1886,7 @@ function sizeChoices() {
   if (S.tool === 'eraser') return { vals: [12, 28, 60], cur: S.eraser.size };
   const p = activePreset(); return { vals: p.kind === 'highlighter' ? [14, 24, 40] : [2, 4, 8], cur: p.size };
 }
+const TOUCH_SCREEN = () => navigator.maxTouchPoints > 0 && (matchMedia('(any-pointer: coarse)').matches || !!S.tablet.fingerDraw);
 function renderDock() {
   queueMicrotask(updateCursor);   // the dot follows the pen colour
   const t = S.tool, cc = currentColor(), sz = sizeChoices();
@@ -1922,7 +1923,7 @@ function renderDock() {
     '<div class="sep"></div>' +
     `<button class="tool" data-act="undo" title="Undo (Cmd+Z)">${icon('undo')}</button><button class="tool" data-act="redo" title="Redo (Cmd+Shift+Z)">${icon('redo')}</button>` +
     `<button class="tool lockbtn${S.dockLocked ? ' on' : ''}" data-act="lock" title="${S.dockLocked ? 'Dock locked: always visible. Hold a pen or colour for a moment, then drag to rearrange. Click to unlock' : 'Dock unlocked: drag pens/colours straight away; hides in full screen. Click to lock'}">${icon(S.dockLocked ? 'lock' : 'unlock')}</button>`;
-  MAG.centres = null; MAG.els = null; fitDock(); dock.classList.toggle('locked', S.dockLocked); document.body.classList.toggle('dock-free', !S.dockLocked);
+  MAG.centres = null; MAG.els = null; fitDock(); dock.classList.toggle('locked', S.dockLocked); document.body.classList.toggle('dock-free', !S.dockLocked && !TOUCH_SCREEN());   /* touch screens (smartboards) can't hover to reveal a hidden dock, so it stays visible */
   stage.className = 't-' + t; updateCursor();
 }
 /* macOS-style magnification: icons near the pointer grow and push their neighbours apart */
