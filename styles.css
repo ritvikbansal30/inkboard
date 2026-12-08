@@ -993,3 +993,8 @@ body.present #pgSlide:hover,body.present #pgSlide:focus-within,body.present.touc
 #pgSlide input::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:#fff;border:2px solid var(--accent);box-shadow:0 2px 6px rgba(70,55,150,.3)}
 #pgSlide input::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:#fff;border:2px solid var(--accent)}
 #pgSlide .ps-n{min-width:64px;text-align:center;font:600 13px "Outfit",sans-serif;color:#4b4566;font-variant-numeric:tabular-nums}
+body.present #pgSlide{position:fixed}
+#pgSlide .ps-grip{cursor:grab;color:#a39fc0;font-size:14px;letter-spacing:-3px;padding:0 6px 0 2px;user-select:none}
+#pgSlide.moving,#timer.moving{cursor:grabbing;opacity:1!important}
+#timer{cursor:grab}
+#timer button{cursor:pointer}

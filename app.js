@@ -3233,6 +3233,10 @@ applySidebarSide();
 // full-screen page slider: drag to jump through the notebook (the pages panel is hidden in full screen)
 { const ps = $('#pgSlide'), r = ps.querySelector('input'); let t = 0;
   ps.addEventListener('pointerdown', e => e.stopPropagation());
+  const placePS = () => { const pos = LS.get('pgSlidePos', null); if (!pos) { ps.style.left = ''; ps.style.top = ''; ps.style.transform = ''; return; }
+    const w = ps.offsetWidth || 600, h = ps.offsetHeight || 46; ps.style.transform = 'none'; ps.style.left = clamp(pos.fx * innerWidth - w / 2, 4, innerWidth - w - 4) + 'px'; ps.style.top = clamp(pos.fy * innerHeight, 4, innerHeight - h - 4) + 'px'; };
+  makeMovable(ps, 'pgSlidePos', (x, y) => { ps.style.transform = 'none'; ps.style.left = x + 'px'; ps.style.top = y + 'px'; });
+  addEventListener('resize', placePS); new MutationObserver(placePS).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   r.addEventListener('input', () => { ps.dragging = true; ps.querySelector('.ps-n').textContent = `${r.value} / ${S.nb.pages.length}`; r.style.setProperty('--p', S.nb.pages.length > 1 ? ((r.value - 1) / (S.nb.pages.length - 1) * 100) + '%' : '0%'); clearTimeout(t); t = setTimeout(() => gotoPage(+r.value - 1), 60); });
   r.addEventListener('change', () => { ps.dragging = false; gotoPage(+r.value - 1); });
   ps.querySelector('[data-ps=prev]').onclick = () => gotoPage(S.pageIdx - 1);
@@ -3738,6 +3742,18 @@ function touchUp(e) {
 }
 
 /* ================= class timer ================= */
+// drag a floating panel by its body (not its buttons/inputs); the spot is saved as a fraction of the window, per device
+function makeMovable(el, key, onMove) {
+  el.addEventListener('pointerdown', e => {
+    if (e.target.closest('button, input, select, a, .tm-time') && !e.target.closest('.mv-grip')) return;
+    e.preventDefault(); e.stopPropagation(); el.setPointerCapture(e.pointerId);
+    const r = el.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top; el.classList.add('moving');
+    const mv = ev => { const x = clamp(ev.clientX - ox, 4, innerWidth - r.width - 4), y = clamp(ev.clientY - oy, 4, innerHeight - r.height - 4); onMove(x, y); };
+    const up = () => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); el.classList.remove('moving');
+      const b = el.getBoundingClientRect(); LS.set(key, { fx: (b.left + b.width / 2) / innerWidth, fy: b.top / innerHeight }); };
+    el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  });
+}
 const timerEl = document.createElement('div'); timerEl.id = 'timer'; timerEl.hidden = true; document.body.appendChild(timerEl);
 const TM = Object.assign({ mode: 'down', total: 300, x: null, y: 70 }, LS.get('timer', {}), { left: 0, end: 0, running: false, t0: 0, acc: 0, tick: 0, rang: false });
 TM.left = TM.total;
@@ -3768,7 +3784,12 @@ function timerPlay() {
 }
 function timerReset() { clearTimeout(TM.tick); TM.running = false; TM.rang = false; TM.left = TM.total; TM.acc = 0; renderTimer(); }
 function timerSet(sec) { TM.mode = 'down'; TM.total = sec; LS.set('timer', { mode: TM.mode, total: TM.total, x: TM.x, y: TM.y }); timerReset(); timerPlay(); }
-function placeTimer() { const w = timerEl.offsetWidth || 220; timerEl.style.left = (TM.x == null ? (innerWidth - w) / 2 : clamp(TM.x, 4, innerWidth - w - 4)) + 'px'; timerEl.style.top = clamp(TM.y, 4, innerHeight - 60) + 'px'; }
+function placeTimer() {
+  const w = timerEl.offsetWidth || 220, h = timerEl.offsetHeight || 48, pos = LS.get('timerPos', null);
+  const x = pos ? pos.fx * innerWidth - w / 2 : TM.x == null ? (innerWidth - w) / 2 : TM.x, y = pos ? pos.fy * innerHeight : TM.y;
+  timerEl.style.left = clamp(x, 4, innerWidth - w - 4) + 'px'; timerEl.style.top = clamp(y, 4, innerHeight - h - 4) + 'px';
+}
+makeMovable(timerEl, 'timerPos', (x, y) => { timerEl.style.left = x + 'px'; timerEl.style.top = y + 'px'; });
 function openTimer() {
   timerEl.innerHTML = `<span class="tm-grip" title="Drag to move">${icon('timer')}</span><button class="tm-time" title="Presets">${fmt(TM.left)}</button>
     <button data-t="play" title="Start / pause">${icon('play')}</button><button data-t="reset" title="Reset">${icon('undo')}</button><button data-t="close" title="Close">${icon('x')}</button>`;
@@ -3786,7 +3807,7 @@ function openTimer() {
       el.querySelector('[data-sw]').onclick = () => { closePopover(); TM.mode = 'up'; LS.set('timer', { mode: 'up', total: TM.total, x: TM.x, y: TM.y }); timerReset(); timerPlay(); };
     }, 'below');
   const grip = timerEl.querySelector('.tm-grip');
-  grip.onpointerdown = e => {
+  grip.classList.add('mv-grip'); if (0) grip.onpointerdown = e => {
     e.preventDefault(); grip.setPointerCapture(e.pointerId); const r = timerEl.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
     grip.onpointermove = ev => { TM.x = ev.clientX - ox; TM.y = ev.clientY - oy; placeTimer(); };
     grip.onpointerup = () => { grip.onpointermove = null; LS.set('timer', { mode: TM.mode, total: TM.total, x: TM.x, y: TM.y }); };
