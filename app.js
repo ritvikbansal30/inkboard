@@ -53,6 +53,9 @@ const IC = {
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
+  crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
+  paint: '<circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.3" fill="currentColor"/><circle cx="12" cy="7.5" r="1.3" fill="currentColor"/><circle cx="16" cy="10" r="1.3" fill="currentColor"/><path d="M12 21a2.5 2.5 0 0 1 0-5h1.5a2 2 0 0 0 2-2"/>',
   front: '<rect x="8" y="8" width="12" height="12" rx="2" fill="currentColor" fill-opacity=".25"/><path d="M4 16V5a1 1 0 0 1 1-1h11"/>',
   back: '<rect x="4" y="4" width="12" height="12" rx="2"/><path d="M20 8v11a1 1 0 0 1-1 1H8"/>',
   save: '<path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8M7 21v-7h10v7"/>',
@@ -899,7 +902,7 @@ function zoomAt(f, sx, sy) {
   const v = S.view, ns = clamp(v.scale * f, 0.05, 24), k = ns / v.scale;
   v.x = sx - (sx - v.x) * k; v.y = sy - (sy - v.y) * k; v.scale = ns; S.autoFit = false; viewChanged();
 }
-function viewChanged() { growInf(); placePins(); followScroll(); updateCursor(); if (cellEd) finishCell(); invalidate('bg', 'ink', 'live'); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%'; if (S.editingText) positionTextEditor(); }
+function viewChanged() { if (CROP) placeCrop(); growInf(); placePins(); followScroll(); updateCursor(); if (cellEd) finishCell(); invalidate('bg', 'ink', 'live'); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%'; if (S.editingText) positionTextEditor(); }
 
 /* ================= history ================= */
 // writing added on this device since the page was last uploaded: kept if a newer copy of the page arrives from another device first
@@ -969,7 +972,7 @@ function buttonAction(e) {
 
 stage.addEventListener('pointerdown', e => {
   stRect = null;
-  if (e.target.closest?.('#selBar, #zoomCtl, .text-editor, .cell-editor')) return;
+  if (e.target.closest?.('#selBar, #zoomCtl, .text-editor, .cell-editor, .crop-ui, .crop-bar')) return;
   if (e.pointerType === 'pen') LS.set('seenPen', 1);
   if (e.pointerType === 'touch' && !S.tablet.fingerDraw) { closePopover(); maybeAskSmartboard(); touchDown(e); return; }
   if (e.pointerType === 'touch' && S.tablet.fingerDraw) {   // smartboard / touch-writes mode
@@ -1037,6 +1040,7 @@ stage.addEventListener('pointerdown', e => {
     drag = { mode: 'erase', before: page.items, last: P };
     eraseAt(P.x, P.y);
   } else if (tool === 'select') {
+    if (selGrab(P, page)) { $('#selBar').hidden = true; return; }
     const b = S.sel.size && selBBox();
     const pad = 6 / S.view.scale, rh = rotHandle(b);
     if (b && Math.hypot(P.x - rh.x, P.y - rh.y) < 14 / S.view.scale) {
@@ -1404,6 +1408,7 @@ function updateSelBar() {
   bar.querySelectorAll('.symb').forEach(x => x.hidden = !its.some(i => i.t === 'sym'));
   bar.querySelectorAll('.tbl').forEach(x => x.hidden = !(its.length === 1 && its[0].t === 'table'));
   bar.querySelectorAll('.imgb').forEach(x => x.hidden = !(its.length === 1 && its[0].t === 'img'));
+  bar.querySelectorAll('.colb').forEach(x => x.hidden = its.every(i => i.t === 'img'));
   bar.querySelectorAll('.inkb').forEach(x => x.hidden = !its.some(i => i.t === 'ink' && !i.hl));
   const fillable = its.filter(i => i.t === 'shape' && !i.cover && !/line|arrow|axes/.test(i.kind)), fb = bar.querySelector('[data-act=fill]');
   if (fb) { fb.hidden = !fillable.length; fb.classList.toggle('on', fillable.length > 0 && fillable.every(i => i.fill)); }
@@ -1413,8 +1418,88 @@ function updateSelBar() {
 }
 $('#selBar').addEventListener('click', e => {
   const act = e.target.closest('button')?.dataset.act; if (!act) return;
-  const fn = ({ dup: duplicateSel, del: deleteSel, front: () => reorderSel(true), back: () => reorderSel(false), ocr: () => { const it = selItems()[0]; if (it?.t === 'img') imageToText(it); }, hw: inkToText })[act]; if (fn) fn();
+  const fn = ({ crop: startCrop, color: () => openSelColor(e.target.closest('button')), dup: duplicateSel, del: deleteSel, front: () => reorderSel(true), back: () => reorderSel(false), ocr: () => { const it = selItems()[0]; if (it?.t === 'img') imageToText(it); }, hw: inkToText })[act]; if (fn) fn();
 });
+// press on the current selection (its handles or inside its box): start rotating, scaling or moving it
+function selGrab(P, page) {
+  const b = S.sel.size && selBBox(); if (!b) return false;
+  const pad = 6 / S.view.scale, rh = rotHandle(b), hr = (drag?.touchSel ? 26 : 14) / S.view.scale;
+  if (Math.hypot(P.x - rh.x, P.y - rh.y) < hr) { const cx = b.x + b.w / 2, cy = b.y + b.h / 2; drag = { mode: 'rotate', cx, cy, a0: Math.atan2(P.y - cy, P.x - cx), before: page.items, deg: 0 }; return true; }
+  if (Math.hypot(P.x - (b.x + b.w + pad), P.y - (b.y + b.h + pad)) < hr) { drag = { mode: 'scale', b, before: page.items }; return true; }
+  if (P.x > b.x - pad && P.x < b.x + b.w + pad && P.y > b.y - pad && P.y < b.y + b.h + pad) { drag = { mode: 'move', start: P, before: page.items }; return true; }
+  return false;
+}
+function openSelColor(anchor) {
+  const its = selItems(), cur = its.find(i => i.color)?.color, filled = its.some(i => i.t === 'shape' && i.fill && !i.cover);
+  openPopover(anchor, `<div class="penpop">${ppHead(filled ? 'Outline / ink colour' : 'Colour', cur)}${paletteHTML(cur)}
+    ${filled ? `<div class="btnrow"><button class="pbtn" data-fillc>${icon('fillon')}Fill colour &amp; opacity…</button></div>` : ''}</div>`, el => {
+    el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { recolorSel(b.dataset.c); closePopover(); });
+    el.querySelector('[data-custom]').oninput = e => { pushRecent(e.target.value); recolorSel(e.target.value); };
+    el.querySelector('[data-fillc]')?.addEventListener('click', () => openFillPopover(anchor));
+  });
+}
+/* ================= crop an image ================= */
+let CROP = null;
+async function startCrop() {
+  const it = selItems()[0]; if (!it || it.t !== 'img') return;
+  let key = it.key, c = [0, 0, 1, 1], im = null;
+  if (it.ok) { im = await loadImage(it.ok).catch(() => null); if (im) { key = it.ok; c = it.crop || c; } }
+  if (!im) im = await loadImage(it.key); if (!im) return toast('Image not loaded yet');
+  const fw = it.w / c[2], fh = it.h / c[3];
+  CROP = { it, key, im, full: { x: it.x - c[0] * fw, y: it.y - c[1] * fh, w: fw, h: fh }, r: { x0: c[0], y0: c[1], x1: c[0] + c[2], y1: c[1] + c[3] } };
+  S.sel.clear(); updateSelBar(); S.hiddenId = it.id; invalidate('ink');
+  const w = document.createElement('div'); w.className = 'crop-ui';
+  w.innerHTML = `<div class="crop-clip"><img src="${im.src}" draggable="false"><div class="crop-shade"></div></div><div class="crop-box">${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(h => `<i data-h="${h}"></i>`).join('')}</div>`;
+  const bar = document.createElement('div'); bar.className = 'crop-bar';
+  bar.innerHTML = `<button data-c="cancel">Cancel</button><button data-c="reset">Reset</button><button class="primary" data-c="done">${icon('check')}Crop</button>`;
+  stage.appendChild(w); stage.appendChild(bar); CROP.w = w; CROP.bar = bar; placeCrop();
+  bar.onclick = e => { const a = e.target.closest('button')?.dataset.c; if (a === 'cancel') endCrop(); else if (a === 'reset') { CROP.r = { x0: 0, y0: 0, x1: 1, y1: 1 }; placeCrop(); } else if (a === 'done') finishCrop(); };
+  bar.addEventListener('pointerdown', e => e.stopPropagation());
+  w.addEventListener('pointerdown', e => {
+    e.stopPropagation(); e.preventDefault();
+    const h = e.target.dataset.h || (e.target.closest('.crop-box') ? 'move' : null); if (!h) return;
+    w.setPointerCapture(e.pointerId);
+    const r0 = { ...CROP.r }, sx = e.clientX, sy = e.clientY, k = S.view.scale, F = CROP.full, minF = 12 / (k * Math.min(F.w, F.h));
+    const mv = ev => {
+      const dx = (ev.clientX - sx) / (F.w * k), dy = (ev.clientY - sy) / (F.h * k), r = { ...r0 };
+      if (h === 'move') { const ww = r0.x1 - r0.x0, hh = r0.y1 - r0.y0; r.x0 = clamp(r0.x0 + dx, 0, 1 - ww); r.y0 = clamp(r0.y0 + dy, 0, 1 - hh); r.x1 = r.x0 + ww; r.y1 = r.y0 + hh; }
+      else {
+        if (h.includes('w')) r.x0 = clamp(r0.x0 + dx, 0, r0.x1 - minF); if (h.includes('e')) r.x1 = clamp(r0.x1 + dx, r0.x0 + minF, 1);
+        if (h.includes('n')) r.y0 = clamp(r0.y0 + dy, 0, r0.y1 - minF); if (h.includes('s')) r.y1 = clamp(r0.y1 + dy, r0.y0 + minF, 1);
+      }
+      CROP.r = r; placeCrop();
+    };
+    const up = () => { w.removeEventListener('pointermove', mv); w.removeEventListener('pointerup', up); w.removeEventListener('pointercancel', up); };
+    w.addEventListener('pointermove', mv); w.addEventListener('pointerup', up); w.addEventListener('pointercancel', up);
+  });
+}
+function placeCrop() {
+  if (!CROP) return; const v = S.view, F = CROP.full, r = CROP.r, W = F.w * v.scale, H = F.h * v.scale;
+  Object.assign(CROP.w.style, { left: v.x + F.x * v.scale + 'px', top: v.y + F.y * v.scale + 'px', width: W + 'px', height: H + 'px' });
+  const bs = { left: r.x0 * W + 'px', top: r.y0 * H + 'px', width: (r.x1 - r.x0) * W + 'px', height: (r.y1 - r.y0) * H + 'px' };
+  Object.assign(CROP.w.querySelector('.crop-box').style, bs);
+  const L = r.x0 * W, T = r.y0 * H, R = r.x1 * W, B = r.y1 * H;   // dim everything outside the crop box
+  CROP.w.querySelector('.crop-shade').style.clipPath = `polygon(evenodd, 0 0, ${W}px 0, ${W}px ${H}px, 0 ${H}px, 0 0, ${L}px ${T}px, ${L}px ${B}px, ${R}px ${B}px, ${R}px ${T}px, ${L}px ${T}px)`;
+  Object.assign(CROP.bar.style, { left: clamp(v.x + (F.x + F.w / 2) * v.scale, 120, stage.clientWidth - 120) + 'px', top: Math.min(stage.clientHeight - 56, v.y + (F.y + F.h) * v.scale + 14) + 'px' });
+}
+function endCrop() { if (!CROP) return; const id = CROP.it.id; CROP.w.remove(); CROP.bar.remove(); CROP = null; S.hiddenId = null; S.sel = new Set([id]); invalidate('ink'); updateSelBar(); }
+async function finishCrop() {
+  const { it, key, im, full: F, r } = CROP, page = curPage();
+  const whole = r.x0 <= 0.001 && r.y0 <= 0.001 && r.x1 >= 0.999 && r.y1 >= 0.999;
+  let n;
+  if (whole) n = { ...it, key, x: F.x, y: F.y, w: F.w, h: F.h }, delete n.ok, delete n.crop;
+  else {
+    const nw = im.naturalWidth, nh = im.naturalHeight, sx = Math.round(r.x0 * nw), sy = Math.round(r.y0 * nh), sw = Math.max(1, Math.round((r.x1 - r.x0) * nw)), sh = Math.max(1, Math.round((r.y1 - r.y0) * nh));
+    const cv = document.createElement('canvas'); cv.width = sw; cv.height = sh; cv.getContext('2d').drawImage(im, sx, sy, sw, sh, 0, 0, sw, sh);
+    const orig = await DB.get('blobs', key), jpg = /jpe?g|webp|heic/.test(orig?.type || '');
+    const blob = await new Promise(res => cv.toBlob(res, jpg ? 'image/jpeg' : 'image/png', 0.92)); if (!blob) return toast('Could not crop this image');
+    const nk = uid(); await DB.put('blobs', blob, nk);
+    const ni = await new Promise(res => { const i = new Image(); i.onload = () => res(i); i.src = URL.createObjectURL(blob); }); imgCache.set(nk, { img: ni });
+    n = { ...it, key: nk, ok: key, crop: [r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0], x: F.x + r.x0 * F.w, y: F.y + r.y0 * F.h, w: (r.x1 - r.x0) * F.w, h: (r.y1 - r.y0) * F.h };
+  }
+  const before = page.items; page.items = before.map(o => o.id === it.id ? n : o); commit(page, before);
+  endCrop(); toast('Cropped · Crop again to undo or widen', 1600);
+}
 function deleteSel() { const p = curPage(), before = p.items; p.items = before.filter(it => !S.sel.has(it.id)); S.sel.clear(); commit(p, before); invalidate('ink'); updateSelBar(); }
 function duplicateSel() {
   const p = curPage(), before = p.items, off = 24, nsel = new Set();
@@ -2699,7 +2784,7 @@ const blobToDataURL = b => new Promise(r => { const f = new FileReader(); f.onlo
 async function exportBackup() {
   toast('Packing backup…', 20000);
   const keys = new Set(Object.values(S.nb.sources).map(s => s.blob));
-  for (const p of S.nb.pages) { if (p.bg?.image) keys.add(p.bg.image); for (const it of p.items) if (it.t === 'img') keys.add(it.key); }
+  for (const p of S.nb.pages) { if (p.bg?.image) keys.add(p.bg.image); for (const it of p.items) if (it.t === 'img') { keys.add(it.key); if (it.ok) keys.add(it.ok); } }
   const blobs = {}; for (const k of keys) { const b = await DB.get('blobs', k); if (b) blobs[k] = await blobToDataURL(b); }
   download(new Blob([JSON.stringify({ format: 'inkboard', v: 1, notebook: S.nb, blobs })], { type: 'application/json' }), `${safeName()}.inkboard`);
   toast('Backup saved');
@@ -2764,7 +2849,7 @@ async function deleteNotebook(id, fromCloud) {
   if (nb?.file && await fsPerm(false)) { try { await FS.dir.removeEntry(nb.file, { recursive: true }); } catch {} }
   if (nb) {
     const keys = new Set(Object.values(nb.sources || {}).map(s => s.blob));
-    for (const p of nb.pages) { if (p.bg?.image) keys.add(p.bg.image); for (const it of p.items) if (it.t === 'img') keys.add(it.key); }
+    for (const p of nb.pages) { if (p.bg?.image) keys.add(p.bg.image); for (const it of p.items) if (it.t === 'img') { keys.add(it.key); if (it.ok) keys.add(it.ok); } }
     for (const k of keys) await DB.del('blobs', k);
   }
   await DB.del('notebooks', id); await DB.del('meta', id);
@@ -3056,7 +3141,7 @@ async function writeFile(dir, name, data) { const fh = await dir.getFileHandle(n
 async function fileExists(dir, name) { try { await dir.getFileHandle(name); return true; } catch { return false; } }
 function blobKeysOf(nb) {
   const keys = new Set(Object.values(nb.sources || {}).map(s => s.blob));
-  for (const p of nb.pages) { if (p.bg?.image) keys.add(p.bg.image); for (const it of p.items) if (it.t === 'img') keys.add(it.key); }
+  for (const p of nb.pages) { if (p.bg?.image) keys.add(p.bg.image); for (const it of p.items) if (it.t === 'img') { keys.add(it.key); if (it.ok) keys.add(it.ok); } }
   return keys;
 }
 async function uniqueDirName(name, id) {
@@ -3734,6 +3819,11 @@ function startTouchGesture() {
 // a finger tap is followed by a pretend mouse click, which would take the cursor straight back out of a new text box
 stage.addEventListener('touchend', e => { if (S.tool === 'text' && !S.tablet.fingerDraw && !e.target.closest?.('.text-editor, .cell-editor, .te-h, #selBar, #zoomCtl, button, input')) e.preventDefault(); }, { passive: false });
 function touchDown(e) {
+  // one finger on something you've selected moves / resizes / rotates it (a palm-sized contact never does)
+  if (!touches.size && !drag && S.sel.size && S.nb && Math.max(e.width || 0, e.height || 0) < 45) {
+    const P = evPt(e); drag = { touchSel: true }; const ok = selGrab(P, curPage()); if (!ok) drag = null;
+    if (ok) { capture(e); $('#selBar').hidden = true; return; }
+  }
   capture(e); touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (drag && drag.mode !== 'tpan' && drag.mode !== 'tpinch') return;   // stylus is busy: ignore the palm
   startTouchGesture();
@@ -3762,11 +3852,20 @@ function touchUp(e) {
       if (S.editingText || d.ed) { if (S.editingText) finishText(); }
       else { const tb = tableAt(P.x, P.y), hit = !tb && [...curPage().items].reverse().find(it => it.t === 'text' && itemHit(it, P.x, P.y, 12 / S.view.scale));
         if (tb) { const [r, c] = cellAt(tb, P.x, P.y); editCell(tb, r, c); } else startText(hit ? hit.x : P.x, hit ? hit.y : P.y - S.text.fs * penK() * 0.6, hit); }
-    } else toggleCoverAt(curPage(), P.x, P.y);
+    } else if (!toggleCoverAt(curPage(), P.x, P.y)) fingerSelect(P, e);
   }
   if (touches.size) startTouchGesture();
 }
 
+// quick finger tap: select the picture / box / text / writing under it; tap empty page to deselect
+function fingerSelect(P, e) {
+  if (Math.max(e.width || 0, e.height || 0) >= 45) return;   // palm or side of the hand: ignore
+  const page = curPage(), r = 10 / S.view.scale;
+  const hit = [...page.items].reverse().find(it => !it.cover && itemHit(it, P.x, P.y, r)) || null;
+  if (hit) { S.sel = new Set([hit.id]); haptic('tick'); }
+  else if (S.sel.size) S.sel.clear(); else return;
+  invalidate('live'); updateSelBar();
+}
 /* ================= class timer ================= */
 // drag a floating panel by its body (not its buttons/inputs); the spot is saved as a fraction of the window, per device
 function makeMovable(el, key, onMove) {
@@ -4300,7 +4399,7 @@ const shareLink = id => location.origin + location.pathname + '#shared=' + id;
 const viewLink = id => location.origin + location.pathname + '#view=' + id;   // anyone with it can look, no sign-in
 const ROLES = [['viewer', 'Viewer', 'can only look'], ['commenter', 'Commenter', 'own notes, doubts & comments'], ['editor', 'Editor', 'can also write for the class']];
 const roleName = r => (ROLES.find(x => x[0] === r) || ROLES[1])[1];
-const nbKeys = nb => { const k = new Set(Object.values(nb.sources || {}).map(x => x.blob)); for (const p of nb.pages) { if (p.bg?.image) k.add(p.bg.image); for (const it of p.items) if (it.t === 'img') k.add(it.key); } return k; };
+const nbKeys = nb => { const k = new Set(Object.values(nb.sources || {}).map(x => x.blob)); for (const p of nb.pages) { if (p.bg?.image) k.add(p.bg.image); for (const it of p.items) if (it.t === 'img') { k.add(it.key); if (it.ok) k.add(it.ok); } } return k; };
 const pageVisible = (nb, p, i = nb.pages.indexOf(p)) => !nb.cloud || (nb.cloud.pages === 'some' ? !!nb.cloud.vis?.[p.id] : nb.cloud.pages === 'upto' ? i < (nb.cloud.upto || 1) : true);
 const amOwner = () => S.nb && !S.nb.shared;
 const cloudNbId = () => S.nb?.shared ? S.nb.shared.id : S.nb?.id;
