@@ -1299,11 +1299,14 @@ function recognize(pts) {
       return loose ? L <= c * 1.18 && dv <= Math.max(c * 0.09, 7 / S.view.scale) : L <= c * 1.08 && dv <= Math.max(c * 0.045, 5 / S.view.scale);
     };
     // hand-drawn arrow: a straight shaft out to the farthest point, then a small head drawn around the tip
-    let ti = 0, far = 0; pts.forEach((p, i) => { const d = Math.hypot(p[0] - a[0], p[1] - a[1]); if (d > far) { far = d; ti = i; } });
+    // the tip is where the pen FIRST reaches the far end: a head drawn tip→barb→tip→barb comes back to the tip later
+    let ti = 0, far = 0; pts.forEach(p => { far = Math.max(far, Math.hypot(p[0] - a[0], p[1] - a[1])); });
+    { const tol = Math.max(far * 0.03, 4 / S.view.scale); ti = pts.findIndex(p => Math.hypot(p[0] - a[0], p[1] - a[1]) >= far - tol); }
     if (ti < pts.length - 3 && far > 24 / S.view.scale) {
       const tip = pts[ti], tail = pts.slice(ti); let tl = 0, near = true;
       tail.forEach(([x, y], i) => { if (i) tl += Math.hypot(x - tail[i - 1][0], y - tail[i - 1][1]); if (Math.hypot(x - tip[0], y - tip[1]) > far * 0.65) near = false; });
-      if (near && tl > Math.max(far * 0.05, 8 / S.view.scale) && straight(pts.slice(0, ti + 1), a, tip, true)) { const ar = { kind: 'arrow', x1: a[0], y1: a[1], x2: tip[0], y2: tip[1] }; setShapeEnd(ar, tip[0], tip[1], false); return ar; }
+      const reach = Math.max(...tail.map(([x, y]) => Math.hypot(x - tip[0], y - tip[1])));   // the head really leaves the tip (not just jitter while holding)
+      if (near && tl > Math.max(far * 0.05, 8 / S.view.scale) && reach > Math.max(far * 0.06, 10 / S.view.scale) && straight(pts.slice(0, ti + 1), a, tip, true)) { const ar = { kind: 'arrow', x1: a[0], y1: a[1], x2: tip[0], y2: tip[1] }; setShapeEnd(ar, tip[0], tip[1], false); return ar; }
     }
     const cl = Math.hypot(b[0] - a[0], b[1] - a[1]); if (cl < 10 / S.view.scale) return null;
     let dev = 0; for (const [x, y] of pts) dev = Math.max(dev, Math.abs((b[0] - a[0]) * (a[1] - y) - (a[0] - x) * (b[1] - a[1])) / cl);
