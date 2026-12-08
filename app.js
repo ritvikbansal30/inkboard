@@ -1706,7 +1706,11 @@ function selectPage(i) {
   for (const j of [i + 1, i - 1]) { const p = S.nb.pages[j]; if (p?.kind === 'pdf') setTimeout(() => ensurePdf(p, S.view.scale * DPR()), 250); }
   saveSoon();
 }
-function updatePageUI() { $('#pageInput').value = S.pageIdx + 1; $('#pageCount').textContent = '/ ' + S.nb.pages.length; }
+function updatePageUI() {
+  $('#pageInput').value = S.pageIdx + 1; $('#pageCount').textContent = '/ ' + S.nb.pages.length;
+  const ps = $('#pgSlide'), n = S.nb.pages.length, r = ps.querySelector('input'); r.max = n; if (!ps.dragging) r.value = S.pageIdx + 1;
+  ps.querySelector('.ps-n').textContent = `${S.pageIdx + 1} / ${n}`; r.style.setProperty('--p', n > 1 ? (S.pageIdx / (n - 1) * 100) + '%' : '0%');
+}
 function addBlankPage(after = S.pageIdx, opt) {
   if (S.nb?.shared) return toast('Only your teacher can change pages', 1500);
   const before = S.nb.pages.slice(), cp = curPage();
@@ -1923,7 +1927,7 @@ function renderDock() {
     '<div class="sep"></div>' +
     `<button class="tool" data-act="undo" title="Undo (Cmd+Z)">${icon('undo')}</button><button class="tool" data-act="redo" title="Redo (Cmd+Shift+Z)">${icon('redo')}</button>` +
     `<button class="tool lockbtn${S.dockLocked ? ' on' : ''}" data-act="lock" title="${S.dockLocked ? 'Dock locked: always visible. Hold a pen or colour for a moment, then drag to rearrange. Click to unlock' : 'Dock unlocked: drag pens/colours straight away; hides in full screen. Click to lock'}">${icon(S.dockLocked ? 'lock' : 'unlock')}</button>`;
-  MAG.centres = null; MAG.els = null; fitDock(); dock.classList.toggle('locked', S.dockLocked); document.body.classList.toggle('dock-free', !S.dockLocked && !TOUCH_SCREEN());   /* touch screens (smartboards) can't hover to reveal a hidden dock, so it stays visible */
+  MAG.centres = null; MAG.els = null; fitDock(); dock.classList.toggle('locked', S.dockLocked); document.body.classList.toggle('dock-free', !S.dockLocked && !TOUCH_SCREEN()); document.body.classList.toggle('touchy', TOUCH_SCREEN());   /* touch screens (smartboards) can't hover to reveal a hidden dock, so it stays visible */
   stage.className = 't-' + t; updateCursor();
 }
 /* macOS-style magnification: icons near the pointer grow and push their neighbours apart */
@@ -3226,6 +3230,14 @@ function applySidebarSide() { document.body.classList.toggle('side-right', LS.ge
 function swapSidebar() { LS.set('sideRight', !LS.get('sideRight', false)); applySidebarSide(); toast(LS.get('sideRight', false) ? 'Pages panel on the right' : 'Pages panel on the left', 1200); }
 $('#btnSideSwap').onclick = swapSidebar;
 applySidebarSide();
+// full-screen page slider: drag to jump through the notebook (the pages panel is hidden in full screen)
+{ const ps = $('#pgSlide'), r = ps.querySelector('input'); let t = 0;
+  ps.addEventListener('pointerdown', e => e.stopPropagation());
+  r.addEventListener('input', () => { ps.dragging = true; ps.querySelector('.ps-n').textContent = `${r.value} / ${S.nb.pages.length}`; r.style.setProperty('--p', S.nb.pages.length > 1 ? ((r.value - 1) / (S.nb.pages.length - 1) * 100) + '%' : '0%'); clearTimeout(t); t = setTimeout(() => gotoPage(+r.value - 1), 60); });
+  r.addEventListener('change', () => { ps.dragging = false; gotoPage(+r.value - 1); });
+  ps.querySelector('[data-ps=prev]').onclick = () => gotoPage(S.pageIdx - 1);
+  ps.querySelector('[data-ps=next]').onclick = () => gotoPage(S.pageIdx + 1);
+}
 $('#btnSettings').onclick = e => openSettings(e.currentTarget);
 
 /* ================= ruler & protractor (Drawboard-style) ================= */
