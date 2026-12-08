@@ -3881,18 +3881,31 @@ function startTouchGesture() {
 // a finger tap is followed by a pretend mouse click, which would take the cursor straight back out of a new text box
 stage.addEventListener('touchend', e => { if (S.tool === 'text' && !S.tablet.fingerDraw && !e.target.closest?.('.text-editor, .cell-editor, .te-h, #selBar, #zoomCtl, button, input')) e.preventDefault(); }, { passive: false });
 function touchDown(e) {
-  // one finger on something you've selected moves / resizes / rotates it (a palm-sized contact never does)
-  if (!touches.size && !drag && S.sel.size && S.nb && Math.max(e.width || 0, e.height || 0) < 45) {
-    const P = evPt(e); drag = { touchSel: true }; const ok = selGrab(P, curPage()); if (!ok) drag = null;
-    if (ok) { capture(e); $('#selBar').hidden = true; return; }
-  }
   capture(e); touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (drag && drag.mode !== 'tpan' && drag.mode !== 'tpinch') return;   // stylus is busy: ignore the palm
+  clearTimeout(drag?.holdT);
   startTouchGesture();
   if (drag) drag.ed = !!S.editingText;
+  // press and hold one finger still on a picture / box / writing: it gets picked up and follows the finger
+  if (drag?.mode === 'tpan' && touches.size === 1 && S.nb && !S.tablet.fingerDraw && !PHONE && Math.max(e.width || 0, e.height || 0) < 45)
+    drag.holdT = setTimeout(fingerHold, 450, e.pointerId, e.clientX, e.clientY);
+}
+function fingerHold(pid, cx, cy) {
+  if (drag?.mode !== 'tpan' || touches.size !== 1 || !touches.has(pid)) return;
+  const t = touches.get(pid); if (Math.hypot(t.x - cx, t.y - cy) > 10) return;
+  S.view.x = drag.vx; S.view.y = drag.vy; viewChanged();   // undo the tiny pan from the hold
+  const P = evPt({ clientX: cx, clientY: cy }), page = curPage(), r = 10 / S.view.scale;
+  const hit = [...page.items].reverse().find(it => it.t !== 'ink' || !it.hl ? itemHit(it, P.x, P.y, r) : false);
+  const onSel = S.sel.size && (() => { const b = selBBox(); return b && P.x > b.x && P.x < b.x + b.w && P.y > b.y && P.y < b.y + b.h; })();
+  if (!hit && !onSel) return;
+  if (hit && !S.sel.has(hit.id)) S.sel = new Set([hit.id]);
+  touches.delete(pid); drag = { touchSel: true };
+  if (!selGrab(P, page)) { drag = null; return; }
+  haptic('tick'); invalidate('live'); $('#selBar').hidden = true;
 }
 function touchMove(e) {
   touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (drag?.holdT && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 10) { clearTimeout(drag.holdT); drag.holdT = 0; }
   const pts = [...touches.values()];
   if (drag?.mode === 'tpan' && pts.length === 1) { S.view.x = drag.vx + pts[0].x - drag.sx; S.view.y = drag.vy + pts[0].y - drag.sy; limitScroll(); S.autoFit = false; viewChanged(); }
   else if (drag?.mode === 'tpinch' && pts.length >= 2) {
@@ -3903,7 +3916,7 @@ function touchMove(e) {
   }
 }
 function touchUp(e) {
-  touches.delete(e.pointerId);
+  touches.delete(e.pointerId); clearTimeout(drag?.holdT);
   if (drag?.mode !== 'tpan' && drag?.mode !== 'tpinch') return;
   const d = drag; drag = null;
   if (d.mode === 'tpinch' && !d.moved && performance.now() - d.t0 < 300 && !touches.size) { d.n >= 3 ? redo() : undo(); toast(d.n >= 3 ? 'Redo' : 'Undo', 700); }
@@ -3914,20 +3927,11 @@ function touchUp(e) {
       if (S.editingText || d.ed) { if (S.editingText) finishText(); }
       else { const tb = tableAt(P.x, P.y), hit = !tb && [...curPage().items].reverse().find(it => it.t === 'text' && itemHit(it, P.x, P.y, 12 / S.view.scale));
         if (tb) { const [r, c] = cellAt(tb, P.x, P.y); editCell(tb, r, c); } else startText(hit ? hit.x : P.x, hit ? hit.y : P.y - S.text.fs * penK() * 0.6, hit); }
-    } else if (!toggleCoverAt(curPage(), P.x, P.y)) fingerSelect(P, e);
+    } else if (!toggleCoverAt(curPage(), P.x, P.y) && S.sel.size) { S.sel.clear(); invalidate('live'); updateSelBar(); }   // tap empty paper: deselect
   }
-  if (touches.size) startTouchGesture();
+  if (touches.size) startTouchGesture(); else if (S.sel.size) updateSelBar();   // bring the selection bar back after a pan / zoom
 }
 
-// quick finger tap: select the picture / box / text / writing under it; tap empty page to deselect
-function fingerSelect(P, e) {
-  if (Math.max(e.width || 0, e.height || 0) >= 45) return;   // palm or side of the hand: ignore
-  const page = curPage(), r = 10 / S.view.scale;
-  const hit = [...page.items].reverse().find(it => !it.cover && itemHit(it, P.x, P.y, r)) || null;
-  if (hit) { S.sel = new Set([hit.id]); haptic('tick'); }
-  else if (S.sel.size) S.sel.clear(); else return;
-  invalidate('live'); updateSelBar();
-}
 /* ================= class timer ================= */
 // drag a floating panel by its body (not its buttons/inputs); the spot is saved as a fraction of the window, per device
 function makeMovable(el, key, onMove) {
