@@ -119,8 +119,10 @@ const DB = {
   db: null,
   open() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open('inkboard', 1);
-      r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('notebooks', { keyPath: 'id' }); d.createObjectStore('meta', { keyPath: 'id' }); d.createObjectStore('blobs'); };
+      const r = indexedDB.open('inkboard', 2);
+      r.onupgradeneeded = () => { const d = r.result, has = n => d.objectStoreNames.contains(n);
+        if (!has('notebooks')) d.createObjectStore('notebooks', { keyPath: 'id' }); if (!has('meta')) d.createObjectStore('meta', { keyPath: 'id' }); if (!has('blobs')) d.createObjectStore('blobs');
+        if (!has('pages')) d.createObjectStore('pages'); };   // v2: each page stored on its own, so saving after a stroke writes one page, not the whole notebook
       r.onsuccess = () => { this.db = r.result; res(); }; r.onerror = () => rej(r.error);
     });
   },
@@ -130,9 +132,39 @@ const DB = {
       t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
     });
   },
-  get(s, k) { return this.req(s, 'readonly', o => o.get(k)); },
-  put(s, v, k) { return this.req(s, 'readwrite', o => k === undefined ? o.put(v) : o.put(v, k)); },
-  del(s, k) { return this.req(s, 'readwrite', o => o.delete(k)); },
+  get(s, k) { return s === 'notebooks' ? this.getNb(k) : this.req(s, 'readonly', o => o.get(k)); },
+  put(s, v, k) { return s === 'notebooks' ? this.putNb(v) : this.req(s, 'readwrite', o => k === undefined ? o.put(v) : o.put(v, k)); },
+  del(s, k) {
+    if (s !== 'notebooks') return this.req(s, 'readwrite', o => o.delete(k));
+    return new Promise((res, rej) => { const t = this.db.transaction(['notebooks', 'pages'], 'readwrite'); t.objectStore('notebooks').delete(k); t.objectStore('pages').delete(IDBKeyRange.bound(k + ':', k + ':\uffff')); t.oncomplete = res; t.onerror = () => rej(t.error); });
+  },
+  // notebooks are kept as a small shell plus one record per page; only pages that changed since the last save are written
+  saved: new WeakMap(),
+  pageSigOf(p) { const { items, base, others, ...rest } = p; return JSON.stringify(rest); },
+  putNb(nb) {
+    return new Promise((res, rej) => {
+      const t = this.db.transaction(['notebooks', 'pages'], 'readwrite'), ps = t.objectStore('pages');
+      const stubs = nb.pages.map(p => {
+        const sig = this.pageSigOf(p), was = this.saved.get(p);
+        if (!was || was.items !== p.items || was.sig !== sig) { ps.put(p, nb.id + ':' + p.id); this.saved.set(p, { items: p.items, sig }); }
+        return { id: p.id, _stub: 1 };
+      });
+      t.objectStore('notebooks').put({ ...nb, pages: stubs });
+      t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+    });
+  },
+  getNb(id) {
+    return new Promise((res, rej) => {
+      const t = this.db.transaction(['notebooks', 'pages'], 'readonly'), q = t.objectStore('notebooks').get(id); let out;
+      q.onsuccess = () => {
+        const nb = q.result; if (!nb || !nb.pages?.some(p => p._stub)) { out = nb; return; }
+        const ps = t.objectStore('pages'), pages = new Array(nb.pages.length);
+        nb.pages.forEach((s, i) => { if (!s._stub) { pages[i] = s; return; } const r = ps.get(id + ':' + s.id); r.onsuccess = () => { pages[i] = r.result; if (r.result) this.saved.set(r.result, { items: r.result.items, sig: this.pageSigOf(r.result) }); }; });
+        out = nb; t.oncomplete = () => { nb.pages = pages.filter(Boolean); res(nb); }; return;
+      };
+      t.oncomplete = () => res(out); t.onerror = () => rej(t.error);
+    });
+  },
   has(s, k) { return this.req(s, 'readonly', o => o.getKey(k)); },
   all(s) { return this.req(s, 'readonly', o => o.getAll()); },
 };
@@ -3039,7 +3071,7 @@ function folderSoon() {
     if (drag || savingFs) { folderT = setTimeout(go, 3000); return; }
     const nb = S.nb; if (!nb || nb.shared || !isDirty(nb) || !(await fsPerm(false))) return;
     savingFs = true; try { await writeNotebook(nb, coverImage()); } catch (e) { console.warn('folder autosave', e); } savingFs = false; updateSaveUI();
-  }, 6000);
+  }, 20000);   /* wait for a pause in writing: a big notebook takes a moment to write out */
 }
 // quietly save every notebook with unsaved changes (dashboard open, folder allowed)
 async function saveAllQuiet() {
