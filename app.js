@@ -275,11 +275,11 @@ function arrowOps(ops, st, x1, y1, x2, y2, both) {
 function shapeOps(s) {
   if (s.cover) {   // cover box: solid, in the page colour; tapped open it shows only a faint dashed outline
     const L = Math.min(s.x1, s.x2), R = Math.max(s.x1, s.x2), T = Math.min(s.y1, s.y2), B = Math.max(s.y1, s.y2), d = `M${r2(L)} ${r2(T)}H${r2(R)}V${r2(B)}H${r2(L)}Z`;
-    return s.open ? [{ d, stroke: '#8a86a0', width: 1.2, alpha: 0.7, dash: [5, 4] }] : [{ d, fill: s.color, fillAlpha: 1, stroke: s.color, width: 1, alpha: 1 }];
+    return s.open ? [{ d, stroke: '#8a86a0', width: 1.2, alpha: 0.7, dash: [5, 4] }] : [{ d, fill: s.color, fillAlpha: 1, stroke: s.color, width: 1, alpha: 1, raw: 1 }];
   }
   const { x1, y1, x2, y2, size: w, color, opacity: a, dash, fill, kind } = s;
   const st = { stroke: color, width: w, alpha: a ?? 1, dash: dash ? [w * 2.6, w * 2.2] : null };
-  const fx = fill ? { fill: s.fc || color, fillAlpha: (s.fo ?? 0.22) * (a ?? 1), ...(s.ns ? { stroke: null } : {}) } : {};
+  const fx = fill ? { fill: s.fc || color, rawFill: !!s.fc, fillAlpha: (s.fo ?? 0.22) * (a ?? 1), ...(s.ns ? { stroke: null } : {}) } : {};
   const ops = [];
   const L = Math.min(x1, x2), R = Math.max(x1, x2), T = Math.min(y1, y2), B = Math.max(y1, y2);
   switch (kind) {
@@ -326,8 +326,8 @@ function drawOps(ctx, ops, mul = 1) {
       ctx.textAlign = op.align || 'center'; ctx.textBaseline = 'middle'; ctx.fillText(op.text, op.x, op.y); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; continue;
     }
     const p = op._p || (op._p = new Path2D(op.d));
-    if (op.fill) { ctx.globalAlpha = (op.fillAlpha ?? 1) * mul; ctx.fillStyle = fixC(op.fill); ctx.fill(p); }
-    if (op.stroke) { ctx.globalAlpha = (op.alpha ?? 1) * mul; ctx.strokeStyle = fixC(op.stroke); ctx.lineWidth = op.width; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash(op.dash || []); ctx.stroke(p); }
+    if (op.fill) { ctx.globalAlpha = (op.fillAlpha ?? 1) * mul; ctx.fillStyle = op.raw || op.rawFill ? op.fill : fixC(op.fill); ctx.fill(p); }
+    if (op.stroke) { ctx.globalAlpha = (op.alpha ?? 1) * mul; ctx.strokeStyle = op.raw ? op.stroke : fixC(op.stroke); ctx.lineWidth = op.width; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash(op.dash || []); ctx.stroke(p); }
   }
   ctx.globalAlpha = 1; ctx.setLineDash([]);
 }
@@ -2221,9 +2221,9 @@ function wireFillCtl(el, after) {
 // while shapes are selected, the fill controls change them too
 function applyFillToSel(patch) {
   if (!S.sel.size) return; const page = curPage(), before = page.items;
-  const ok = i => S.sel.has(i.id) && i.t === 'shape' && !i.cover && !/line|arrow|axes|tick|cross/.test(i.kind);
-  if (!before.some(ok)) return;
-  page.items = before.map(i => ok(i) ? { ...i, fill: true, ...patch } : i); commit(page, before); invalidate('ink');
+  const ok = i => S.sel.has(i.id) && i.t === 'shape' && !i.cover && !/line|arrow|axes|tick|cross/.test(i.kind), cov = i => S.sel.has(i.id) && i.cover;
+  if (!before.some(ok) && !(patch.fc && before.some(cov))) return;
+  page.items = before.map(i => ok(i) ? { ...i, fill: true, ...patch } : patch.fc && cov(i) ? { ...i, color: patch.fc } : i); commit(page, before); invalidate('ink');
 }
 function openFillPopover(anchor) {
   openPopover(anchor, `<div class="penpop">${ppHead('Shape fill')}${fillCtlHTML()}
@@ -2761,8 +2761,8 @@ async function exportPdf(onlyAnnotated, range) {
           }
           const o = { x: ox, y: oy, scale: s };
           if (it.hl) o.blendMode = isDarkPage(p) ? BlendMode.Screen : BlendMode.Multiply;
-          if (op.fill) { o.color = col(fixC(op.fill)); o.opacity = op.fillAlpha ?? 1; }
-          if (op.stroke) { o.borderColor = col(fixC(op.stroke)); o.borderWidth = op.width; o.borderOpacity = op.alpha ?? 1; o.borderLineCap = LineCapStyle.Round; if (op.dash) o.borderDashArray = op.dash; }
+          if (op.fill) { o.color = col(op.raw || op.rawFill ? op.fill : fixC(op.fill)); o.opacity = op.fillAlpha ?? 1; }
+          if (op.stroke) { o.borderColor = col(op.raw ? op.stroke : fixC(op.stroke)); o.borderWidth = op.width; o.borderOpacity = op.alpha ?? 1; o.borderLineCap = LineCapStyle.Round; if (op.dash) o.borderDashArray = op.dash; }
           pg.drawSvgPath(op.d, o);
         }
       };
