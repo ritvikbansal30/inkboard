@@ -2801,24 +2801,44 @@ async function shSync(why) {
   const nb = S.nb; if (!nb || nb.shared || !nb.shub || !nb.shub.on || shBusy || !SH.isOwner(CLOUD?.user)) return;
   const key = pdfKeyOf(nb), manual = why === 'manual';
   if (!manual) { if (key === nb.shub.key) return; const gap = why === 'hidden' ? SH_15M : SH_2H; if (Date.now() - (nb.shub.at || 0) < gap) return; }
+  // The PDF itself goes to Ritvik's own Google Drive (no Study Hub storage used, no size limit); Study Hub keeps only the note entry.
+  // Google gives a Drive key for about an hour; outside that hour a background sync waits and the Study Hub button lights up: one tap renews it.
+  let tok = driveTokQuiet();
+  if (!tok && !manual) { shPending(true); return; }
   shBusy = true;
   try {
+    if (!tok) tok = await driveTok();   // straight from the tap, so Google's window is allowed
     if (!(await SH.session())) { if (manual) toast('Sign in to Study Hub first', 4000); return; }
+    if (manual) toast('Building PDF for Study Hub…', 60000);
     const hit = await makePdf(true); if (!hit || S.nb !== nb) return;
-    let file = hit.file;
-    if (file.size > SH.MAX) {   // too big for Study Hub: build a lighter copy (smaller pictures, JPEG backgrounds); your own exports stay full quality
-      if (manual) toast('PDF is ' + Math.round(file.size / 1e6) + ' MB, making a smaller copy for Study Hub…', 60000);
-      file = await litePdf(nb); if (!file || S.nb !== nb) return;
-      if (file.size > SH.MAX) throw new Error(`Even the smaller copy is ${Math.round(file.size / 1e6)} MB (limit ${Math.round(SH.MAX / 1e6)} MB). Split the notebook or remove some large PDFs/pictures.`);
-    }
-    await SH.push(nb, file, nb.shub.subject, nb.shub.share, nb.shub.link);
-    nb.shub.key = key; nb.shub.at = Date.now(); saveSoon(); if (manual) toast('Sent to Study Hub', 3000);
-  } catch (e) { console.warn('Study Hub sync', e); if (manual) toast('Study Hub sync failed: ' + (e.message || e), 8000); }
-  finally { shBusy = false; }
+    if (manual) toast('Uploading to Google Drive…', 120000);
+    const gd = await shDriveUpload(nb, hit.file, tok);
+    await SH.push(nb, hit.file, nb.shub.subject, nb.shub.share, nb.shub.link, gd);
+    nb.shub.key = key; nb.shub.at = Date.now(); shPending(false); saveSoon(); if (manual) toast('Sent to Study Hub', 3000);
+  } catch (e) {
+    console.warn('Study Hub sync', e); if (/401|invalid credentials/i.test(e?.message || '')) driveTokForget();
+    const m = /popup|cancelled|closed/i.test(String(e?.code || e?.message)) ? 'Google sign-in was closed' : /has not been used|is disabled|accessNotConfigured/i.test(e?.message || '') ? 'Google Drive is not switched on for Inkboard yet (see setup)' : e?.message || String(e);
+    if (manual) toast('Study Hub sync failed: ' + m, 8000); else shPending(true);
+  } finally { shBusy = false; }
 }
-async function litePdf(nb) {
-  if (S.nb !== nb) return null;
-  return exportPdf(false, null, (b, n) => new File([b], n.replace(' (annotated)', ''), { type: 'application/pdf' }), { lite: true }).catch(() => null);
+const shPending = on => $('#btnStudyHub')?.classList.toggle('alert', !!on);
+// one Drive file per notebook, in the folder "Inkboard notes (Study Hub)"; later syncs replace its contents, so the link never changes
+async function shDriveUpload(nb, file, tok) {
+  if (CLOUD.kind === 'mock') return 'mock-' + nb.id;
+  let id = nb.shub.gd;
+  if (id) { try { const f = await gapi(`files/${id}?fields=id,trashed`, {}, tok); if (f.trashed) id = null; } catch { id = null; } }
+  let fid = LS.get('shFolder', '');
+  if (!id && fid) { try { const f = await gapi(`files/${fid}?fields=id,trashed`, {}, tok); if (f.trashed) fid = ''; } catch { fid = ''; } }
+  if (!id && !fid) { fid = (await gapi('files?fields=id', { method: 'POST', body: JSON.stringify({ name: 'Inkboard notes (Study Hub)', mimeType: 'application/vnd.google-apps.folder' }) }, tok)).id; LS.set('shFolder', fid); }
+  const meta = id ? { name: file.name } : { name: file.name, parents: [fid], description: 'Inkboard notebook, shown in Study Hub' };
+  const init = await fetch(`https://www.googleapis.com/upload/drive/v3/files${id ? '/' + id : ''}?uploadType=resumable&fields=id`, { method: id ? 'PATCH' : 'POST',
+    headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': 'application/pdf', 'X-Upload-Content-Length': String(file.size) }, body: JSON.stringify(meta) });
+  if (!init.ok) { let m = init.status + ''; try { m = (await init.json()).error?.message || m; } catch {} throw new Error(m); }
+  const url = init.headers.get('Location'); if (!url) throw new Error('Google Drive did not accept the upload');
+  let f, tries = 0;
+  for (;;) { try { f = await drivePut(url, file, () => {}); break; } catch (e) { if (++tries > 2) throw e; await new Promise(z => setTimeout(z, 2000 * tries)); } }
+  if (!id) await gapi(`files/${f.id}/permissions?fields=id`, { method: 'POST', body: JSON.stringify({ role: 'reader', type: 'anyone', allowFileDiscovery: false }) }, tok);   // Study Hub (and friends you share with) can open it
+  nb.shub.gd = f.id; saveSoon(); return f.id;
 }
 setInterval(() => shSync('timer'), 10 * 60e3);
 document.addEventListener('visibilitychange', () => { if (document.hidden) shSync('hidden'); });
@@ -2847,7 +2867,7 @@ async function openShModal() {
       <label class="note" style="display:block;margin:10px 0 4px">Friends in Study Hub</label>
       <select id="shShare" style="width:100%"><option value="" ${!sh.share ? 'selected' : ''}>Leave as set in Study Hub</option><option value="yes" ${sh.share === 'yes' ? 'selected' : ''}>Share with friends (they get every update)</option><option value="no" ${sh.share === 'no' ? 'selected' : ''}>Keep private</option></select>
       <label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input id="shOn" type="checkbox" ${sh.on ? 'checked' : ''}> Keep this notebook synced</label>
-      <div class="note">Sends the annotated PDF about every 2 hours while you work, and when you leave the tab. Renaming the notebook updates the same Study Hub note. Last sent: ${esc2(at)}.</div>
+      <div class="note">Sends the annotated PDF to your Google Drive (folder “Inkboard notes (Study Hub)”) about every 2 hours while you work, and when you leave the tab; Study Hub opens it from there. If the Study Hub button turns red, tap it and press Save to renew Google access. Renaming the notebook updates the same Study Hub note. Last sent: ${esc2(at)}.</div>
       <div class="btnrow" style="margin-top:12px"><button class="pbtn primary" data-save>Save and sync now</button><button class="pbtn" data-out>Sign out of Study Hub</button><button class="pbtn" data-x>Close</button></div>`;
     modal.hidden = false; card.querySelector('[data-x]').onclick = closeModal;
     const fillLinks = async () => {
@@ -2857,6 +2877,7 @@ async function openShModal() {
     card.querySelector('#shS').onchange = () => { sh.link = ''; fillLinks(); }; fillLinks();
     card.querySelector('[data-out]').onclick = async () => { await SH.logout(); draw(); };
     card.querySelector('[data-save]').onclick = async () => {
+      if (card.querySelector('#shOn').checked) driveTok().catch(() => {});   // ask Google now, while this is still the tap
       nb.shub = { ...(nb.shub || {}), on: card.querySelector('#shOn').checked, subject: card.querySelector('#shS').value, share: card.querySelector('#shShare').value, link: card.querySelector('#shLink').value }; saveSoon(); closeModal();
       if (nb.shub.on) shSync('manual');
     };
@@ -4266,10 +4287,14 @@ function recSavedDialog(r) {
 }
 async function recDownload(r) { const b = await DB.get('blobs', r.k); if (!b) return toast('That recording is no longer on this device', 3000); download(b, r.name); toast('Saved to Downloads', 2500); }
 /* Google Drive (scope drive.file: Inkboard only sees the files it made) */
-const DRV = { tok: null, exp: 0 };
+const DRV = LS.get('drvTok', { tok: null, exp: 0 });
+function driveTokQuiet() { return DRV.tok && Date.now() < DRV.exp ? DRV.tok : null; }
+function driveTokForget() { DRV.tok = null; DRV.exp = 0; LS.set('drvTok', { tok: null, exp: 0 }); }
 async function driveTok(fresh) {
   if (!fresh && DRV.tok && Date.now() < DRV.exp) return DRV.tok;
-  DRV.tok = await CLOUD.driveToken(); DRV.exp = Date.now() + 50 * 60e3; return DRV.tok;
+  if (DRV.wait) return DRV.wait;   // one Google window at a time
+  DRV.wait = CLOUD.driveToken().then(t => { DRV.tok = t; DRV.exp = Date.now() + 50 * 60e3; LS.set('drvTok', { tok: t, exp: DRV.exp }); return t; }).finally(() => { DRV.wait = null; });
+  return DRV.wait;
 }
 async function gapi(path, opt = {}, tok) {
   const r = await fetch('https://www.googleapis.com/drive/v3/' + path, { ...opt, headers: { Authorization: 'Bearer ' + tok, ...(opt.body ? { 'Content-Type': 'application/json' } : {}), ...opt.headers } });

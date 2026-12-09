@@ -10,7 +10,6 @@ async function sb() {
   return client;
 }
 export const OWNER_EMAIL = OWNER;
-export const MAX = 45e6;   // Study Hub's storage takes files up to 50 MB
 export const isOwner = u => !!u && String(u.email || '').toLowerCase() === OWNER;
 export async function session() { const c = await sb(); const { data } = await c.auth.getSession(); return data.session; }
 export async function login(email, pw) {
@@ -30,18 +29,19 @@ export async function notes(subject) {
   const c = await sb(); const r = await c.from('notes').select('id,name,kind').eq('subject', subject).eq('kind', 'file').order('mtime', { ascending: false });
   return (r.data || []).map(n => ({ id: n.id, name: n.name }));
 }
-export async function push(nb, file, subject, share, link) {
+// The PDF is already in Ritvik's Google Drive (gd = file id); here only the Study Hub note entry is written, path 'gdrive:<id>'.
+export async function push(nb, file, subject, share, link, gd) {
   const c = await sb(); const { data: { session } } = await c.auth.getSession(); if (!session) throw new Error('Sign in to Study Hub first');
-  if (file.size > MAX) throw new Error('PDF is over ' + Math.round(MAX / 1e6) + ' MB');
-  const path = session.user.id + '/ink-' + nb.id + '.pdf', opt = { contentType: 'application/pdf', upsert: true, cacheControl: '60' };
-  let up = await c.storage.from('notes').upload(path, file, opt);
-  if (up.error) { up = await c.storage.from('notes').update(path, file, opt); if (up.error) throw up.error; }
+  const path = 'gdrive:' + gd, old = session.user.id + '/ink-' + nb.id + '.pdf';
   const nid = link || 'ink-' + nb.id, name = (nb.name || 'Inkboard').replace(/[\\/:*?"<>|]+/g, '-') + '.pdf';
   // Linked to an existing Study Hub note: keep its title, subject and type; only its file is replaced.
   const f = link ? { path, size: file.size, mtime: Math.floor(Date.now() / 1000) } : { subject, name, kind: 'file', cat: 'annotated', path, size: file.size, mtime: Math.floor(Date.now() / 1000) };
   if (share === 'yes') f.shared = true; else if (share === 'no') f.shared = false;   // anything else: leave the sharing choice as set in Study Hub
-  const ex = await c.from('notes').select('id').eq('id', nid).maybeSingle();   // 'shared' is never sent, so your sharing choice stays
+  const ex = await c.from('notes').select('id,path').eq('id', nid).maybeSingle();
   if (link && !ex.data) throw new Error('The linked Study Hub note no longer exists. Open Study Hub sync and choose again.');
   const r = ex.data ? await c.from('notes').update(f).eq('id', nid) : await c.from('notes').insert({ id: nid, ...f });
   if (r.error) throw r.error;
+  // free the Study Hub storage the old copy used (earlier syncs, or the file a linked note had)
+  const prev = ex.data?.path; const drop = [old, prev].filter(x => x && !/^gdrive:/.test(x));
+  if (drop.length) await c.storage.from('notes').remove([...new Set(drop)]).catch(() => {});
 }
