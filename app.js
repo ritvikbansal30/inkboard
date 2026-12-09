@@ -2803,6 +2803,7 @@ async function shSync(why) {
 }
 setInterval(() => shSync('timer'), 10 * 60e3);
 document.addEventListener('visibilitychange', () => { if (document.hidden) shSync('hidden'); });
+$('#btnStudyHub').onclick = () => openShModal();
 async function openShModal() {
   const nb = S.nb; if (!nb) return;
   const esc2 = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -4481,6 +4482,7 @@ function updateCloudUI() {
   let changed = false; for (const [k, v] of Object.entries(cls)) if (document.body.classList.contains(k) !== v) { document.body.classList.toggle(k, v); changed = true; }
   if (changed) renderDock();
   $('#btnShare').hidden = student; $('#btnRec').hidden = student; updateRecsBtn();
+  $('#btnStudyHub').hidden = !(nb && !student && SH.isOwner(CLOUD?.user));
   $('#btnShare').classList.toggle('on', !!nb?.cloud?.students?.length);
   $('#btnComments').hidden = !(nb && (student || nb.cloud?.students?.length));
   $('#nbName').readOnly = student;
