@@ -1026,3 +1026,7 @@ body.present #pgSlide{position:fixed}
 .paste-chip button[data-x]{padding:8px 12px;color:#8a85a5}
 .paste-chip .i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2}
 body.present .paste-chip{top:64px}
+.lock-chip{position:absolute;z-index:26;transform:translate(-50%,-130%);display:flex;align-items:center;gap:6px;padding:5px 5px 5px 10px;background:#fff;border-radius:12px;box-shadow:0 6px 20px rgba(70,55,150,.2);font:600 13px "Outfit",sans-serif;color:#4b4566;white-space:nowrap}
+.lock-chip .i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2}
+.lock-chip button{padding:6px 10px;border-radius:9px;background:var(--accent,#8576e6);color:#fff}
+.lock-chip button[data-all]{background:rgba(133,118,230,.14);color:#5b4fc4}

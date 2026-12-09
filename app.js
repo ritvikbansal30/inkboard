@@ -54,6 +54,7 @@ const IC = {
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   clip: '<rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
   crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
@@ -480,7 +481,7 @@ function itemHit(it, x, y, r) {
     if (poly.length === 1 && Math.hypot(poly[0][0] - x, poly[0][1] - y) < tol) return true;
     for (let i = 1; i < poly.length; i++) if (distSeg(x, y, poly[i - 1][0], poly[i - 1][1], poly[i][0], poly[i][1]) < tol) return true;
   }
-  if (it.t === 'shape' && it.fill && !/line|arrow|axes/.test(it.kind) && inPoly(x, y, itemPolys(it)[0])) return true;
+  if (it.t === 'shape' && (it.fill || it.cover) && !/line|arrow|axes/.test(it.kind) && inPoly(x, y, itemPolys(it)[0])) return true;
   return false;
 }
 function transformItem(it, f, s = 1) {
@@ -1056,7 +1057,7 @@ stage.addEventListener('pointerdown', e => {
       const hit = topItemAt(P.x, P.y);
       if (hit && e.shiftKey) { S.sel.has(hit.id) ? S.sel.delete(hit.id) : S.sel.add(hit.id); updateSelBar(); drag = { mode: 'noop' }; }
       else if (hit) { S.sel = new Set([hit.id]); drag = { mode: 'move', start: P, before: page.items }; updateSelBar(); }
-      else if (S.selMode === 'tap') { if (!e.shiftKey) { S.sel.clear(); updateSelBar(); } drag = { mode: 'noop' }; }
+      else if (S.selMode === 'tap') { if (!e.shiftKey) { S.sel.clear(); updateSelBar(); } drag = { mode: 'noop' }; const lk = topItemAt(P.x, P.y, true); if (lk) offerUnlock(lk, P); }
       else drag = { mode: 'lasso', rect: S.selMode === 'rect', a: [P.x, P.y], pts: [[P.x, P.y]], add: e.shiftKey };
     }
     $('#selBar').hidden = true;
@@ -1198,7 +1199,7 @@ const endDrag = e => {
       const before = page.items; page.items = [...before, { ...s, id: uid() }]; commit(page, before); invalidate('ink'); break;
     }
     case 'lasso': {
-      if (d.rect ? Math.hypot(d.pts[2]?.[0] - d.a[0], d.pts[2]?.[1] - d.a[1]) < 4 / S.view.scale || d.pts.length < 4 : d.pts.length < 4) { if (!d.add) S.sel.clear(); }
+      if (d.rect ? Math.hypot(d.pts[2]?.[0] - d.a[0], d.pts[2]?.[1] - d.a[1]) < 4 / S.view.scale || d.pts.length < 4 : d.pts.length < 4) { if (!d.add) S.sel.clear(); const lk = topItemAt(d.a[0], d.a[1], true); if (lk) offerUnlock(lk, { x: d.a[0], y: d.a[1] }); }
       else lassoSelect(d.pts, d.add);
       updateSelBar(); break;
     }
@@ -1338,7 +1339,7 @@ function eraseAt(x, y) {
   let changed = false; const out = [];
   for (const it of page.items) {
     // filled boxes (cover boxes, filled shapes) are backgrounds you write on: the eraser leaves them alone unless asked
-    if ((S.eraser.mode === 'hl' && !it.hl) || (it.t === 'shape' && (it.fill || it.cover) && !S.eraser.boxes) || !itemHit(it, x, y, r)) { out.push(it); continue; }
+    if (it.lock || (S.eraser.mode === 'hl' && !it.hl) || (it.t === 'shape' && (it.fill || it.cover) && !S.eraser.boxes) || !itemHit(it, x, y, r)) { out.push(it); continue; }
     changed = true;
     const src = S.eraser.mode === 'partial' && it.t === 'shape' && !it.cover && SPLITTABLE.test(it.kind) ? shapeToInk(it) : it;
     if (S.eraser.mode === 'partial' && src.t === 'ink') {
@@ -1363,7 +1364,28 @@ function shapeToInk(s) {
   const L = P[P.length - 1]; pts.push([r2(L[0]), r2(L[1]), 0.5]);
   return { id: uid(), t: 'ink', hl: !!s.hl, color: s.color, size: s.size, opacity: s.opacity ?? 1, style: 'marker', sim: false, pts };
 }
-function topItemAt(x, y) { const r = 5 / S.view.scale; const its = curPage().items; for (let i = its.length - 1; i >= 0; i--) if (itemHit(its[i], x, y, r)) return its[i]; return null; }
+function topItemAt(x, y, locked = false) { const r = 5 / S.view.scale; const its = curPage().items; for (let i = its.length - 1; i >= 0; i--) if (!its[i].lock === !locked && itemHit(its[i], x, y, r)) return its[i]; return null; }
+// locked things (lock button on the selection bar) can't be selected, moved or erased; tapping one offers to unlock it
+function lockSel() {
+  const page = curPage(), before = page.items, n = S.sel.size; if (!n) return;
+  page.items = before.map(i => S.sel.has(i.id) ? { ...i, lock: true } : i); commit(page, before);
+  S.sel.clear(); updateSelBar(); invalidate('ink'); toast(`Locked ${n > 1 ? n + ' items' : ''} · select tool can't pick ${n > 1 ? 'them' : 'it'} now · tap ${n > 1 ? 'one' : 'it'} with the select tool to unlock`, 2600);
+}
+let lockChip = null;
+function offerUnlock(it, P) {
+  lockChip?.remove(); const v = S.view;
+  lockChip = document.createElement('div'); lockChip.className = 'lock-chip';
+  lockChip.innerHTML = `${icon('lock')}<span>Locked</span><button>Unlock</button><button data-all title="Unlock everything on this page">All</button>`;
+  lockChip.style.left = v.x + P.x * v.scale + 'px'; lockChip.style.top = v.y + P.y * v.scale + 'px';
+  lockChip.addEventListener('pointerdown', e => e.stopPropagation());
+  lockChip.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const page = curPage(), before = page.items, all = 'all' in b.dataset;
+    page.items = before.map(i => i.lock && (all || i.id === it.id) ? (({ lock, ...r }) => r)(i) : i); commit(page, before);
+    if (!all) { S.sel = new Set([it.id]); setTool('select'); updateSelBar(); } invalidate('ink'); lockChip.remove(); lockChip = null; toast(all ? 'Unlocked everything on this page' : 'Unlocked', 1000);
+  };
+  stage.appendChild(lockChip); const me = lockChip; setTimeout(() => { if (lockChip === me) { me.remove(); lockChip = null; } }, 3500);
+}
 // Lasso / rectangle selection. Items partly inside are handled by S.selPart:
 //   'cut'    — strokes are cut at the lasso edge and only the part inside is selected (default)
 //   'touch'  — anything the lasso touches is selected whole
@@ -1372,6 +1394,7 @@ function lassoSelect(poly, add) {
   if (!add) S.sel.clear();
   const page = curPage(), before = page.items, out = []; let cut = false;
   for (const it of before) {
+    if (it.lock) { out.push(it); continue; }
     const splittable = S.selPart === 'cut' && (it.t === 'ink' || (it.t === 'shape' && !it.cover && SPLITTABLE.test(it.kind)));
     if (splittable) {
       const src = it.t === 'shape' ? shapeToInk(it) : it, step = Math.max(1.5 / S.view.scale, src.size * 0.6), dense = [];
@@ -1420,7 +1443,7 @@ function updateSelBar() {
 }
 $('#selBar').addEventListener('click', e => {
   const act = e.target.closest('button')?.dataset.act; if (!act) return;
-  const fn = ({ copy: () => copySel(), crop: startCrop, color: () => openSelColor(e.target.closest('button')), dup: duplicateSel, del: deleteSel, front: () => reorderSel(true), back: () => reorderSel(false), ocr: () => { const it = selItems()[0]; if (it?.t === 'img') imageToText(it); }, hw: inkToText })[act]; if (fn) fn();
+  const fn = ({ lock: lockSel, copy: () => copySel(), crop: startCrop, color: () => openSelColor(e.target.closest('button')), dup: duplicateSel, del: deleteSel, front: () => reorderSel(true), back: () => reorderSel(false), ocr: () => { const it = selItems()[0]; if (it?.t === 'img') imageToText(it); }, hw: inkToText })[act]; if (fn) fn();
 });
 // press on the current selection (its handles or inside its box): start rotating, scaling or moving it
 function selGrab(P, page) {
@@ -3933,7 +3956,7 @@ function scribbleErase(page, it) {
   const bx0 = x0 - r, by0 = y0 - r, bx1 = x1 + r, by1 = y1 + r;
   const hit = new Set(); let crosses = 0;
   for (const o of page.items) {
-    if (o.t !== 'ink' || o.id === it.id) continue;   // scribbling only removes handwriting, never shapes, text, pictures or tables
+    if (o.t !== 'ink' || o.id === it.id || o.lock) continue;   // scribbling only removes handwriting, never shapes, text, pictures or tables
     const b = itemBBox(o); if (b.x > bx1 || b.y > by1 || b.x + b.w < bx0 || b.y + b.h < by0) continue;
     const polys = itemPolys(o), c = polys.reduce((n, P) => n + crossCount(rs, P), 0);
     const touched = c > 0 || rs.some(p => itemHit(o, p[0], p[1], r)); if (!touched) continue;
@@ -3982,9 +4005,9 @@ function fingerHold(pid, cx, cy) {
   const t = touches.get(pid); if (Math.hypot(t.x - cx, t.y - cy) > 10) return;
   S.view.x = drag.vx; S.view.y = drag.vy; viewChanged();   // undo the tiny pan from the hold
   const P = evPt({ clientX: cx, clientY: cy }), page = curPage(), r = 10 / S.view.scale;
-  const hit = [...page.items].reverse().find(it => it.t !== 'ink' || !it.hl ? itemHit(it, P.x, P.y, r) : false);
+  const hit = [...page.items].reverse().find(it => !it.lock && (it.t !== 'ink' || !it.hl) && itemHit(it, P.x, P.y, r));
   const onSel = S.sel.size && (() => { const b = selBBox(); return b && P.x > b.x && P.x < b.x + b.w && P.y > b.y && P.y < b.y + b.h; })();
-  if (!hit && !onSel) { if (clip.length) { touches.delete(pid); drag = null; haptic('tick'); pasteItems(P); } return; }
+  if (!hit && !onSel) { const lk = [...page.items].reverse().find(it => it.lock && itemHit(it, P.x, P.y, r)); if (lk) { offerUnlock(lk, P); return; } if (clip.length) { touches.delete(pid); drag = null; haptic('tick'); pasteItems(P); } return; }
   if (hit && !S.sel.has(hit.id)) S.sel = new Set([hit.id]);
   touches.delete(pid); drag = { touchSel: true };
   if (!selGrab(P, page)) { drag = null; return; }
@@ -5425,7 +5448,7 @@ window.addEventListener('keydown', e => {
     else if (k === 'c') { if (S.sel.size) { e.preventDefault(); copySel(); } }
     else if (k === 'v') { if (clip.length) { clearTimeout(pasteWait); pasteWait = setTimeout(() => { pasteWait = 0; pasteItems(); }, 120); } }   // fallback if the browser sends no paste event
     else if (k === 'x') { if (S.sel.size) { e.preventDefault(); copySel(); deleteSel(); } }
-    else if (k === 'a') { e.preventDefault(); setTool('select'); S.sel = new Set(curPage().items.map(i => i.id)); updateSelBar(); }
+    else if (k === 'a') { e.preventDefault(); setTool('select'); S.sel = new Set(curPage().items.filter(i => !i.lock).map(i => i.id)); updateSelBar(); }
     else if (k === '0') { e.preventDefault(); fitPage(); }
     else if (k === '=' || k === '+') { e.preventDefault(); zoomAt(1.25, stage.clientWidth / 2, stage.clientHeight / 2); }
     else if (k === '-') { e.preventDefault(); zoomAt(0.8, stage.clientWidth / 2, stage.clientHeight / 2); }
