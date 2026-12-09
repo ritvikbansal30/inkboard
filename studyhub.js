@@ -10,6 +10,7 @@ async function sb() {
   return client;
 }
 export const OWNER_EMAIL = OWNER;
+export const MAX = 45e6;   // Study Hub's storage takes files up to 50 MB
 export const isOwner = u => !!u && String(u.email || '').toLowerCase() === OWNER;
 export async function session() { const c = await sb(); const { data } = await c.auth.getSession(); return data.session; }
 export async function login(email, pw) {
@@ -31,7 +32,7 @@ export async function notes(subject) {
 }
 export async function push(nb, file, subject, share, link) {
   const c = await sb(); const { data: { session } } = await c.auth.getSession(); if (!session) throw new Error('Sign in to Study Hub first');
-  if (file.size > 45e6) throw new Error('PDF is over 45 MB');
+  if (file.size > MAX) throw new Error('PDF is over ' + Math.round(MAX / 1e6) + ' MB');
   const path = session.user.id + '/ink-' + nb.id + '.pdf', opt = { contentType: 'application/pdf', upsert: true, cacheControl: '60' };
   let up = await c.storage.from('notes').upload(path, file, opt);
   if (up.error) { up = await c.storage.from('notes').update(path, file, opt); if (up.error) throw up.error; }

@@ -1893,7 +1893,7 @@ if (PHONE) { document.body.classList.add('phone'); S.tool = 'hand'; S.tablet.fin
 const STANDALONE = !!navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 const pdfMade = new Map();   // notebook id -> { key, file, url }: opening the same notes again is instant
 const PV = LS.get('pdfview', {}), pdfBusy = new Map();   // finished PDFs are also kept on the phone (the newest six), so they open at once next time
-let pdfQuiet = false, PHONE_OPEN = LS.get('phoneOpen', 'pdf');   // phone: a tap on a notebook opens it in the system PDF viewer ('pdf') or in Inkboard ('app')
+let pdfLite = false, pdfQuiet = false, PHONE_OPEN = LS.get('phoneOpen', 'pdf');   // phone: a tap on a notebook opens it in the system PDF viewer ('pdf') or in Inkboard ('app')
 // Safari on iOS only opens a new tab during the tap itself, so the tab is opened first and gets the PDF when it's ready
 function previewWin() {
   if (!IOS || STANDALONE) return null;
@@ -2703,33 +2703,45 @@ async function exportPdf(onlyAnnotated, range) {
     const srcDocs = {};
     const font = await out.embedFont(StandardFonts.Helvetica), fontB = await out.embedFont(StandardFonts.HelveticaBold);
     const col = h => { const [r, g, b] = hexToRgb(h); return rgb(r / 255, g / 255, b / 255); };
-    const embedded = new Map(), tfonts = {};
+    const embedded = new Map(), tfonts = {}, lite = pdfLite;
     const embedImg = async key => {
       if (embedded.has(key)) return embedded.get(key);
       const blob = await DB.get('blobs', key); if (!blob) return null;
       let bytes = new Uint8Array(await blob.arrayBuffer()), img;
+      if (lite && blob.size > 250e3) {
+        const im = getImage(key) || await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = URL.createObjectURL(blob); });
+        const f = Math.min(1, 1800 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * f); c.height = Math.round(im.naturalHeight * f);
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+        img = await out.embedJpg(await (await new Promise(r => c.toBlob(r, 'image/jpeg', 0.78))).arrayBuffer()); embedded.set(key, img); return img;
+      }
       if (blob.type === 'image/png') img = await out.embedPng(bytes);
       else if (/jpe?g/.test(blob.type)) img = await out.embedJpg(bytes);
       else { const im = getImage(key) || await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = URL.createObjectURL(blob); }); const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d').drawImage(im, 0, 0); img = await out.embedPng(await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer()); }
       embedded.set(key, img); return img;
     };
+    const copied = new Map(), want = {};   // copy each source PDF's pages in ONE batch: shared fonts and scans are then stored once, not once per page
+    for (const p of pages) if (p.kind === 'pdf' && !p.rot) (want[p.src] ||= new Set()).add(p.idx);
+    for (const [src, set] of Object.entries(want)) {
+      const blob = await DB.get('blobs', S.nb.sources[src].blob); srcDocs[src] = await PDFDocument.load(await blob.arrayBuffer(), { ignoreEncryption: true });
+      const idx = [...set], cp = await out.copyPages(srcDocs[src], idx); idx.forEach((k, j) => copied.set(src + '|' + k, cp[j]));
+    }
+    const toImg = async cv => lite ? out.embedJpg(await (await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.8))).arrayBuffer()) : out.embedPng(await (await new Promise(r => cv.toBlob(r, 'image/png'))).arrayBuffer());
     let n = 0;
     for (const p of pages) {
       let pg, ox = 0, oy = p.h, s = 1;
       if (p.kind === 'pdf' && p.rot) {          // a page you rotated: placed as a picture of the turned page
-        pg = out.addPage([p.w, p.h]); const cv = await renderPdfToCanvas(p, 2);
-        const png = await out.embedPng(await (await new Promise(r => cv.toBlob(r, 'image/png'))).arrayBuffer());
+        pg = out.addPage([p.w, p.h]); const cv = await renderPdfToCanvas(p, lite ? 1.5 : 2);
+        const png = await toImg(cv);
         pg.drawImage(png, { x: 0, y: 0, width: p.w, height: p.h });
       } else if (p.kind === 'pdf') {
-        if (!srcDocs[p.src]) { const blob = await DB.get('blobs', S.nb.sources[p.src].blob); srcDocs[p.src] = await PDFDocument.load(await blob.arrayBuffer(), { ignoreEncryption: true }); }
-        [pg] = await out.copyPages(srcDocs[p.src], [p.idx]); out.addPage(pg);
+        const k0 = p.src + '|' + p.idx; pg = copied.get(k0); if (!pg) [pg] = await out.copyPages(srcDocs[p.src], [p.idx]); else copied.delete(k0); out.addPage(pg);
         const cb = pg.getCropBox(); s = cb.width / p.w; ox = cb.x; oy = cb.y + cb.height;
       } else {
         pg = out.addPage([p.w, p.h]); const bg = pageBg(p);
         if (bg.image) await loadImage(bg.image);
-        const k = 2, cv = document.createElement('canvas'); cv.width = Math.round(p.w * k); cv.height = Math.round(p.h * k);
+        const k = lite ? 1.5 : 2, cv = document.createElement('canvas'); cv.width = Math.round(p.w * k); cv.height = Math.round(p.h * k);
         const c2 = cv.getContext('2d'); c2.scale(k, k); drawBoardBg(c2, p, 1 / k);
-        const png = await out.embedPng(await (await new Promise(r => cv.toBlob(r, 'image/png'))).arrayBuffer());
+        const png = await toImg(cv);
         pg.drawImage(png, { x: 0, y: 0, width: p.w, height: p.h });
       }
       DARK = isDarkPage(p);
@@ -2796,10 +2808,24 @@ async function shSync(why) {
   try {
     if (!(await SH.session())) { if (manual) toast('Sign in to Study Hub first', 4000); return; }
     const hit = await makePdf(true); if (!hit || S.nb !== nb) return;
-    await SH.push(nb, hit.file, nb.shub.subject, nb.shub.share, nb.shub.link);
+    let file = hit.file;
+    if (file.size > SH.MAX) {   // too big for Study Hub: build a lighter copy (smaller pictures, JPEG backgrounds); your own exports stay full quality
+      if (manual) toast('PDF is ' + Math.round(file.size / 1e6) + ' MB, making a smaller copy for Study Hub…', 60000);
+      file = await litePdf(nb); if (!file || S.nb !== nb) return;
+      if (file.size > SH.MAX) throw new Error(`Even the smaller copy is ${Math.round(file.size / 1e6)} MB (limit ${Math.round(SH.MAX / 1e6)} MB). Split the notebook or remove some large PDFs/pictures.`);
+    }
+    await SH.push(nb, file, nb.shub.subject, nb.shub.share, nb.shub.link);
     nb.shub.key = key; nb.shub.at = Date.now(); saveSoon(); if (manual) toast('Sent to Study Hub', 3000);
-  } catch (e) { console.warn('Study Hub sync', e); if (manual) toast('Study Hub sync failed: ' + (e.message || e), 6000); }
-  shBusy = false;
+  } catch (e) { console.warn('Study Hub sync', e); if (manual) toast('Study Hub sync failed: ' + (e.message || e), 8000); }
+  finally { shBusy = false; }
+}
+async function litePdf(nb) {
+  while (window.__pdfSink) await new Promise(r => setTimeout(r, 200));
+  if (S.nb !== nb) return null;
+  return new Promise(res => {
+    window.__pdfSink = (b, n) => res(new File([b], n.replace(' (annotated)', ''), { type: 'application/pdf' })); pdfQuiet = true; pdfLite = true;
+    exportPdf(false).catch(() => {}).then(() => { pdfQuiet = false; pdfLite = false; if (window.__pdfSink) { window.__pdfSink = null; res(null); } });
+  });
 }
 setInterval(() => shSync('timer'), 10 * 60e3);
 document.addEventListener('visibilitychange', () => { if (document.hidden) shSync('hidden'); });
