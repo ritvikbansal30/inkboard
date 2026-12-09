@@ -54,6 +54,7 @@ const IC = {
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
+  clip: '<rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
   crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
   paint: '<circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.3" fill="currentColor"/><circle cx="12" cy="7.5" r="1.3" fill="currentColor"/><circle cx="16" cy="10" r="1.3" fill="currentColor"/><path d="M12 21a2.5 2.5 0 0 1 0-5h1.5a2 2 0 0 0 2-2"/>',
@@ -1419,7 +1420,7 @@ function updateSelBar() {
 }
 $('#selBar').addEventListener('click', e => {
   const act = e.target.closest('button')?.dataset.act; if (!act) return;
-  const fn = ({ crop: startCrop, color: () => openSelColor(e.target.closest('button')), dup: duplicateSel, del: deleteSel, front: () => reorderSel(true), back: () => reorderSel(false), ocr: () => { const it = selItems()[0]; if (it?.t === 'img') imageToText(it); }, hw: inkToText })[act]; if (fn) fn();
+  const fn = ({ copy: () => copySel(), crop: startCrop, color: () => openSelColor(e.target.closest('button')), dup: duplicateSel, del: deleteSel, front: () => reorderSel(true), back: () => reorderSel(false), ocr: () => { const it = selItems()[0]; if (it?.t === 'img') imageToText(it); }, hw: inkToText })[act]; if (fn) fn();
 });
 // press on the current selection (its handles or inside its box): start rotating, scaling or moving it
 function selGrab(P, page) {
@@ -2636,7 +2637,7 @@ window.addEventListener('drop', async e => {
 });
 // Copy puts the items in Inkboard's own clipboard and a marker on the system clipboard. Cmd+V then pastes the items,
 // unless something newer (e.g. a screenshot) was copied since — then that gets pasted instead.
-let clip = [], clipTag = '', clipOk = false, pasteWait = 0;
+let clip = [], clipTag = '', clipOk = false, pasteWait = 0, clipFrom = -1;
 window.addEventListener('paste', e => {
   if (S.editingText || e.target.matches?.('input,textarea')) return;
   clearTimeout(pasteWait); pasteWait = 0;
@@ -2645,19 +2646,35 @@ window.addEventListener('paste', e => {
   else if (f) { e.preventDefault(); insertImage(f); }
   else if (clip.length) { e.preventDefault(); pasteItems(); }
 });
-function copySel() {
-  clip = selItems().map(it => ({ ...it })); if (!clip.length) return;
+function copySel(silent) {
+  clip = selItems().map(it => ({ ...it })); if (!clip.length) return; clipFrom = S.pageIdx; showPasteChip();
   clipTag = 'inkboard-items:' + uid(); clipOk = false; navigator.clipboard?.writeText(clipTag).then(() => { clipOk = true; }, () => { clipOk = false; });
-  toast(`Copied ${clip.length} item${clip.length > 1 ? 's' : ''} · Cmd/Ctrl V to paste`);
+  if (!silent) toast(`Copied ${clip.length} item${clip.length > 1 ? 's' : ''} · go to any page and tap Paste (or Cmd/Ctrl V)`, 2200);
 }
-function pasteItems() {
-  const p = curPage(), before = p.items, nsel = new Set();
-  // paste where the pointer is (if it is over the page), otherwise just next to the original
-  let dx = 20, dy = 20; const H = S.hover;
-  if (H && H.x >= 0 && H.y >= 0 && H.x <= p.w && H.y <= p.h) {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const it of clip) { const b = itemBBox(it); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
-    const nx = H.x - (x0 + x1) / 2, ny = H.y - (y0 + y1) / 2; if (Math.hypot(nx, ny) > 12 / S.view.scale) { dx = nx; dy = ny; }
+// floating Paste button: shows while something is copied (for the tablet / smartboard, where there is no keyboard)
+let pasteChip = null;
+function showPasteChip() {
+  if (!clip.length || PHONE) { pasteChip?.remove(); pasteChip = null; return; }
+  if (!pasteChip) {
+    pasteChip = document.createElement('div'); pasteChip.className = 'paste-chip';
+    pasteChip.addEventListener('pointerdown', e => e.stopPropagation());
+    pasteChip.onclick = e => { if (e.target.closest('[data-x]')) { clip = []; showPasteChip(); } else pasteItems(); };
+    stage.appendChild(pasteChip);
   }
+  pasteChip.innerHTML = `<button data-p>${icon('clip')}Paste ${clip.length > 1 ? clip.length + ' items' : ''}</button><button data-x title="Clear what you copied">✕</button>`;
+}
+function pasteItems(at) {
+  if (!clip.length || !S.nb) return;
+  const p = curPage(), before = p.items, nsel = new Set();
+  // paste at the given spot, else where the pointer is over the page, else (on another page) in the middle of the screen, else next to the original
+  let dx = 20, dy = 20, H = at || S.hover;
+  const onPage = q => q && (p.inf || (q.x >= 0 && q.y >= 0 && q.x <= p.w && q.y <= p.h));
+  if (!onPage(H) && clipFrom !== S.pageIdx) { const r = stage.getBoundingClientRect(); H = { x: (r.width / 2 - S.view.x) / S.view.scale, y: (r.height / 2 - S.view.y) / S.view.scale }; }
+  if (onPage(H)) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const it of clip) { const b = itemBBox(it); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
+    const nx = H.x - (x0 + x1) / 2, ny = H.y - (y0 + y1) / 2; if (at || Math.hypot(nx, ny) > 12 / S.view.scale) { dx = nx; dy = ny; }
+  }
+  clipFrom = S.pageIdx;
   const copies = clip.map(it => { const c = transformItem(it, (x, y) => [x + dx, y + dy]); c.id = uid(); nsel.add(c.id); return c; });
   clip = copies.map(c => ({ ...c }));
   p.items = [...before, ...copies]; commit(p, before); setTool('select'); S.sel = nsel; updateSelBar(); invalidate('ink');
@@ -3967,7 +3984,7 @@ function fingerHold(pid, cx, cy) {
   const P = evPt({ clientX: cx, clientY: cy }), page = curPage(), r = 10 / S.view.scale;
   const hit = [...page.items].reverse().find(it => it.t !== 'ink' || !it.hl ? itemHit(it, P.x, P.y, r) : false);
   const onSel = S.sel.size && (() => { const b = selBBox(); return b && P.x > b.x && P.x < b.x + b.w && P.y > b.y && P.y < b.y + b.h; })();
-  if (!hit && !onSel) return;
+  if (!hit && !onSel) { if (clip.length) { touches.delete(pid); drag = null; haptic('tick'); pasteItems(P); } return; }
   if (hit && !S.sel.has(hit.id)) S.sel = new Set([hit.id]);
   touches.delete(pid); drag = { touchSel: true };
   if (!selGrab(P, page)) { drag = null; return; }
