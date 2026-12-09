@@ -1893,7 +1893,7 @@ if (PHONE) { document.body.classList.add('phone'); S.tool = 'hand'; S.tablet.fin
 const STANDALONE = !!navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 const pdfMade = new Map();   // notebook id -> { key, file, url }: opening the same notes again is instant
 const PV = LS.get('pdfview', {}), pdfBusy = new Map();   // finished PDFs are also kept on the phone (the newest six), so they open at once next time
-let pdfLite = false, pdfQuiet = false, PHONE_OPEN = LS.get('phoneOpen', 'pdf');   // phone: a tap on a notebook opens it in the system PDF viewer ('pdf') or in Inkboard ('app')
+let pdfQuiet = false, PHONE_OPEN = LS.get('phoneOpen', 'pdf');   // phone: a tap on a notebook opens it in the system PDF viewer ('pdf') or in Inkboard ('app')
 // Safari on iOS only opens a new tab during the tap itself, so the tab is opened first and gets the PDF when it's ready
 function previewWin() {
   if (!IOS || STANDALONE) return null;
@@ -1914,12 +1914,8 @@ function makePdf(quiet) {
   if (pdfBusy.has(bk)) return pdfBusy.get(bk);
   const job = (async () => {
     let hit = await pdfCached(nb.id, key); if (hit) return hit;
-    while (window.__pdfSink) await new Promise(r => setTimeout(r, 200));
     if (S.nb !== nb) return null;
-    const file = await new Promise(res => {
-      window.__pdfSink = (b, n) => res(new File([b], n.replace(' (annotated)', ''), { type: 'application/pdf' })); pdfQuiet = !!quiet;
-      exportPdf(false).catch(() => {}).then(() => { pdfQuiet = false; if (window.__pdfSink) { window.__pdfSink = null; res(null); } });
-    });
+    const file = await exportPdf(false, null, (b, n) => new File([b], n.replace(' (annotated)', ''), { type: 'application/pdf' })).catch(() => null);
     if (!file) return null;
     const old = pdfMade.get(nb.id); if (old) URL.revokeObjectURL(old.url);
     hit = { key, file, url: URL.createObjectURL(file) }; pdfMade.delete(nb.id); pdfMade.set(nb.id, hit);
@@ -2670,7 +2666,6 @@ function pasteItems() {
 /* ================= export ================= */
 const NATIVE = window.InkboardNative || null;   // running inside the Inkboard Android app
 function download(blob, name) {
-  if (window.__pdfSink) { const f = window.__pdfSink; window.__pdfSink = null; return f(blob, name); }
   if (NATIVE?.saveFile) { const r = new FileReader(); r.onload = () => NATIVE.saveFile(name, blob.type || 'application/octet-stream', String(r.result).split(',')[1]); r.readAsDataURL(blob); return; } const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 const safeName = () => (S.nb.name || 'Inkboard').replace(/[\\/:*?"<>|]+/g, '-');
 async function renderPageImage(p, scale) {
@@ -2688,14 +2683,15 @@ async function exportPng() {
 }
 const PDF_MAP = { '−': '-', '–': '-', 'ν': 'v', 'λ': 'lambda', 'γ': 'gamma', 'α': 'alpha', 'β': 'beta', 'θ': 'theta', 'φ': 'phi', 'π': 'pi', 'Δ': 'D', 'μ': 'u', '∞': 'inf', '₀': '0', '₁': '1', '₂': '2', '₃': '3', 'ₘ': 'm', 'ₐ': 'a', 'ₓ': 'x', 'ᵢ': 'i', 'ₙ': 'n', 'ₚ': 'p', 'ₛ': 's', '⁻': '-', '⁺': '+', '⁴': '4', '\u0304': '', '⊙': 'o', '⊗': 'x' };
 const pdfSafe = s => String(s).replace(/[^\x20-\x7E\xA0-\xFF]/g, ch => PDF_MAP[ch] ?? '');
-async function exportPdf(onlyAnnotated, range) {
+async function exportPdf(onlyAnnotated, range, sink, opt = {}) {
+  const quiet = !!sink || pdfQuiet, lite = !!opt.lite;
   let pages = S.nb.pages.filter((p, i) => (!onlyAnnotated || p.items.length) && (!range || (i >= range[0] && i <= range[1])));
   if (pages.some(p => p.inf)) {
-    const mode = pdfQuiet ? 'one' : await askInfExport(); if (!mode) return;
+    const mode = quiet ? 'one' : await askInfExport(); if (!mode) return;
     pages = pages.flatMap(p => p.inf ? infExportPages(p, mode) : [p]);
   }
-  if (!pages.length) return toast('No annotated pages yet');
-  if (!pdfQuiet) toast('Building PDF…', 60000);
+  if (!pages.length) return quiet ? null : toast('No annotated pages yet');
+  if (!quiet) toast('Building PDF…', 60000);
   try {
     const L = await import('./vendor/pdf-lib.esm.min.js');
     const { PDFDocument, rgb, StandardFonts, BlendMode, LineCapStyle } = L;
@@ -2703,7 +2699,7 @@ async function exportPdf(onlyAnnotated, range) {
     const srcDocs = {};
     const font = await out.embedFont(StandardFonts.Helvetica), fontB = await out.embedFont(StandardFonts.HelveticaBold);
     const col = h => { const [r, g, b] = hexToRgb(h); return rgb(r / 255, g / 255, b / 255); };
-    const embedded = new Map(), tfonts = {}, lite = pdfLite;
+    const embedded = new Map(), tfonts = {};
     const embedImg = async key => {
       if (embedded.has(key)) return embedded.get(key);
       const blob = await DB.get('blobs', key); if (!blob) return null;
@@ -2787,12 +2783,13 @@ async function exportPdf(onlyAnnotated, range) {
         await exportItem(it);
         if (R) pg.pushOperators(L.popGraphicsState());
       }
-      if (++n % 25 === 0) { toast(`Building PDF… ${n}/${pages.length}`, 60000); await new Promise(r => setTimeout(r)); }
+      if (++n % 25 === 0) { if (!quiet) toast(`Building PDF… ${n}/${pages.length}`, 60000); await new Promise(r => setTimeout(r)); }
     }
     const bytes = await out.save();
-    download(new Blob([bytes], { type: 'application/pdf' }), `${safeName()} (annotated).pdf`);
-    toast('PDF exported');
-  } catch (e) { console.error(e); toast('Export failed: ' + e.message, 5000); }
+    const blob = new Blob([bytes], { type: 'application/pdf' }), name = `${safeName()} (annotated).pdf`;
+    if (sink) return sink(blob, name);   // built for sync / viewing: never downloaded
+    download(blob, name); toast('PDF exported');
+  } catch (e) { console.error(e); if (!quiet) toast('Export failed: ' + e.message, 5000); if (sink) return null; }
 }
 const blobToDataURL = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
 /* ================= Study Hub sync (owner only) =================
@@ -2820,12 +2817,8 @@ async function shSync(why) {
   finally { shBusy = false; }
 }
 async function litePdf(nb) {
-  while (window.__pdfSink) await new Promise(r => setTimeout(r, 200));
   if (S.nb !== nb) return null;
-  return new Promise(res => {
-    window.__pdfSink = (b, n) => res(new File([b], n.replace(' (annotated)', ''), { type: 'application/pdf' })); pdfQuiet = true; pdfLite = true;
-    exportPdf(false).catch(() => {}).then(() => { pdfQuiet = false; pdfLite = false; if (window.__pdfSink) { window.__pdfSink = null; res(null); } });
-  });
+  return exportPdf(false, null, (b, n) => new File([b], n.replace(' (annotated)', ''), { type: 'application/pdf' }), { lite: true }).catch(() => null);
 }
 setInterval(() => shSync('timer'), 10 * 60e3);
 document.addEventListener('visibilitychange', () => { if (document.hidden) shSync('hidden'); });
