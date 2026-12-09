@@ -19,6 +19,8 @@ export async function login(email, pw) {
   if (!a.data || a.data.role !== 'owner') { await c.auth.signOut(); throw new Error('Only the Study Hub owner can sync notes.'); }
   return r.data.session;
 }
+export async function getCfg(k) { const c = await sb(); const r = await c.from('state').select('v').eq('k', k).maybeSingle(); return r.data ? r.data.v : null; }
+export async function setCfg(k, v) { const c = await sb(); const r = await c.from('state').upsert({ k, v }); if (r.error) throw r.error; }
 export async function logout() { const c = await sb(); await c.auth.signOut(); }
 export async function subjects() {
   const c = await sb(); const r = await c.from('state').select('v').eq('k', '__seed').limit(1);
