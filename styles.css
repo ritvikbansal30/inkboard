@@ -42,6 +42,7 @@ svg.i{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stro
 
 #stage{flex:1;position:relative;overflow:hidden;background:var(--desk);touch-action:none}
 #stage canvas{position:absolute;inset:0;width:100%;height:100%}
+#stage #tipC{inset:auto;left:0;top:0;width:160px;height:160px;pointer-events:none;will-change:transform}
 #hlC{mix-blend-mode:multiply}
 #stage.t-ink,#stage.t-shape{cursor:default}
 #stage.t-eraser,#stage.t-laser{cursor:none}

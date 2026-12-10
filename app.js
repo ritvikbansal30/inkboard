@@ -547,7 +547,7 @@ const ensurePdfDebounced = debounce((p, s) => ensurePdf(p, s), 160);
 /* ================= stage & rendering ================= */
 const stage = $('#stage');
 const C = { bg: $('#bgC'), obj: $('#objC'), hl: $('#hlC'), ink: $('#inkC'), live: $('#liveC'), tip: $('#tipC') };
-const X = Object.fromEntries(Object.entries(C).map(([k, c]) => [k, k === 'live' ? c.getContext('2d') : c.getContext('2d')]));
+const X = Object.fromEntries(Object.entries(C).map(([k, c]) => [k, k === 'bg' ? c.getContext('2d', { alpha: false }) : c.getContext('2d')]));
 // speed level for big boards: 0 = full sharpness, 1 = fast (~4 MP canvases), 2 = fastest (~2.2 MP). Auto: fast on any big touch screen
 const BIG_TOUCH = () => navigator.maxTouchPoints > 0 && screen.width * screen.height * (devicePixelRatio || 1) ** 2 > 5e6;
 const fastLevel = () => { const f = S.tablet.fast; return f === true ? 1 : f === false ? 0 : typeof f === 'number' ? f : (S.tablet.fingerDraw || BIG_TOUCH()) ? 1 : 0; };
@@ -560,7 +560,8 @@ function resizeCanvases() {
   const budget = fastLevel() === 2 ? 2.2e6 : 4.2e6;
   DPR_CAP = fastMode() && w * h * raw * raw > budget * 1.2 ? Math.max(fastLevel() === 2 ? 0.75 : 1, Math.sqrt(budget / (w * h))) : 0;
   const d = DPR(); stRect = null; tipBox = null;
-  for (const c of Object.values(C)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
+  for (const [k, c] of Object.entries(C)) if (k !== 'tip') { c.width = Math.round(w * d); c.height = Math.round(h * d); }
+  sizeTip(TIP_CSS);
   invalidate('bg', 'ink', 'live');
 }
 new ResizeObserver(() => { resizeCanvases(); if (S.nb) { if (S.autoFit) fitPage(); updateSelBar(); } }).observe(stage);
@@ -723,14 +724,19 @@ function drawInk() {
   const v = S.view, st = stage, vx0 = -v.x / v.scale, vy0 = -v.y / v.scale, vx1 = vx0 + st.clientWidth / v.scale, vy1 = vy0 + st.clientHeight / v.scale;
   const items = allItems(p);
   const vis = it => { const b = itemBBox(it); return !(b.x > vx1 || b.y > vy1 || b.x + b.w < vx0 || b.y + b.h < vy0) && it.id !== S.hiddenId; };
-  for (const it of items) if (it.t === 'img' && vis(it)) drawItem(obj, it);
+  let usedHl = false, usedObj = false;
+  for (const it of items) if (it.t === 'img' && vis(it)) { drawItem(obj, it); usedObj = true; }
   const late = lateHighlights(items);
   for (const it of items) if (it.t !== 'img' && vis(it)) {
     if (late.has(it)) { ink.globalCompositeOperation = DARK ? 'screen' : 'multiply'; drawItem(ink, it); ink.globalCompositeOperation = 'source-over'; }
-    else drawItem(it.hl ? hl : UNDER(it) ? obj : ink, it);
+    else { const L = it.hl ? hl : UNDER(it) ? obj : ink; drawItem(L, it); if (L === hl) usedHl = true; else if (L === obj) usedObj = true; }
   }
   obj.restore(); hl.restore(); ink.restore();
+  showLayer('hl', usedHl); showLayer('obj', usedObj);
 }
+// A layer with nothing on it is hidden: every visible full-screen canvas is blended again on each pen move,
+// which is what makes big boards (Maxhub, 4K) lag. The highlighter layer's blend mode is the most expensive of all.
+function showLayer(k, on) { const c = C[k], v = on ? '' : 'none'; if (c.style.display !== v) c.style.display = v; }
 function drawLive() {
   DARK = isDarkPage(curPage());
   if (drag?.mode === 'ink' && canDrawIncrementally(drag)) return drawInkIncrement(X.live, drag);
@@ -3873,17 +3879,24 @@ function drawInkIncrement(ctx, d) {
 }
 // The smooth curve above always ends half a step behind the pen. This small top layer joins it to where the pen really is,
 // and is wiped and redrawn on every move, so the ink stays glued to the tip.
-function clearTip() { if (!tipBox) return; const c = X.tip; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(...tipBox); tipBox = null; }
+// It is a small square canvas that moves with the pen, not another full-screen layer for the board to blend.
+const TIP_CSS = 160; let tipCss = TIP_CSS;
+function sizeTip(css) { const c = C.tip, k = DPR(); tipCss = css; c.width = c.height = Math.ceil(css * k); c.style.width = c.style.height = css + 'px'; tipBox = null; }
+function clearTip() { if (!tipBox) return; X.tip.setTransform(1, 0, 0, 1, 0, 0); X.tip.clearRect(0, 0, C.tip.width, C.tip.height); tipBox = null; }
 function drawTip(d) {
   clearTip();
   const it = d.item, pts = it.pts, n = pts.length; if (n < 2) return;
   const L = pts[n - 1], A = n === 2 ? pts[0] : [(pts[n - 2][0] + L[0]) / 2, (pts[n - 2][1] + L[1]) / 2], path = [A, L]; if (d.raw) path.push(d.raw);
-  const c = X.tip, v = S.view, k = DPR(), pad = it.size * v.scale * k / 2 + 3;
+  const v = S.view, pad = it.size * v.scale / 2 + 3;   // CSS pixels
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const [x, y] of path) { const px = (x * v.scale + v.x) * k, py = (y * v.scale + v.y) * k; x0 = Math.min(x0, px); y0 = Math.min(y0, py); x1 = Math.max(x1, px); y1 = Math.max(y1, py); }
-  setView(c); c.strokeStyle = fixC(it.color); c.lineWidth = it.size; c.lineCap = 'round'; c.lineJoin = 'round';
+  for (const [x, y] of path) { const px = x * v.scale + v.x, py = y * v.scale + v.y; x0 = Math.min(x0, px); y0 = Math.min(y0, py); x1 = Math.max(x1, px); y1 = Math.max(y1, py); }
+  const need = Math.ceil(Math.max(x1 - x0, y1 - y0) + pad * 2 + 2); if (need > tipCss) sizeTip(Math.min(2048, Math.ceil(need * 1.5)));
+  const ox = Math.floor((x0 + x1) / 2 - tipCss / 2), oy = Math.floor((y0 + y1) / 2 - tipCss / 2), k = DPR(), c = X.tip;
+  C.tip.style.transform = `translate(${ox}px,${oy}px)`;
+  c.setTransform(k * v.scale, 0, 0, k * v.scale, k * (v.x - ox), k * (v.y - oy));
+  c.strokeStyle = fixC(it.color); c.lineWidth = it.size; c.lineCap = 'round'; c.lineJoin = 'round';
   c.beginPath(); c.moveTo(A[0], A[1]); for (let i = 1; i < path.length; i++) c.lineTo(path[i][0], path[i][1]); c.stroke();
-  tipBox = [Math.floor(x0 - pad), Math.floor(y0 - pad), Math.ceil(x1 - x0 + pad * 2) + 1, Math.ceil(y1 - y0 + pad * 2) + 1];
+  tipBox = 1;
 }
 
 /* ================= scribble to erase ================= */
@@ -4160,7 +4173,7 @@ function recFrame() {
   if (!cw || !ch) return;
   const s = Math.min(W / cw, H / ch), dw = cw * s, dh = ch * s, ox = (W - dw) / 2, oy = (H - dh) / 2;
   oc.imageSmoothingQuality = 'high';
-  for (const k of ['bg', 'obj', 'hl', 'ink', 'live']) { oc.globalCompositeOperation = k === 'hl' ? 'multiply' : 'source-over'; oc.drawImage(C[k], ox, oy, dw, dh); }
+  for (const k of ['bg', 'obj', 'hl', 'ink', 'live']) { if (C[k].style.display === 'none') continue; oc.globalCompositeOperation = k === 'hl' ? 'multiply' : 'source-over'; oc.drawImage(C[k], ox, oy, dw, dh); }
   oc.globalCompositeOperation = 'source-over';
   const d = DPR(), it = S.nb && recTextItem();
   if (it) {
