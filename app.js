@@ -3994,6 +3994,19 @@ function sweeps(rs) {
   }
   return n;
 }
+// back-and-forth turns along one axis (0 = x, 1 = y), ignoring wiggles smaller than frac of the stroke's extent on that axis.
+// Works on smoothed finger / board-pen strokes too, where the turns are rounded and the sharp-angle test misses them.
+function axisTurns(rs, ax, frac = 0.35) {
+  let lo0 = Infinity, hi0 = -Infinity; for (const p of rs) { lo0 = Math.min(lo0, p[ax]); hi0 = Math.max(hi0, p[ax]); }
+  const hys = Math.max((hi0 - lo0) * frac, 3 / S.view.scale);
+  let n = 0, dir = 0, hi = rs[0][ax], lo = hi;
+  for (const p of rs) {
+    const v = p[ax]; hi = Math.max(hi, v); lo = Math.min(lo, v);
+    if (dir >= 0 && hi - v > hys) { if (dir > 0) n++; dir = -1; lo = hi = v; }
+    else if (dir <= 0 && v - lo > hys) { if (dir < 0) n++; dir = 1; lo = hi = v; }
+  }
+  return n;
+}
 function zigzags(rs) {
   let rev = 0;
   for (let i = 1; i < rs.length - 1; i++) {
@@ -4009,8 +4022,10 @@ function zigzags(rs) {
 // Plain handwriting has no zig-zag over other ink, so it is left alone.
 function scribbleErase(page, it) {
   const rs = scribblePoints(it.pts); if (rs.length < 5) return false;
-  const sw = sweeps(rs), dense = isScribble(rs) && sw >= 2, rev = zigzags(rs);
-  if (!dense && (rev < 2 || sw < 2)) return false;
+  // dense (tight, over the same spot) needs big sweeps so cursive words never count on their own;
+  // a looser zig-zag counts only if it also cuts across existing writing 3+ times (checked below) — handwriting doesn't
+  const sw = sweeps(rs), dense = isScribble(rs) && sw >= 2, rev = Math.max(zigzags(rs), axisTurns(rs, 0), axisTurns(rs, 1));
+  if (!dense && rev < 2) return false;
   const r = Math.max(it.size, 6 / S.view.scale);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of rs) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   const bx0 = x0 - r, by0 = y0 - r, bx1 = x1 + r, by1 = y1 + r;
@@ -4023,7 +4038,7 @@ function scribbleErase(page, it) {
     const P = polys.flat(), inside = P.filter(([x, y]) => x >= bx0 && x <= bx1 && y >= by0 && y <= by1).length / (P.length || 1);
     if (c >= 2 || inside >= 0.4) { hit.add(o.id); crosses += c; }
   }
-  if (!hit.size || (!dense && crosses < 3)) return false;
+  if (!hit.size || (!dense && crosses < Math.max(3, sw >= 2 ? 3 : 4))) return false;
   const before = page.items; page.items = before.filter(o => !hit.has(o.id)); commit(page, before);
   haptic('erase'); toast(`Scribble erased ${hit.size} item${hit.size > 1 ? 's' : ''} · Cmd/Ctrl Z to undo`, 1600);
   return true;
