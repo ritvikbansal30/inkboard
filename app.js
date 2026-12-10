@@ -1056,6 +1056,10 @@ stage.addEventListener('pointerdown', e => {
   } else if (tool === 'eraser') {
     drag = { mode: 'erase', before: page.items, last: P };
     eraseAt(P.x, P.y);
+  } else if (tool === 'select' && S.selMode === 'snip') {
+    // snip ignores what's under the pen (pictures, earlier snips, selections): it always drags a snip box
+    if (S.sel.size) { S.sel.clear(); updateSelBar(); }
+    drag = { mode: 'lasso', rect: true, snip: true, a: [P.x, P.y], pts: [[P.x, P.y]] };
   } else if (tool === 'select') {
     if (selGrab(P, page)) { $('#selBar').hidden = true; return; }
     const b = S.sel.size && selBBox();
@@ -2443,7 +2447,7 @@ function openToolPopover(tool, anchor) {
       <div class="pp-sec">Strokes partly inside the lasso</div>
       <div class="seg pp-part">${[['cut', 'Cut — take the part inside'], ['touch', 'Take whole stroke'], ['mostly', 'Only if mostly inside']].map(([v, l]) => `<button data-p="${v}" class="${S.selPart === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="pp-tips"><span><kbd>Shift</kbd> tap to add / remove</span><span><kbd>⟳</kbd> top handle rotates</span><span><kbd>↘</kbd> corner resizes</span><span><kbd>⌘A</kbd> select all</span></div></div>`, el => {
-      ppPick(el, '[data-m]', b => { S.selMode = b.dataset.m; LS.set('selMode', S.selMode); renderDock(); popAnchor = dock.querySelector('[data-tool=select]'); });
+      ppPick(el, '[data-m]', b => { if (b.dataset.m === 'snip' && S.selMode !== 'snip') LS.set('selModePrev', S.selMode); S.selMode = b.dataset.m; LS.set('selMode', S.selMode); renderDock(); popAnchor = dock.querySelector('[data-tool=select]'); });
       ppPick(el, '[data-p]', b => { S.selPart = b.dataset.p; LS.set('selPart', S.selPart); });
     });
     return;
@@ -2727,6 +2731,7 @@ function pasteItems(at) {
   const f = (x, y) => [nx + (x - cx) * s, ny + (y - cy) * s];
   const copies = clip.map(it => { const c = transformItem(it, f, s); c.id = uid(); nsel.add(c.id); return c; });
   clip = copies.map(c => ({ ...c }));
+  if (S.selMode === 'snip') { S.selMode = LS.get('selModePrev', 'lasso'); LS.set('selMode', S.selMode); }   // so the pasted snip can be moved / resized straight away
   p.items = [...before, ...copies]; commit(p, before); setTool('select'); S.sel = nsel; updateSelBar(); invalidate('ink');
   if (s < 0.98 || s > 1.02) toast(s < 1 ? 'Pasted smaller so it fits the page' : 'Pasted at the same size relative to this page', 1400);
 }
