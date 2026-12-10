@@ -547,7 +547,7 @@ const ensurePdfDebounced = debounce((p, s) => ensurePdf(p, s), 160);
 /* ================= stage & rendering ================= */
 const stage = $('#stage');
 const C = { bg: $('#bgC'), obj: $('#objC'), hl: $('#hlC'), ink: $('#inkC'), live: $('#liveC'), tip: $('#tipC') };
-const X = Object.fromEntries(Object.entries(C).map(([k, c]) => [k, k === 'bg' ? c.getContext('2d', { alpha: false }) : c.getContext('2d')]));
+const X = Object.fromEntries(Object.entries(C).map(([k, c]) => [k, c.getContext('2d')]));
 // speed level for big boards: 0 = full sharpness, 1 = fast (~4 MP canvases), 2 = fastest (~2.2 MP). Auto: fast on any big touch screen
 const BIG_TOUCH = () => navigator.maxTouchPoints > 0 && screen.width * screen.height * (devicePixelRatio || 1) ** 2 > 5e6;
 const fastLevel = () => { const f = S.tablet.fast; return f === true ? 1 : f === false ? 0 : typeof f === 'number' ? f : (S.tablet.fingerDraw || BIG_TOUCH()) ? 1 : 0; };
