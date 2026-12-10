@@ -1073,6 +1073,10 @@ stage.addEventListener('pointerdown', e => {
       else if (hit) { S.sel = new Set([hit.id]); drag = { mode: 'move', start: P, before: page.items }; updateSelBar(); }
       else if (S.selMode === 'tap') { if (!e.shiftKey) { S.sel.clear(); updateSelBar(); } drag = { mode: 'noop' }; const lk = topItemAt(P.x, P.y, true); if (lk) offerUnlock(lk, P); }
       else drag = { mode: 'lasso', rect: S.selMode === 'rect' || S.selMode === 'snip', snip: S.selMode === 'snip', a: [P.x, P.y], pts: [[P.x, P.y]], add: e.shiftKey };
+      // hold the pen (or mouse) still on empty paper for half a second: paste what you copied right there
+      if (drag?.mode === 'lasso' && clip.length && !drag.snip) { const d0 = drag, at = { x: P.x, y: P.y }; setTimeout(() => {
+        if (drag !== d0 || d0.pts.some(q => Math.hypot(q[0] - at.x, q[1] - at.y) > 6 / S.view.scale)) return;
+        drag = null; invalidate('live'); haptic('tick'); pasteItems(at); }, 550); }
     }
     $('#selBar').hidden = true;
   } else if (tool === 'sym') {
@@ -2675,7 +2679,7 @@ window.addEventListener('drop', async e => {
 });
 // Copy puts the items in Inkboard's own clipboard and a marker on the system clipboard. Cmd+V then pastes the items,
 // unless something newer (e.g. a screenshot) was copied since — then that gets pasted instead.
-let clip = [], clipTag = '', clipOk = false, pasteWait = 0, clipFrom = -1;
+let clip = [], clipTag = '', clipOk = false, pasteWait = 0, clipFrom = -1, clipPW = 0;
 window.addEventListener('paste', e => {
   if (S.editingText || e.target.matches?.('input,textarea')) return;
   clearTimeout(pasteWait); pasteWait = 0;
@@ -2685,7 +2689,7 @@ window.addEventListener('paste', e => {
   else if (clip.length) { e.preventDefault(); pasteItems(); }
 });
 function copySel(silent) {
-  clip = selItems().map(it => ({ ...it })); if (!clip.length) return; clipFrom = S.pageIdx; showPasteChip();
+  clip = selItems().map(it => ({ ...it })); if (!clip.length) return; clipFrom = S.pageIdx; clipPW = curPage().inf ? 0 : curPage().w; showPasteChip();
   clipTag = 'inkboard-items:' + uid(); clipOk = false; navigator.clipboard?.writeText(clipTag).then(() => { clipOk = true; }, () => { clipOk = false; });
   if (!silent) toast(`Copied ${clip.length} item${clip.length > 1 ? 's' : ''} · go to any page and tap Paste (or Cmd/Ctrl V)`, 2200);
 }
@@ -2704,18 +2708,27 @@ function showPasteChip() {
 function pasteItems(at) {
   if (!clip.length || !S.nb) return;
   const p = curPage(), before = p.items, nsel = new Set();
-  // paste at the given spot, else where the pointer is over the page, else (on another page) in the middle of the screen, else next to the original
-  let dx = 20, dy = 20, H = at || S.hover;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const it of clip) { const b = itemBBox(it); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
+  const bw = x1 - x0, bh = y1 - y0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  // keep the same size relative to the page (a board page is wider than a PDF page), and never bigger than the page
+  let s = clipPW && !p.inf ? p.w / clipPW : 1;
+  if (!p.inf) s = Math.min(s, (p.w * 0.92) / bw, (p.h * 0.92) / bh);
+  // where: the given spot, else the pointer over the page, else (another page) the middle of the screen, else next to the original
+  let H = at || S.hover;
   const onPage = q => q && (p.inf || (q.x >= 0 && q.y >= 0 && q.x <= p.w && q.y <= p.h));
   if (!onPage(H) && clipFrom !== S.pageIdx) { const r = stage.getBoundingClientRect(); H = { x: (r.width / 2 - S.view.x) / S.view.scale, y: (r.height / 2 - S.view.y) / S.view.scale }; }
-  if (onPage(H)) {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const it of clip) { const b = itemBBox(it); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); }
-    const nx = H.x - (x0 + x1) / 2, ny = H.y - (y0 + y1) / 2; if (at || Math.hypot(nx, ny) > 12 / S.view.scale) { dx = nx; dy = ny; }
+  let nx = cx + 20, ny = cy + 20;
+  if (onPage(H) && (at || Math.hypot(H.x - cx, H.y - cy) > 12 / S.view.scale)) { nx = H.x; ny = H.y; }
+  if (!p.inf) {   // keep it fully on the page so every handle can still be reached
+    const hw = bw * s / 2, hh = bh * s / 2;
+    nx = Math.min(Math.max(nx, hw + 4), p.w - hw - 4); ny = Math.min(Math.max(ny, hh + 4), p.h - hh - 4);
   }
-  clipFrom = S.pageIdx;
-  const copies = clip.map(it => { const c = transformItem(it, (x, y) => [x + dx, y + dy]); c.id = uid(); nsel.add(c.id); return c; });
+  clipFrom = S.pageIdx; if (!p.inf) clipPW = p.w;
+  const f = (x, y) => [nx + (x - cx) * s, ny + (y - cy) * s];
+  const copies = clip.map(it => { const c = transformItem(it, f, s); c.id = uid(); nsel.add(c.id); return c; });
   clip = copies.map(c => ({ ...c }));
   p.items = [...before, ...copies]; commit(p, before); setTool('select'); S.sel = nsel; updateSelBar(); invalidate('ink');
+  if (s < 0.98 || s > 1.02) toast(s < 1 ? 'Pasted smaller so it fits the page' : 'Pasted at the same size relative to this page', 1400);
 }
 
 /* ================= export ================= */
@@ -2749,7 +2762,7 @@ async function snipArea(x0, y0, x1, y1) {
   const blob = await new Promise(res => cv.toBlob(res, 'image/png')); if (!blob) return toast('Could not snip this area');
   const key = uid(); await DB.put('blobs', blob, key);
   const im = await new Promise(res => { const i = new Image(); i.onload = () => res(i); i.src = URL.createObjectURL(blob); }); imgCache.set(key, { img: im });
-  clip = [{ id: uid(), t: 'img', key, x: x0, y: y0, w, h }]; clipFrom = -1; clipOk = false; showPasteChip();
+  clip = [{ id: uid(), t: 'img', key, x: x0, y: y0, w, h }]; clipFrom = -1; clipPW = p.inf ? 0 : p.w; clipOk = false; showPasteChip();
   invalidate('live'); toast('Snipped · go to any page and tap Paste (or hold a finger where you want it)', 2400);
 }
 async function exportPng() {
