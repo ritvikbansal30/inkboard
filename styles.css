@@ -1031,3 +1031,22 @@ body.present .paste-chip{top:64px}
 .lock-chip .i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2}
 .lock-chip button{padding:6px 10px;border-radius:9px;background:var(--accent,#8576e6);color:#fff}
 .lock-chip button[data-all]{background:rgba(133,118,230,.14);color:#5b4fc4}
+/* select several pages */
+#btnPgSel{flex:0 0 22px!important;padding:4px 0 8px!important}
+#btnPgSel .i{width:16px;height:16px}
+#pselBar{position:sticky;top:44px;z-index:2;margin:6px 8px;padding:8px;background:#fff;border-radius:12px;box-shadow:0 4px 16px rgba(70,55,150,.14);font-size:12.5px;display:flex;flex-direction:column;gap:6px}
+#pselBar .ps-top{display:flex;align-items:center;justify-content:space-between;color:#232032}
+#pselBar .ps-row{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+#pselBar button{padding:5px 8px;border-radius:8px;background:rgba(133,118,230,.12);color:#5b4fc4;display:flex;align-items:center;gap:4px;font-size:12px}
+#pselBar button:disabled{opacity:.4}
+#pselBar button.danger{background:#fde8ea;color:#c4314b}
+#pselBar .ps-top button{background:none;color:#8a85a5;font-size:14px}
+#pselBar .ps-rng{display:flex;flex-wrap:wrap;align-items:center;gap:3px;color:#6b6688}
+#pselBar input{width:40px;padding:4px;border:1px solid var(--line,#ddd);border-radius:7px;font:inherit}
+#pselBar .ps-hint{color:#9a96b0;font-size:11px}
+#pselBar .i{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2}
+#thumbs.psel .thumb{position:relative}
+#thumbs.psel .thumb::before{content:"";position:absolute;top:8px;left:8px;width:20px;height:20px;border-radius:6px;border:2px solid #b9b3d9;background:#fff;z-index:2}
+#thumbs.psel .thumb.picked::before{background:var(--accent,#8576e6) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E") center/14px no-repeat;border-color:var(--accent,#8576e6)}
+#thumbs.psel .thumb.picked{outline:2px solid var(--accent,#8576e6);outline-offset:2px}
+#thumbHead button[data-tf="all"]{flex-shrink:0}

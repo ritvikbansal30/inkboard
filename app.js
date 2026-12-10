@@ -1895,9 +1895,62 @@ function buildThumbs() {
   });
   thumbsEl.appendChild(frag);
   thumbsEl.querySelectorAll('.thumb').forEach(d => io.observe(d));
-  decorateThumbs();
+  decorateThumbs(); if (PSEL) paintPageSel();
 }
-thumbsEl.addEventListener('click', e => { const t = e.target.closest('.thumb'); if (t) gotoPage(+t.dataset.i); });
+thumbsEl.addEventListener('click', e => { const t = e.target.closest('.thumb'); if (!t) return; if (PSEL) return togglePageSel(+t.dataset.i, e.shiftKey); gotoPage(+t.dataset.i); });
+/* ---- select several pages (delete / duplicate / bookmark many at once) ---- */
+let PSEL = null, pselLast = -1;
+function startPageSelect(pre) {
+  if (S.nb?.shared) return toast('Only your teacher can change pages', 1500);
+  if ($('#sidebar').classList.contains('hidden')) $('#btnSidebar').click();   // open the pages panel
+  PSEL = new Set(pre ?? []); pselLast = -1;
+  let bar = $('#pselBar'); if (!bar) { bar = document.createElement('div'); bar.id = 'pselBar'; $('#thumbHead').after(bar); }
+  bar.innerHTML = `<div class="ps-top"><b data-n></b><button data-a="x" title="Done">✕</button></div>
+    <div class="ps-row"><button data-a="all">All</button><button data-a="none">None</button><span class="ps-rng">Pages <input data-f type="number" min="1"> to <input data-t type="number" min="1"><button data-a="rng">Pick</button></span></div>
+    <div class="ps-row"><button data-a="del" class="danger">${icon('trash')}Delete</button><button data-a="dup">${icon('copy')}Duplicate</button><button data-a="mark">${icon('bookmark')}Bookmark</button></div>
+    <div class="ps-hint">Tap pages to pick them · Shift-click picks a run</div>`;
+  bar.onclick = e => { const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return; const P = S.nb.pages;
+    if (a === 'x') return endPageSelect();
+    if (a === 'all') P.forEach(p => PSEL.add(p.id)); if (a === 'none') PSEL.clear();
+    if (a === 'rng') { const f = +bar.querySelector('[data-f]').value, t = +bar.querySelector('[data-t]').value || f; if (!f) return toast('Type the first page number', 1400);
+      for (let i = Math.max(1, Math.min(f, t)); i <= Math.min(P.length, Math.max(f, t)); i++) PSEL.add(P[i - 1].id); }
+    if (a === 'del') return deletePages();
+    if (a === 'dup') return dupPages();
+    if (a === 'mark') { const ps = P.filter(p => PSEL.has(p.id)), on = !ps.every(p => p.mark); ps.forEach(p => { p.mark = on; }); markSave(); buildThumbs(); toast(on ? 'Bookmarked' : 'Bookmarks removed', 1000); }
+    paintPageSel(); };
+  bar.addEventListener('keydown', e => { if (e.key === 'Enter') bar.querySelector('[data-a=rng]').click(); });
+  thumbsEl.classList.add('psel'); paintPageSel();
+}
+function endPageSelect() { PSEL = null; $('#pselBar')?.remove(); thumbsEl.classList.remove('psel'); thumbsEl.querySelectorAll('.thumb.picked').forEach(t => t.classList.remove('picked')); }
+function togglePageSel(i, range) {
+  const P = S.nb.pages;
+  if (range && pselLast >= 0) { for (let k = Math.min(i, pselLast); k <= Math.max(i, pselLast); k++) PSEL.add(P[k].id); }
+  else PSEL.has(P[i].id) ? PSEL.delete(P[i].id) : PSEL.add(P[i].id);
+  pselLast = i; paintPageSel();
+}
+function paintPageSel() {
+  if (!PSEL) return; const P = S.nb.pages;
+  for (const id of [...PSEL]) if (!P.some(p => p.id === id)) PSEL.delete(id);
+  thumbsEl.querySelectorAll('.thumb').forEach(t => t.classList.toggle('picked', PSEL.has(P[+t.dataset.i]?.id)));
+  const n = PSEL.size, bar = $('#pselBar'); if (!bar) return;
+  bar.querySelector('[data-n]').textContent = n ? `${n} page${n > 1 ? 's' : ''} selected` : 'Pick pages';
+  bar.querySelectorAll('[data-a=del],[data-a=dup],[data-a=mark]').forEach(b => b.disabled = !n);
+}
+function deletePages() {
+  const P = S.nb.pages, n = PSEL.size; if (!n) return;
+  if (n >= P.length) return toast('You can\'t delete every page · keep at least one', 2000);
+  const before = P.slice(), cur = P[S.pageIdx];
+  S.nb.pages = P.filter(p => !PSEL.has(p.id)); commitPages(before);
+  let idx = S.nb.pages.indexOf(cur); if (idx < 0) idx = Math.min(before.findIndex(p => PSEL.has(p.id)), S.nb.pages.length - 1);
+  PSEL.clear(); buildThumbs(); gotoPage(Math.max(0, idx)); paintPageSel(); toast(`Deleted ${n} page${n > 1 ? 's' : ''} · Cmd/Ctrl Z (or Undo) brings them back`, 2600);
+}
+function dupPages() {
+  const P = S.nb.pages, before = P.slice(), out = [], made = []; let last = -1;
+  P.forEach((p, i) => { out.push(p); if (PSEL.has(p.id)) last = i; });
+  const copies = P.filter(p => PSEL.has(p.id)).map(p => ({ ...p, id: uid(), items: p.items.map(it => ({ ...it, id: uid() })), bg: p.bg ? { ...p.bg } : p.bg }));
+  out.splice(last + 1, 0, ...copies); S.nb.pages = out; commitPages(before);
+  PSEL = new Set(copies.map(c => c.id)); buildThumbs(); gotoPage(last + 1); paintPageSel(); toast(`Duplicated ${copies.length} page${copies.length > 1 ? 's' : ''} (placed after the last one)`, 2000);
+}
 thumbsEl.addEventListener('contextmenu', e => { const t = e.target.closest('.thumb'); if (!t) return; e.preventDefault(); gotoPage(+t.dataset.i); openPageMenu(t); });
 const thumbQ = []; let thumbBusy = false;
 function queueThumb(i) { if (!thumbQ.includes(i)) thumbQ.push(i); pumpThumbs(); }
@@ -1914,7 +1967,7 @@ async function renderThumb(i) {
   const ctx = cv.getContext('2d'); ctx.setTransform(s, 0, 0, s, 0, 0);
   if (p.kind === 'pdf') {
     let t = thumbPdf.get(pdfKey(p));
-    if (!t) { try { t = await renderPdfToCanvas(p, Math.min(s * 1.5, 1)); } catch (err) { pdfFailed('thumbnail ' + (i + 1), err); return; } thumbPdf.set(pdfKey(p), t); if (thumbPdf.size > (fastMode() ? 60 : 400)) thumbPdf.delete(thumbPdf.keys().next().value); }
+    if (!t) { try { t = await renderPdfToCanvas(p, Math.min(s * (el.dataset.retry ? 0.8 : 1.5), 1)); } catch (err) { console.warn('thumbnail', i + 1, err); if (!el.dataset.retry) { el.dataset.retry = 1; setTimeout(() => queueThumb(i), 4000); } return; } thumbPdf.set(pdfKey(p), t); if (thumbPdf.size > (fastMode() ? 60 : 400)) thumbPdf.delete(thumbPdf.keys().next().value); }
     ctx.drawImage(t, 0, 0, p.w, p.h);
   } else drawBoardBg(ctx, p, 1 / s);
   DARK = isDarkPage(p); ctx.save(); ctx.beginPath(); ctx.rect(0, 0, p.w, p.h); ctx.clip();
@@ -2535,6 +2588,7 @@ function openPageMenu(anchor) {
     '-',
     { label: 'Clear annotations', icon: 'eraser', run: clearPage },
     { label: 'Delete page', icon: 'trash', danger: true, run: deletePage },
+    { label: 'Select several pages…', icon: 'check', run: () => startPageSelect() },
   ], 'below');
 }
 $('#pageMenu').onclick = e => openPageMenu(e.currentTarget);
@@ -3682,6 +3736,7 @@ function toggleMark() {
   toast(p.mark ? 'Page bookmarked' : 'Bookmark removed');
 }
 $('#thumbHead').onclick = e => {
+  if (e.target.closest('#btnPgSel')) return PSEL ? endPageSelect() : startPageSelect();
   const b = e.target.closest('[data-tf]'); if (!b) return;
   $('#thumbHead').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
   thumbsEl.classList.toggle('only-marked', b.dataset.tf === 'marked');
