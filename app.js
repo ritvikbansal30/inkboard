@@ -665,8 +665,7 @@ function neighbourBitmap(p, k) {          // k = device pixels per page unit
   x.fillStyle = p.kind === 'pdf' ? '#fff' : pageBg(p).color; x.fillRect(0, 0, p.w, p.h);
   if (pdf) x.drawImage(pdf.canvas, 0, 0, p.w, p.h); else if (p.kind !== 'pdf') drawBoardBg(x, p, DPR() / k);
   const dark = DARK; DARK = isDarkPage(p);
-  for (const it of allItems(p)) if (it.t === 'img') drawItem(x, it);
-  for (const it of allItems(p)) if (it.t !== 'img') { if (it.hl) { x.save(); x.globalCompositeOperation = DARK ? 'screen' : 'multiply'; drawItem(x, it); x.restore(); } else drawItem(x, it); }
+  paintItems(x, allItems(p), DARK);
   DARK = dark;
   nbCache.set(p, { cv, k, items: p.items, base: p.base, others: p.others, pdf, bg: p.bg, dbg: S.defaultBg });
   return cv;
@@ -725,9 +724,15 @@ function lateHighlights(items) {
   const late = new Set(), boxes = [];
   for (const it of items) {
     if (it.t === 'shape' && (it.fill || it.cover)) boxes.push(itemBBox(it));
-    else if (it.hl && boxes.length) { const b = itemBBox(it); if (boxes.some(q => b.x < q.x + q.w && b.x + b.w > q.x && b.y < q.y + q.h && b.y + b.h > q.y)) late.add(it); }
+    else if ((it.hl || UNDER(it)) && boxes.length) { const b = itemBBox(it); if (boxes.some(q => b.x < q.x + q.w && b.x + b.w > q.x && b.y < q.y + q.h && b.y + b.h > q.y)) late.add(it); }
   }
   return late;
+}
+// draw order for a whole page into one canvas: pictures first, then everything else as drawn (pictures pasted onto a filled box stay on top of it)
+function paintItems(ctx, items, dark) {
+  const late = lateHighlights(items);
+  for (const it of items) if (it.t === 'img' && !late.has(it)) drawItem(ctx, it);
+  for (const it of items) if (it.t !== 'img' || late.has(it)) { if (it.hl) ctx.globalCompositeOperation = dark ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.globalCompositeOperation = 'source-over'; }
 }
 function drawInk() {
   const p = curPage(), hl = X.hl, ink = X.ink, obj = X.obj; DARK = isDarkPage(p);
@@ -736,10 +741,11 @@ function drawInk() {
   const items = allItems(p);
   const vis = it => { const b = itemBBox(it); return !(b.x > vx1 || b.y > vy1 || b.x + b.w < vx0 || b.y + b.h < vy0) && it.id !== S.hiddenId; };
   let usedHl = false, usedObj = false;
-  for (const it of items) if (it.t === 'img' && vis(it)) { drawItem(obj, it); usedObj = true; }
-  const late = lateHighlights(items);
-  for (const it of items) if (it.t !== 'img' && vis(it)) {
-    if (late.has(it)) { ink.globalCompositeOperation = DARK ? 'screen' : 'multiply'; drawItem(ink, it); ink.globalCompositeOperation = 'source-over'; }
+  const late = lateHighlights(items);   // highlights / pictures added after a filled box that they overlap: drawn on top of it
+  for (const it of items) if (it.t === 'img' && !late.has(it) && vis(it)) { drawItem(obj, it); usedObj = true; }
+  for (const it of items) if ((it.t !== 'img' || late.has(it)) && vis(it)) {
+    if (late.has(it) && !it.hl) drawItem(ink, it);
+    else if (late.has(it)) { ink.globalCompositeOperation = DARK ? 'screen' : 'multiply'; drawItem(ink, it); ink.globalCompositeOperation = 'source-over'; }
     else { const L = it.hl ? hl : UNDER(it) ? obj : ink; drawItem(L, it); if (L === hl) usedHl = true; else if (L === obj) usedObj = true; }
   }
   obj.restore(); hl.restore(); ink.restore();
@@ -2040,8 +2046,7 @@ async function renderThumb(i, into) {
     ctx.drawImage(t, 0, 0, p.w, p.h);
   } else drawBoardBg(ctx, p, 1 / s);
   DARK = isDarkPage(p); ctx.save(); ctx.beginPath(); ctx.rect(0, 0, p.w, p.h); ctx.clip();
-  for (const it of allItems(p)) if (it.t === 'img') drawItem(ctx, it);
-  for (const it of allItems(p)) if (it.t !== 'img') { if (it.hl) ctx.globalCompositeOperation = isDarkPage(p) ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.globalCompositeOperation = 'source-over'; }
+  paintItems(ctx, allItems(p), isDarkPage(p));
   ctx.restore();
   cv.dataset.drawn = 1; if (!into) el.classList.toggle('inked', p.items.length > 0);
 }
@@ -2869,8 +2874,7 @@ async function renderPageImage(p, scale) {
   const ctx = cv.getContext('2d'); ctx.setTransform(scale, 0, 0, scale, 0, 0);
   if (p.kind === 'pdf') ctx.drawImage(await renderPdfToCanvas(p, scale), 0, 0, p.w, p.h); else drawBoardBg(ctx, p, 1 / scale);
   DARK = isDarkPage(p);
-  for (const it of allItems(p)) if (it.t === 'img') drawItem(ctx, it);
-  for (const it of allItems(p)) if (it.t !== 'img') { if (it.hl) ctx.globalCompositeOperation = isDarkPage(p) ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.globalCompositeOperation = 'source-over'; }
+  paintItems(ctx, allItems(p), isDarkPage(p));
   return cv;
 }
 // Snip: drag a box over any part of a page (PDF, writing, pictures, everything) and it becomes a picture you can paste
@@ -2884,8 +2888,7 @@ async function snipArea(x0, y0, x1, y1) {
   if (p.kind === 'pdf') { ctx.fillStyle = '#fff'; ctx.fillRect(x0, y0, w, h); ctx.drawImage(await renderPdfToCanvas(p, k), 0, 0, p.w, p.h); }
   else { ctx.fillStyle = pageBg(p).color; ctx.fillRect(x0, y0, w, h); drawBoardBg(ctx, p, 1 / k); }
   const dark = DARK; DARK = isDarkPage(p);
-  for (const it of allItems(p)) if (it.t === 'img') drawItem(ctx, it);
-  for (const it of allItems(p)) if (it.t !== 'img') { if (it.hl) ctx.globalCompositeOperation = DARK ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.globalCompositeOperation = 'source-over'; }
+  paintItems(ctx, allItems(p), DARK);
   DARK = dark;
   const blob = await new Promise(res => cv.toBlob(res, 'image/png')); if (!blob) return toast('Could not snip this area');
   const key = uid(); await DB.put('blobs', blob, key);
@@ -2957,7 +2960,7 @@ async function exportPdf(onlyAnnotated, range, sink, opt = {}) {
         pg.drawImage(png, { x: 0, y: 0, width: p.w, height: p.h });
       }
       DARK = isDarkPage(p);
-      const AI = allItems(p), late = lateHighlights(AI), order = [...AI.filter(i => i.t === 'img'), ...AI.filter(i => i.t !== 'img' && !i.hl && UNDER(i)), ...AI.filter(i => i.hl && !late.has(i)), ...AI.filter(i => (!i.hl && !UNDER(i)) || late.has(i))];
+      const AI = allItems(p), late = lateHighlights(AI), order = [...AI.filter(i => i.t === 'img' && !late.has(i)), ...AI.filter(i => i.t !== 'img' && !i.hl && UNDER(i) && !late.has(i)), ...AI.filter(i => i.hl && !late.has(i)), ...AI.filter(i => (!i.hl && !UNDER(i)) || late.has(i))];
       const exportItem = async it => {
         if (it.t === 'img') { const im = await embedImg(it.key); if (im) pg.drawImage(im, { x: ox + it.x * s, y: oy - (it.y + it.h) * s, width: it.w * s, height: it.h * s }); return; }
         if (it.t === 'text') {
