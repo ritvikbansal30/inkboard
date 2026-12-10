@@ -1000,10 +1000,22 @@ function buttonAction(e) {
   return null;
 }
 
+// palm rejection: the pen is "near" while it hovers, touches, or was lifted less than 0.7 s ago — touches then are a resting hand
+const PEN = { t: 0, down: false };
+for (const ev of ['pointermove', 'pointerdown', 'pointerup', 'pointerrawupdate']) addEventListener(ev, e => { if (e.pointerType === 'pen') { PEN.t = performance.now(); PEN.down = ev === 'pointerdown' ? true : ev === 'pointerup' ? false : PEN.down; } }, { capture: true, passive: true });
+const penNear = () => PEN.down || performance.now() - PEN.t < 700;
+function setViewLock(on) {
+  S.tablet.lockView = on; savePrefs(); $('#btnLockView')?.classList.toggle('on', on);
+  toast(on ? 'Page locked: fingers won\'t move or zoom it · use the page arrows / slider to change page' : 'Page unlocked: fingers move and zoom again', 2200);
+}
 stage.addEventListener('pointerdown', e => {
   stRect = null;
   if (e.target.closest?.('#selBar, #zoomCtl, .text-editor, .cell-editor, .crop-ui, .crop-bar')) return;
   if (e.pointerType === 'pen') LS.set('seenPen', 1);
+  // the pen touched down while a hand was dragging the page: that was the palm — put the page back where it was
+  if (e.pointerType === 'pen' && (drag?.mode === 'tpan' || drag?.mode === 'tpinch') && performance.now() - drag.t0 < 900) {
+    S.view.x = drag.vx; S.view.y = drag.vy; if (drag.s0) S.view.scale = drag.s0; clearTimeout(drag.holdT); drag = null; touches.clear(); viewChanged(); invalidate('ink');
+  }
   if (e.pointerType === 'touch' && !S.tablet.fingerDraw) { closePopover(); maybeAskSmartboard(); touchDown(e); return; }
   if (e.pointerType === 'touch' && S.tablet.fingerDraw) {   // smartboard / touch-writes mode
     SB.pos.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -3674,6 +3686,7 @@ function openTablet() {
   card.querySelector('[data-finger]').onchange = e => { T.fingerDraw = e.target.checked; savePrefs(); resizeCanvases(); };
   card.querySelector('[data-fast]').onchange = e => { T.fast = +e.target.value; savePrefs(); resizeCanvases(); toast(['Full sharpness', 'Fast mode', 'Fastest mode: ink a little softer, much less lag'][T.fast], 1600); };
 }
+{ const b = $('#btnLockView'); if (b) { if (navigator.maxTouchPoints > 0 && !PHONE) b.hidden = false; b.classList.toggle('on', !!S.tablet.lockView); b.onclick = () => setViewLock(!S.tablet.lockView); } }
 { const b = $('#btnTouch'); if (navigator.maxTouchPoints > 0 && !PHONE) b.hidden = false; b.classList.toggle('on', !!S.tablet.fingerDraw); b.onclick = () => setTouchWrites(!S.tablet.fingerDraw); }
 // pages / bookmarks / contents panel: left or right side (per device — handy on a smartboard)
 function applySidebarSide() { document.body.classList.toggle('side-right', LS.get('sideRight', false)); requestAnimationFrame(() => { resizeCanvases(); invalidate('bg', 'ink', 'live'); fitDock(); }); }
@@ -4195,6 +4208,8 @@ function startTouchGesture() {
 // a finger tap is followed by a pretend mouse click, which would take the cursor straight back out of a new text box
 stage.addEventListener('touchend', e => { if (S.tool === 'text' && !S.tablet.fingerDraw && !e.target.closest?.('.text-editor, .cell-editor, .te-h, #selBar, #zoomCtl, button, input')) e.preventDefault(); }, { passive: false });
 function touchDown(e) {
+  if (S.tablet.lockView) return;   // page locked: fingers do nothing
+  if (penNear() && !touches.size) return;   // hand resting while writing
   capture(e); touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (drag && drag.mode !== 'tpan' && drag.mode !== 'tpinch') return;   // stylus is busy: ignore the palm
   clearTimeout(drag?.holdT);

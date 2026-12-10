@@ -1073,3 +1073,5 @@ body.present .paste-chip{top:64px}
 #pgGrid .pg-cell.picked .chk{background:var(--accent,#8576e6) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E") center/16px no-repeat;border-color:var(--accent,#8576e6)}
 #pgGrid .pg-cell.picked canvas{outline:3px solid var(--accent,#8576e6);outline-offset:3px}
 #pgGrid .pg-cell.picked{transform:scale(.96)}
+#zoomCtl #btnLockView.on{background:var(--accent,#8576e6);color:#fff;border-radius:8px}
+#zoomCtl #btnLockView .i{width:15px;height:15px}
