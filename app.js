@@ -509,7 +509,14 @@ const pdfDocs = new Map();
 function getPdfDoc(src) {
   if (!pdfDocs.has(src)) {
     const s = S.nb.sources[src];
-    pdfDocs.set(src, DB.get('blobs', s.blob).then(async blob => pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), ...PDF_OPTS }).promise));
+    const pr = (async () => {
+      let blob = await DB.get('blobs', s?.blob);
+      if (!blob) blob = await fetchMissingBlob(s?.blob);
+      if (!blob) throw new Error(`the PDF file "${s?.name || 'PDF'}" is not on this device yet — open this notebook on the device you added it from (signed in) so it can upload, or add the PDF again`);
+      return pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), ...PDF_OPTS }).promise;
+    })();
+    pr.catch(() => setTimeout(() => { if (pdfDocs.get(src) === pr) pdfDocs.delete(src); }, 5000));   // don't remember a failure forever: try again later
+    pdfDocs.set(src, pr);
   }
   return pdfDocs.get(src);
 }
@@ -1898,6 +1905,68 @@ function buildThumbs() {
   decorateThumbs(); if (PSEL) paintPageSel();
 }
 thumbsEl.addEventListener('click', e => { const t = e.target.closest('.thumb'); if (!t) return; if (PSEL) return togglePageSel(+t.dataset.i, e.shiftKey); gotoPage(+t.dataset.i); });
+/* ---- full-screen page grid: see every page, pick many, delete / duplicate / bookmark / move to them ---- */
+let GRID = null;
+function openPageGrid() {
+  if (!S.nb) return;
+  if (GRID) return closePageGrid();
+  const ov = document.createElement('div'); ov.id = 'pgGrid';
+  ov.innerHTML = `<div class="pg-head"><b data-n></b><span class="pg-hint">Tap pages to pick · drag across with the pen or mouse · double-tap opens a page</span>
+      <div class="pg-act"><button data-a="all">All</button><button data-a="none">None</button>
+      <span class="pg-rng">Pages <input data-f type="number" min="1"> to <input data-t type="number" min="1"><button data-a="rng">Pick</button></span>
+      <button data-a="mark">${icon('bookmark')}Bookmark</button><button data-a="dup">${icon('copy')}Duplicate</button><button data-a="del" class="danger">${icon('trash')}Delete</button><button data-a="x" class="primary">Done</button></div></div>
+    <div class="pg-cells"></div>`;
+  document.body.appendChild(ov);
+  GRID = { ov, sel: new Set(), last: -1, io: new IntersectionObserver(es => { for (const en of es) if (en.isIntersecting && !en.target.dataset.q) { en.target.dataset.q = 1; gridQ.push(en.target); pumpGrid(); } }, { root: ov.querySelector('.pg-cells'), rootMargin: '400px' }) };
+  buildGrid();
+  ov.querySelector('.pg-head').onclick = e => {
+    const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return; const P = S.nb.pages;
+    if (a === 'x') return closePageGrid();
+    if (a === 'all') P.forEach(p => GRID.sel.add(p.id));
+    if (a === 'none') GRID.sel.clear();
+    if (a === 'rng') { const f = +ov.querySelector('[data-f]').value, t = +ov.querySelector('[data-t]').value || f; if (!f) return toast('Type the first page number', 1400);
+      for (let i = Math.max(1, Math.min(f, t)); i <= Math.min(P.length, Math.max(f, t)); i++) GRID.sel.add(P[i - 1].id); }
+    if (a === 'del' || a === 'dup') { if (S.nb.shared) return toast('Only your teacher can change pages', 1500); PSEL = GRID.sel; a === 'del' ? deletePages() : dupPages(); GRID.sel = PSEL; PSEL = null; return buildGrid(); }
+    if (a === 'mark') { const ps = P.filter(p => GRID.sel.has(p.id)), on = !ps.every(p => p.mark); ps.forEach(p => { p.mark = on; }); markSave(); buildThumbs(); toast(on ? 'Bookmarked' : 'Bookmarks removed', 1000); return buildGrid(); }
+    paintGrid();
+  };
+  ov.querySelector('.pg-head').addEventListener('keydown', e => { if (e.key === 'Enter') ov.querySelector('[data-a=rng]').click(); });
+  const cells = ov.querySelector('.pg-cells'); let dragSel = null, lastTap = { i: -1, t: 0 };
+  cells.addEventListener('pointerdown', e => {
+    const c = e.target.closest('.pg-cell'); if (!c) return; const i = +c.dataset.i, id = S.nb.pages[i].id;
+    if (lastTap.i === i && Date.now() - lastTap.t < 380) { closePageGrid(); return gotoPage(i); }   // double-tap: open it
+    lastTap = { i, t: Date.now() };
+    if (e.shiftKey && GRID.last >= 0) { for (let k = Math.min(i, GRID.last); k <= Math.max(i, GRID.last); k++) GRID.sel.add(S.nb.pages[k].id); }
+    else { const on = !GRID.sel.has(id); on ? GRID.sel.add(id) : GRID.sel.delete(id); if (e.pointerType !== 'touch') { dragSel = on; cells.setPointerCapture(e.pointerId); } }
+    GRID.last = i; paintGrid();
+  });
+  cells.addEventListener('pointermove', e => {
+    if (dragSel == null) return; const c = document.elementFromPoint(e.clientX, e.clientY)?.closest('.pg-cell'); if (!c) return;
+    const id = S.nb.pages[+c.dataset.i].id; if (GRID.sel.has(id) !== dragSel) { dragSel ? GRID.sel.add(id) : GRID.sel.delete(id); paintGrid(); }
+  });
+  const stop = () => { dragSel = null; }; cells.addEventListener('pointerup', stop); cells.addEventListener('pointercancel', stop);
+  ov.addEventListener('keydown', e => { if (e.key === 'Escape') closePageGrid(); });
+  requestAnimationFrame(() => ov.querySelector(`.pg-cell[data-i="${S.pageIdx}"]`)?.scrollIntoView({ block: 'center' }));
+}
+const gridQ = []; let gridBusy = false;
+async function pumpGrid() { if (gridBusy) return; gridBusy = true; while (gridQ.length && GRID) { const el = gridQ.shift(); if (el.isConnected) { try { await renderThumb(+el.dataset.i, el); } catch (e) { console.warn(e); } } } gridBusy = false; }
+function buildGrid() {
+  if (!GRID) return; const cells = GRID.ov.querySelector('.pg-cells'); GRID.io.disconnect(); gridQ.length = 0; cells.innerHTML = '';
+  for (const id of [...GRID.sel]) if (!S.nb.pages.some(p => p.id === id)) GRID.sel.delete(id);
+  S.nb.pages.forEach((p, i) => {
+    const d = document.createElement('div'); d.className = 'pg-cell' + (i === S.pageIdx ? ' cur' : '') + (p.mark ? ' marked' : ''); d.dataset.i = i;
+    d.innerHTML = `<canvas style="aspect-ratio:${p.w}/${p.h}"></canvas><span class="num">${i + 1}</span><span class="chk"></span>`;
+    cells.appendChild(d); GRID.io.observe(d);
+  });
+  paintGrid();
+}
+function paintGrid() {
+  if (!GRID) return; const P = S.nb.pages, n = GRID.sel.size;
+  GRID.ov.querySelectorAll('.pg-cell').forEach(c => c.classList.toggle('picked', GRID.sel.has(P[+c.dataset.i]?.id)));
+  GRID.ov.querySelector('[data-n]').textContent = n ? `${n} of ${P.length} pages selected` : `${P.length} pages`;
+  GRID.ov.querySelectorAll('[data-a=del],[data-a=dup],[data-a=mark],[data-a=none]').forEach(b => b.disabled = !n);
+}
+function closePageGrid() { if (!GRID) return; GRID.io.disconnect(); GRID.ov.remove(); GRID = null; gridQ.length = 0; }
 /* ---- select several pages (delete / duplicate / bookmark many at once) ---- */
 let PSEL = null, pselLast = -1;
 function startPageSelect(pre) {
@@ -1960,21 +2029,21 @@ async function pumpThumbs() {
   thumbBusy = false;
 }
 const thumbPdf = new Map();
-async function renderThumb(i) {
-  const el = thumbsEl.querySelector(`.thumb[data-i="${i}"]`), p = S.nb.pages[i]; if (!el || !p) return;
+async function renderThumb(i, into) {
+  const el = into || thumbsEl.querySelector(`.thumb[data-i="${i}"]`), p = S.nb.pages[i]; if (!el || !p) return;
   const cv = el.querySelector('canvas'), W = 168 * DPR(), s = W / p.w;
   cv.width = W; cv.height = Math.round(p.h * s); cv.style.aspectRatio = `${p.w}/${p.h}`;
   const ctx = cv.getContext('2d'); ctx.setTransform(s, 0, 0, s, 0, 0);
   if (p.kind === 'pdf') {
     let t = thumbPdf.get(pdfKey(p));
-    if (!t) { try { t = await renderPdfToCanvas(p, Math.min(s * (el.dataset.retry ? 0.8 : 1.5), 1)); } catch (err) { console.warn('thumbnail', i + 1, err); if (!el.dataset.retry) { el.dataset.retry = 1; setTimeout(() => queueThumb(i), 4000); } return; } thumbPdf.set(pdfKey(p), t); if (thumbPdf.size > (fastMode() ? 60 : 400)) thumbPdf.delete(thumbPdf.keys().next().value); }
+    if (!t) { try { t = await renderPdfToCanvas(p, Math.min(s * (el.dataset.retry ? 0.8 : 1.5), 1)); } catch (err) { console.warn('thumbnail', i + 1, err); if (!el.dataset.retry) { el.dataset.retry = 1; setTimeout(() => into ? renderThumb(i, into) : queueThumb(i), 4000); } return; } thumbPdf.set(pdfKey(p), t); if (thumbPdf.size > (fastMode() ? 60 : 400)) thumbPdf.delete(thumbPdf.keys().next().value); }
     ctx.drawImage(t, 0, 0, p.w, p.h);
   } else drawBoardBg(ctx, p, 1 / s);
   DARK = isDarkPage(p); ctx.save(); ctx.beginPath(); ctx.rect(0, 0, p.w, p.h); ctx.clip();
   for (const it of allItems(p)) if (it.t === 'img') drawItem(ctx, it);
   for (const it of allItems(p)) if (it.t !== 'img') { if (it.hl) ctx.globalCompositeOperation = isDarkPage(p) ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.globalCompositeOperation = 'source-over'; }
   ctx.restore();
-  cv.dataset.drawn = 1; el.classList.toggle('inked', p.items.length > 0);
+  cv.dataset.drawn = 1; if (!into) el.classList.toggle('inked', p.items.length > 0);
 }
 const thumbTimers = new Map();
 function thumbDirty(p) {
@@ -2588,7 +2657,7 @@ function openPageMenu(anchor) {
     '-',
     { label: 'Clear annotations', icon: 'eraser', run: clearPage },
     { label: 'Delete page', icon: 'trash', danger: true, run: deletePage },
-    { label: 'Select several pages…', icon: 'check', run: () => startPageSelect() },
+    { label: 'All pages (grid) · select many…', icon: 'grid', run: () => openPageGrid() },
   ], 'below');
 }
 $('#pageMenu').onclick = e => openPageMenu(e.currentTarget);
@@ -3127,8 +3196,10 @@ async function deleteNotebook(id, fromCloud) {
   if (!fromCloud && CLOUD?.user && (!nb || !nb.shared)) await CLOUD.delNb(id, DEV).catch(() => {});   // leaves a "deleted" marker so your other devices delete it too
   if (nb?.file && await fsPerm(false)) { try { await FS.dir.removeEntry(nb.file, { recursive: true }); } catch {} }
   if (nb) {
+    // only PDFs no other notebook uses (a copied / duplicated notebook shares the same PDF file); pictures may have been
+    // pasted into other notebooks, so they are kept
     const keys = new Set(Object.values(nb.sources || {}).map(s => s.blob));
-    for (const p of nb.pages) { if (p.bg?.image) keys.add(p.bg.image); for (const it of p.items) if (it.t === 'img') { keys.add(it.key); if (it.ok) keys.add(it.ok); } }
+    for (const o of await DB.all('notebooks')) if (o.id !== id) for (const s of Object.values(o.sources || {})) keys.delete(s.blob);
     for (const k of keys) await DB.del('blobs', k);
   }
   await DB.del('notebooks', id); await DB.del('meta', id);
@@ -3736,7 +3807,7 @@ function toggleMark() {
   toast(p.mark ? 'Page bookmarked' : 'Bookmark removed');
 }
 $('#thumbHead').onclick = e => {
-  if (e.target.closest('#btnPgSel')) return PSEL ? endPageSelect() : startPageSelect();
+  if (e.target.closest('#btnPgSel')) return openPageGrid();
   const b = e.target.closest('[data-tf]'); if (!b) return;
   $('#thumbHead').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
   thumbsEl.classList.toggle('only-marked', b.dataset.tf === 'marked');
@@ -5135,6 +5206,17 @@ async function openSharedFromLink() {
   if (!CS.user) { openHome(); return; }
   history.replaceState(null, '', location.pathname + location.search);
   openShared(m[1]);
+}
+// a file this notebook needs isn't in this browser's storage: fetch it from your account, or from the notes folder
+const blobFetching = new Map();
+function fetchMissingBlob(k) {
+  if (!k) return Promise.resolve(null);
+  if (!blobFetching.has(k)) blobFetching.set(k, (async () => {
+    try { if (CLOUD?.user) { toast('Downloading the PDF from your account…', 4000); await ensureBlob(k); const b = await DB.get('blobs', k); if (b) return b; } } catch {}
+    try { if (S.nb?.file && await fsPerm(false)) { const fd = await (await FS.dir.getDirectoryHandle(S.nb.file)).getDirectoryHandle('files'); const f = await (await fd.getFileHandle(k)).getFile(); await DB.put('blobs', f, k); return f; } } catch {}
+    return null;
+  })().finally(() => setTimeout(() => blobFetching.delete(k), 5000)));
+  return blobFetching.get(k);
 }
 async function ensureBlob(k) {
   if (!k || await DB.has('blobs', k)) return;
