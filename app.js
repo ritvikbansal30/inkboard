@@ -1072,7 +1072,7 @@ stage.addEventListener('pointerdown', e => {
       if (hit && e.shiftKey) { S.sel.has(hit.id) ? S.sel.delete(hit.id) : S.sel.add(hit.id); updateSelBar(); drag = { mode: 'noop' }; }
       else if (hit) { S.sel = new Set([hit.id]); drag = { mode: 'move', start: P, before: page.items }; updateSelBar(); }
       else if (S.selMode === 'tap') { if (!e.shiftKey) { S.sel.clear(); updateSelBar(); } drag = { mode: 'noop' }; const lk = topItemAt(P.x, P.y, true); if (lk) offerUnlock(lk, P); }
-      else drag = { mode: 'lasso', rect: S.selMode === 'rect', a: [P.x, P.y], pts: [[P.x, P.y]], add: e.shiftKey };
+      else drag = { mode: 'lasso', rect: S.selMode === 'rect' || S.selMode === 'snip', snip: S.selMode === 'snip', a: [P.x, P.y], pts: [[P.x, P.y]], add: e.shiftKey };
     }
     $('#selBar').hidden = true;
   } else if (tool === 'sym') {
@@ -1213,6 +1213,7 @@ const endDrag = e => {
       const before = page.items; page.items = [...before, { ...s, id: uid() }]; commit(page, before); invalidate('ink'); break;
     }
     case 'lasso': {
+      if (d.snip) { const xs = d.pts.map(q => q[0]), ys = d.pts.map(q => q[1]); snipArea(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)); break; }
       if (d.rect ? Math.hypot(d.pts[2]?.[0] - d.a[0], d.pts[2]?.[1] - d.a[1]) < 4 / S.view.scale || d.pts.length < 4 : d.pts.length < 4) { if (!d.add) S.sel.clear(); const lk = topItemAt(d.a[0], d.a[1], true); if (lk) offerUnlock(lk, { x: d.a[0], y: d.a[1] }); }
       else lassoSelect(d.pts, d.add);
       updateSelBar(); break;
@@ -2024,7 +2025,7 @@ function renderDock() {
   const t = S.tool, cc = currentColor(), sz = sizeChoices();
   const b = (id, ic, title, extra = '') => `<button class="tool${t === id ? ' on' : ''}" data-tool="${id}" title="${title}">${icon(ic)}${extra}</button>`;
   dock.innerHTML =
-    b('select', S.selMode === 'rect' ? 'selrect' : S.selMode === 'tap' ? 'select' : 'lasso', 'Select (V) — click again for lasso / rectangle / tap') + b('textsel', 'textsel', 'Select text in PDFs: copy, highlight, underline (X)') + b('hand', 'hand', 'Pan (hold Space)') + (canCommentUI() ? b('comment', 'doubt', 'Comment / ask a doubt: tap a spot on the page') : '') +
+    b('select', S.selMode === 'snip' ? 'crop' : S.selMode === 'rect' ? 'selrect' : S.selMode === 'tap' ? 'select' : 'lasso', 'Select (V) — click again for lasso / rectangle / tap') + b('textsel', 'textsel', 'Select text in PDFs: copy, highlight, underline (X)') + b('hand', 'hand', 'Pan (hold Space)') + (canCommentUI() ? b('comment', 'doubt', 'Comment / ask a doubt: tap a spot on the page') : '') +
     '<div class="sep"></div>' +
     penButtons(t) +
     `<button class="addpen" data-act="addpen" title="Save a new pen">${icon('plus')}</button>` +
@@ -2434,7 +2435,7 @@ const ppPick = (el, sel, fn) => el.querySelectorAll(sel).forEach(b => b.onclick 
 function openToolPopover(tool, anchor) {
   if (tool === 'select') {
     openPopover(anchor, `<div class="penpop">${ppHead('Select')}
-      ${ppModes([['lasso', 'Lasso', 'lasso'], ['rect', 'Rectangle', 'selrect'], ['tap', 'Tap only', 'm_tap']], S.selMode)}
+      ${ppModes([['lasso', 'Lasso', 'lasso'], ['rect', 'Rectangle', 'selrect'], ['tap', 'Tap only', 'm_tap'], ['snip', 'Snip area', 'crop']], S.selMode)}
       <div class="pp-sec">Strokes partly inside the lasso</div>
       <div class="seg pp-part">${[['cut', 'Cut — take the part inside'], ['touch', 'Take whole stroke'], ['mostly', 'Only if mostly inside']].map(([v, l]) => `<button data-p="${v}" class="${S.selPart === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="pp-tips"><span><kbd>Shift</kbd> tap to add / remove</span><span><kbd>⟳</kbd> top handle rotates</span><span><kbd>↘</kbd> corner resizes</span><span><kbd>⌘A</kbd> select all</span></div></div>`, el => {
@@ -2730,6 +2731,26 @@ async function renderPageImage(p, scale) {
   for (const it of allItems(p)) if (it.t === 'img') drawItem(ctx, it);
   for (const it of allItems(p)) if (it.t !== 'img') { if (it.hl) ctx.globalCompositeOperation = isDarkPage(p) ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.globalCompositeOperation = 'source-over'; }
   return cv;
+}
+// Snip: drag a box over any part of a page (PDF, writing, pictures, everything) and it becomes a picture you can paste
+// on this page or any other (Paste button / hold a finger / Cmd+V)
+async function snipArea(x0, y0, x1, y1) {
+  const p = curPage();
+  if (!p.inf) { x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(p.w, x1); y1 = Math.min(p.h, y1); }
+  const w = x1 - x0, h = y1 - y0; if (w < 6 / S.view.scale || h < 6 / S.view.scale) return toast('Drag a box over the part you want to snip', 1600);
+  const k = Math.min(3, 2400 / Math.max(w, h)), cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
+  const ctx = cv.getContext('2d'); ctx.setTransform(k, 0, 0, k, -x0 * k, -y0 * k);
+  if (p.kind === 'pdf') { ctx.fillStyle = '#fff'; ctx.fillRect(x0, y0, w, h); ctx.drawImage(await renderPdfToCanvas(p, k), 0, 0, p.w, p.h); }
+  else { ctx.fillStyle = pageBg(p).color; ctx.fillRect(x0, y0, w, h); drawBoardBg(ctx, p, 1 / k); }
+  const dark = DARK; DARK = isDarkPage(p);
+  for (const it of allItems(p)) if (it.t === 'img') drawItem(ctx, it);
+  for (const it of allItems(p)) if (it.t !== 'img') { if (it.hl) ctx.globalCompositeOperation = DARK ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.globalCompositeOperation = 'source-over'; }
+  DARK = dark;
+  const blob = await new Promise(res => cv.toBlob(res, 'image/png')); if (!blob) return toast('Could not snip this area');
+  const key = uid(); await DB.put('blobs', blob, key);
+  const im = await new Promise(res => { const i = new Image(); i.onload = () => res(i); i.src = URL.createObjectURL(blob); }); imgCache.set(key, { img: im });
+  clip = [{ id: uid(), t: 'img', key, x: x0, y: y0, w, h }]; clipFrom = -1; clipOk = false; showPasteChip();
+  invalidate('live'); toast('Snipped · go to any page and tap Paste (or hold a finger where you want it)', 2400);
 }
 async function exportPng() {
   const p = curPage(), cv = await renderPageImage(p, Math.min(3, 4096 / Math.max(p.w, p.h)));
