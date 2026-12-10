@@ -548,13 +548,17 @@ const ensurePdfDebounced = debounce((p, s) => ensurePdf(p, s), 160);
 const stage = $('#stage');
 const C = { bg: $('#bgC'), obj: $('#objC'), hl: $('#hlC'), ink: $('#inkC'), live: $('#liveC'), tip: $('#tipC') };
 const X = Object.fromEntries(Object.entries(C).map(([k, c]) => [k, k === 'live' ? c.getContext('2d') : c.getContext('2d')]));
-const fastMode = () => S.tablet.fast ?? !!S.tablet.fingerDraw;
+// speed level for big boards: 0 = full sharpness, 1 = fast (~4 MP canvases), 2 = fastest (~2.2 MP). Auto: fast on any big touch screen
+const BIG_TOUCH = () => navigator.maxTouchPoints > 0 && screen.width * screen.height * (devicePixelRatio || 1) ** 2 > 5e6;
+const fastLevel = () => { const f = S.tablet.fast; return f === true ? 1 : f === false ? 0 : typeof f === 'number' ? f : (S.tablet.fingerDraw || BIG_TOUCH()) ? 1 : 0; };
+const fastMode = () => fastLevel() > 0;
 let stRect = null, tipBox = null;
 addEventListener('scroll', () => { stRect = null; }, true); addEventListener('resize', () => { stRect = null; });
 function resizeCanvases() {
   const w = stage.clientWidth, h = stage.clientHeight, raw = window.devicePixelRatio || 1;
   // fast mode (on by default with Touch writes): cap the canvases near 4 million pixels so a 4K board stays quick
-  DPR_CAP = fastMode() && w * h * raw * raw > 5e6 ? Math.max(1, Math.sqrt(4.2e6 / (w * h))) : 0;
+  const budget = fastLevel() === 2 ? 2.2e6 : 4.2e6;
+  DPR_CAP = fastMode() && w * h * raw * raw > budget * 1.2 ? Math.max(fastLevel() === 2 ? 0.75 : 1, Math.sqrt(budget / (w * h))) : 0;
   const d = DPR(); stRect = null; tipBox = null;
   for (const c of Object.values(C)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
   invalidate('bg', 'ink', 'live');
@@ -3435,7 +3439,7 @@ function openTablet() {
         <label class="toggle"><input type="checkbox" data-spen ${T.screenPens !== false ? 'checked' : ''}> Same pen thickness at every zoom and page size</label>
         <label class="toggle"><input type="checkbox" data-scrib ${T.scribble ? 'checked' : ''}> Scribble over ink to erase it</label>
         <label class="toggle"><input type="checkbox" data-palm ${T.palmErase ? 'checked' : ''}> Smartboard: palm rubs out (very wide touches erase)</label>
-        <label class="toggle"><input type="checkbox" data-fast ${fastMode() ? 'checked' : ''}> Faster drawing on big screens (4K boards; ink is slightly softer)</label>
+        <label class="toggle" style="gap:8px">Big-screen speed <select data-fast>${['Sharpest', 'Fast', 'Fastest (Maxhub / slow boards)'].map((t, i) => `<option value="${i}" ${fastLevel() === i ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label class="toggle"><input type="checkbox" data-finger ${T.fingerDraw ? 'checked' : ''}> Draw with finger (off: fingers pan and pinch-zoom, palm ignored)</label>
         <div class="note">Soft gives thick lines with light pressure; Firm needs more force. Pressure only affects pens with "Use pen pressure" on.</div>
       </div>
@@ -3491,7 +3495,7 @@ function openTablet() {
   card.querySelector('[data-scrib]').onchange = e => { T.scribble = e.target.checked; savePrefs(); };
   card.querySelector('[data-palm]').onchange = e => { T.palmErase = e.target.checked; savePrefs(); };
   card.querySelector('[data-finger]').onchange = e => { T.fingerDraw = e.target.checked; savePrefs(); resizeCanvases(); };
-  card.querySelector('[data-fast]').onchange = e => { T.fast = e.target.checked; savePrefs(); resizeCanvases(); };
+  card.querySelector('[data-fast]').onchange = e => { T.fast = +e.target.value; savePrefs(); resizeCanvases(); toast(['Full sharpness', 'Fast mode', 'Fastest mode: ink a little softer, much less lag'][T.fast], 1600); };
 }
 { const b = $('#btnTouch'); if (navigator.maxTouchPoints > 0 && !PHONE) b.hidden = false; b.classList.toggle('on', !!S.tablet.fingerDraw); b.onclick = () => setTouchWrites(!S.tablet.fingerDraw); }
 // pages / bookmarks / contents panel: left or right side (per device — handy on a smartboard)
