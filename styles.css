@@ -1075,3 +1075,8 @@ body.present .paste-chip{top:64px}
 #pgGrid .pg-cell.picked{transform:scale(.96)}
 #zoomCtl #btnLockView.on{background:var(--accent,#8576e6);color:#fff;border-radius:8px}
 #zoomCtl #btnLockView .i{width:15px;height:15px}
+.sw.drop{display:grid;place-items:center;background:#fff!important;border:1.5px dashed #b9b3d9!important;color:#6b6688}
+.sw.drop .i{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2}
+.bgdrop,.bgpdf{width:30px;height:30px;border-radius:9px;border:1.5px dashed #b9b3d9;background:#fff;color:#6b6688;display:grid;place-items:center;font:700 10px "Outfit",sans-serif}
+.bgdrop .i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2}
+body.dropping #stage,body.dropping #stage *{cursor:crosshair!important}

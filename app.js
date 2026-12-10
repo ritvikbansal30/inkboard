@@ -54,6 +54,7 @@ const IC = {
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
+  drop: '<path d="M12 3s6 6.4 6 11a6 6 0 0 1-12 0c0-4.6 6-11 6-11z"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   clip: '<rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
@@ -195,7 +196,7 @@ const PALETTE = ['#000000', '#3c3c3c', '#7a7a7a', '#bdbdbd', '#ffffff', '#e5302f
 const QUICK = ['#111111', '#ffffff', '#e5302f', '#1e5eff', '#12a150', '#ff8c00', '#8e44ff', '#ffe14d'];
 const BG_COLORS = [['#ffffff', 'White'], ['#f7f3e8', 'Paper'], ['#eef1f4', 'Mist'], ['#eaf6ee', 'Mint'], ['#e8f1fb', 'Sky'], ['#fdeef2', 'Blush'],
   ['#111316', 'Black'], ['#1f3b2d', 'Chalkboard'], ['#14213d', 'Navy'], ['#2b2f36', 'Slate'], ['#3a2a20', 'Cocoa'], ['#2a1f3d', 'Plum']];
-const PATTERNS = [['none', 'Plain'], ['grid', 'Boxes'], ['graph', 'Graph'], ['dots', 'Dots'], ['iso', 'Iso dots'], ['lines', 'Ruled'], ['cornell', 'Cornell'], ['staff', 'Columns']];
+const PATTERNS = [['none', 'Plain'], ['grid', 'Boxes'], ['graph', 'Graph'], ['dots', 'Dots'], ['iso', 'Iso dots'], ['rule', 'Lined'], ['lines', 'Ruled + margin'], ['cornell', 'Cornell'], ['staff', 'Columns']];
 const GAPS = [[24, 'Small'], [40, 'Medium'], [64, 'Large']];
 const DEFAULT_TKEYS = [{ combo: 'KeyP', action: 'pen' }, { combo: 'KeyE', action: 'eraser' }, { combo: 'KeyH', action: 'hl' }, { combo: 'KeyV', action: 'select' },
   { combo: 'Cmd+KeyZ', action: 'undo' }, { combo: 'Space', action: 'panHold' }, { combo: 'ArrowRight', action: 'nextPage' }, { combo: 'KeyF', action: 'focus' }];
@@ -615,6 +616,7 @@ function drawPattern(ctx, p, unit, bg) {
     case 'graph': { const m = g / 4; ctx.strokeStyle = col(A * 0.5); hl(m, m); vl(m); ctx.strokeStyle = col(A * 1.4); ctx.lineWidth = Math.max(unit * 1.4, 1); hl(g * 1.25, g * 1.25); vl(g * 1.25); break; }
     case 'dots': { const r = Math.max(1.6, unit * 1.2) * (g / 40) ** 0.3; ctx.beginPath(); for (let y = g; y < H; y += g) for (let x = g; x < W; x += g) dot(x, y, r); ctx.fill(); break; }
     case 'iso': { const r = Math.max(1.5, unit * 1.1), dy = g * 0.866; ctx.beginPath(); let row = 0; for (let y = dy; y < H; y += dy, row++) for (let x = row % 2 ? g : g / 2; x < W; x += g) dot(x, y, r); ctx.fill(); break; }
+    case 'rule': hl(g * 1.5, g); break;
     case 'lines': hl(g * 1.5, g); ctx.strokeStyle = red; ctx.beginPath(); ctx.moveTo(g * 2.2, 0); ctx.lineTo(g * 2.2, H); ctx.stroke(); break;
     case 'cornell': { const cx = W * 0.28, sy = H * 0.78; hl(g * 2.5, g, 0, W, sy); ctx.strokeStyle = red; ctx.lineWidth = Math.max(unit * 2, 1.5); ctx.beginPath(); ctx.moveTo(0, g * 1.5); ctx.lineTo(W, g * 1.5); ctx.moveTo(cx, g * 1.5); ctx.lineTo(cx, sy); ctx.moveTo(0, sy); ctx.lineTo(W, sy); ctx.stroke(); break; }
     case 'staff': { const n = 2, cw = W / n; ctx.strokeStyle = col(A * 1.6); ctx.lineWidth = Math.max(unit * 1.5, 1); ctx.beginPath(); for (let i = 1; i < n; i++) { ctx.moveTo(cw * i, g); ctx.lineTo(cw * i, H - g); } ctx.stroke(); ctx.strokeStyle = col(A * 0.6); ctx.lineWidth = Math.max(unit, 0.6); hl(g * 1.5, g); break; }
@@ -1006,7 +1008,7 @@ for (const ev of ['pointermove', 'pointerdown', 'pointerup', 'pointerrawupdate']
 const penNear = () => PEN.down || performance.now() - PEN.t < 700;
 function setViewLock(on) {
   S.tablet.lockView = on; savePrefs(); $('#btnLockView')?.classList.toggle('on', on);
-  toast(on ? 'Page locked: fingers won\'t move or zoom it · use the page arrows / slider to change page' : 'Page unlocked: fingers move and zoom again', 2200);
+  toast(on ? 'Scroll lock: one finger scrolls up and down only (no sideways, no zoom) · flick to glide' : 'Free move: fingers move in any direction and zoom', 2400);
 }
 stage.addEventListener('pointerdown', e => {
   stRect = null;
@@ -2481,7 +2483,7 @@ function closePopover() { if (!pop.hidden) { pop.hidden = true; pop.innerHTML = 
 document.addEventListener('pointerdown', e => { if (!pop.hidden && !pop.contains(e.target) && !(popAnchor && popAnchor.contains(e.target))) closePopover(); }, true);
 const paletteHTML = cur => `<div class="palette">${PALETTE.map(c => `<button class="sw${cur && cur.toLowerCase() === c ? ' on' : ''}" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}</div>` +
   `<div class="pal-row">${S.recent.length ? `<span class="pal-lab">Recent</span><div class="palette recent">${S.recent.slice(0, 7).map(c => `<button class="sw" data-c="${c}" style="background:${c}"></button>`).join('')}</div>` : '<span class="pal-lab">Custom colour</span><span style="flex:1"></span>'}
-    <label class="sw custom" title="Pick any colour"><input type="color" data-custom value="${cur || '#000000'}"></label></div>`;
+    <button class="sw drop" data-drop title="Pick a colour from the page (dropper)">${icon('drop')}</button><label class="sw custom" title="Pick any colour"><input type="color" data-custom value="${cur || '#000000'}"></label></div>`;
 function openColorPopover(anchor) {
   openPopover(anchor, `<div class="penpop">${ppHead('Colour', currentColor())}${paletteHTML(currentColor())}</div>`, el => {
     el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { applyColor(b.dataset.c); closePopover(); });
@@ -2702,7 +2704,8 @@ function bgEditorHTML(bg) {
   const preset = BG_COLORS.some(([c]) => c === bg.color);
   return `<div class="lbl">Colour</div>
     <div class="bgsw">${BG_COLORS.map(([c, n]) => `<button data-c="${c}" title="${n}" style="background:${c}" class="${bg.color === c ? 'on' : ''}"></button>`).join('')}
-      <label class="bgcustom${preset ? '' : ' on'}" title="Any colour"${preset ? '' : ` style="background:${bg.color}"`}><input type="color" data-custom value="${bg.color}"></label></div>
+      <label class="bgcustom${preset ? '' : ' on'}" title="Any colour"${preset ? '' : ` style="background:${bg.color}"`}><input type="color" data-custom value="${bg.color}"></label>
+      <button class="bgdrop" data-drop title="Pick the colour from the page (dropper)">${icon('drop')}</button>${S.nb?.pages.some(p => p.kind === 'pdf') ? '<button class="bgpdf" data-pdfc title="Same colour as the PDF\'s background">PDF</button>' : ''}</div>
     <div class="lbl">Pattern</div>
     <div class="pat">${PATTERNS.map(([k, n]) => `<button data-p="${k}" class="${(bg.pattern || 'none') === k ? 'on' : ''}"><canvas width="160" height="100"></canvas><span>${n}</span></button>`).join('')}</div>
     <div class="row"><label>Spacing</label><div class="seg">${GAPS.map(([g, n]) => `<button data-g="${g}" class="${(bg.gap || 40) === g ? 'on' : ''}">${n}</button>`).join('')}</div></div>
@@ -2717,11 +2720,49 @@ function wireBgEditor(el, bg, onChange) {
   previews();
   el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { bg.color = b.dataset.c; el.querySelectorAll('.bgsw [data-c]').forEach(x => x.classList.toggle('on', x === b)); const cu = el.querySelector('.bgcustom'); cu.classList.remove('on'); cu.style.background = ''; changed(); });
   el.querySelector('[data-custom]').oninput = e => { bg.color = e.target.value; el.querySelectorAll('.bgsw [data-c]').forEach(x => x.classList.remove('on')); const cu = el.querySelector('.bgcustom'); cu.classList.add('on'); cu.style.background = bg.color; changed(); };
+  el.querySelector('[data-pdfc]')?.addEventListener('click', async () => {
+    const c = await pdfPaperColor(); if (!c) return toast('Could not read the PDF colour', 1500);
+    const inp = el.querySelector('[data-custom]'); inp.value = c; inp.dispatchEvent(new Event('input', { bubbles: true }));
+    toast('Matched the PDF page colour ' + c, 1400);
+  });
   el.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { bg.pattern = b.dataset.p; el.querySelectorAll('[data-p]').forEach(x => x.classList.toggle('on', x === b)); changed(); });
   el.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { bg.gap = +b.dataset.g; el.querySelectorAll('[data-g]').forEach(x => x.classList.toggle('on', x === b)); changed(); });
   el.querySelector('[data-img]').onclick = () => pickFile('#fileImg', async f => { const key = uid(); await DB.put('blobs', f, key); bg.image = key; changed(); toast('Background image set'); });
   el.querySelector('[data-noimg]')?.addEventListener('click', () => { bg.image = null; changed(); });
 }
+// the PDF's own paper colour (the most common colour round the edge of the nearest PDF page), so added pages match exactly
+async function pdfPaperColor() {
+  const P = S.nb.pages; let i = S.pageIdx, best = -1;
+  for (let d = 0; d < P.length && best < 0; d++) for (const k of [i - d, i + d]) if (P[k]?.kind === 'pdf') { best = k; break; }
+  if (best < 0) return null;
+  try {
+    const cv = await renderPdfToCanvas(P[best], 0.25), ctx = cv.getContext('2d'), { width: w, height: h } = cv, cnt = new Map();
+    const take = (x, y) => { const d = ctx.getImageData(x, y, 1, 1).data, k = '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join(''); cnt.set(k, (cnt.get(k) || 0) + 1); };
+    for (let x = 1; x < w - 1; x += 3) { take(x, 1); take(x, h - 2); } for (let y = 1; y < h - 1; y += 3) { take(1, y); take(w - 2, y); }
+    return [...cnt].sort((a, b) => b[1] - a[1])[0][0];
+  } catch { return null; }
+}
+// colour dropper: the popover steps aside, the next tap on the page reads the colour there and fills the colour box
+function sampleStage(x, y) {
+  for (const id of ['inkC', 'hlC', 'objC', 'bgC']) {
+    const c = document.getElementById(id); if (!c || c.style.display === 'none') continue;
+    const r = c.getBoundingClientRect(); if (x < r.left || y < r.top || x > r.right || y > r.bottom) continue;
+    const d = c.getContext('2d').getImageData(Math.floor((x - r.left) * c.width / r.width), Math.floor((y - r.top) * c.height / r.height), 1, 1).data;
+    if (d[3] > 140) return '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('');
+  }
+  return null;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('#popover [data-drop]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const pop = $('#popover'), inp = pop.querySelector('[data-custom]'); pop.style.visibility = 'hidden'; document.body.classList.add('dropping');
+  toast('Tap anywhere on the page to pick that colour · Esc cancels', 4000);
+  const done = hex => { removeEventListener('pointerdown', down, true); removeEventListener('keydown', esc, true); document.body.classList.remove('dropping'); pop.style.visibility = '';
+    if (hex && inp) { inp.value = hex; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); toast('Picked ' + hex, 1000); } };
+  const down = ev => { ev.preventDefault(); ev.stopImmediatePropagation(); done(sampleStage(ev.clientX, ev.clientY)); };
+  const esc = ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); done(null); } };
+  setTimeout(() => { addEventListener('pointerdown', down, true); addEventListener('keydown', esc, true); }, 0);
+}, true);
 function openBgPopover(anchor) {
   const p = curPage(), isPdf = p.kind === 'pdf';
   const bg = { gap: 40, ...(isPdf ? S.defaultBg : pageBg(p)) };
@@ -4208,7 +4249,7 @@ function startTouchGesture() {
 // a finger tap is followed by a pretend mouse click, which would take the cursor straight back out of a new text box
 stage.addEventListener('touchend', e => { if (S.tool === 'text' && !S.tablet.fingerDraw && !e.target.closest?.('.text-editor, .cell-editor, .te-h, #selBar, #zoomCtl, button, input')) e.preventDefault(); }, { passive: false });
 function touchDown(e) {
-  if (S.tablet.lockView) return;   // page locked: fingers do nothing
+  if (S.tablet.lockView && touches.size) return;   // scroll lock: one finger scrolls up/down only — no zoom, no sideways
   if (penNear() && !touches.size) return;   // hand resting while writing
   capture(e); touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (drag && drag.mode !== 'tpan' && drag.mode !== 'tpinch') return;   // stylus is busy: ignore the palm
@@ -4236,7 +4277,12 @@ function touchMove(e) {
   touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (drag?.holdT && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 10) { clearTimeout(drag.holdT); drag.holdT = 0; }
   const pts = [...touches.values()];
-  if (drag?.mode === 'tpan' && pts.length === 1) { S.view.x = drag.vx + pts[0].x - drag.sx; S.view.y = drag.vy + pts[0].y - drag.sy; limitScroll(); S.autoFit = false; viewChanged(); }
+  if (drag?.mode === 'tpan' && pts.length === 1) {
+    if (S.tablet.lockView) {   // up/down only; remember recent movement for the fling
+      S.view.y = drag.vy + pts[0].y - drag.sy; (drag.vs ||= []).push([performance.now(), pts[0].y]); if (drag.vs.length > 8) drag.vs.shift();
+    } else { S.view.x = drag.vx + pts[0].x - drag.sx; S.view.y = drag.vy + pts[0].y - drag.sy; }
+    limitScroll(); S.autoFit = false; viewChanged();
+  }
   else if (drag?.mode === 'tpinch' && pts.length >= 2) {
     const [a, b] = pts, r = stage.getBoundingClientRect(), d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
     const sc = clamp(drag.s0 * d / drag.d0, 0.05, 24), px = (drag.m0[0] - r.left - drag.vx) / drag.s0, py = (drag.m0[1] - r.top - drag.vy) / drag.s0;
@@ -4258,8 +4304,22 @@ function touchUp(e) {
         if (tb) { const [r, c] = cellAt(tb, P.x, P.y); editCell(tb, r, c); } else startText(hit ? hit.x : P.x, hit ? hit.y : P.y - S.text.fs * penK() * 0.6, hit); }
     } else if (!toggleCoverAt(curPage(), P.x, P.y) && S.sel.size) { S.sel.clear(); invalidate('live'); updateSelBar(); }   // tap empty paper: deselect
   }
+  if (d.mode === 'tpan' && S.tablet.lockView && d.vs?.length > 2) fling(d.vs);
   if (touches.size) startTouchGesture(); else if (S.sel.size) updateSelBar();   // bring the selection bar back after a pan / zoom
 }
+// smooth momentum after a flick (scroll lock): keeps gliding and slows down; any new touch / pen stops it
+let flingId = 0;
+function fling(vs) {
+  const now = performance.now(), recent = vs.filter(([t]) => now - t < 100); if (recent.length < 2) return;
+  const [t0, y0] = recent[0], [t1, y1] = recent[recent.length - 1]; let v = (y1 - y0) / Math.max(16, t1 - t0);   // px per ms
+  if (Math.abs(v) < 0.25) return;
+  v = clamp(v, -6, 6); const id = ++flingId; let last = performance.now();
+  const step = t => { if (id !== flingId) return; const dt = Math.min(40, t - last); last = t;
+    const y = S.view.y; S.view.y += v * dt; limitScroll(); viewChanged(); v *= Math.pow(0.9965, dt);
+    if (Math.abs(v) > 0.03 && S.view.y !== y) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+addEventListener('pointerdown', () => { flingId++; }, { capture: true });
 
 /* ================= class timer ================= */
 // drag a floating panel by its body (not its buttons/inputs); the spot is saved as a fraction of the window, per device
