@@ -515,7 +515,10 @@ function getPdfDoc(src) {
 }
 const pdfCache = new Map(); const pdfPending = new Map();
 const pdfKey = p => p.src + ':' + p.idx;
-function maxScale(p) { return Math.sqrt(14e6 / (p.w * p.h)); }
+// big boards have little graphics memory: keep each rendered PDF page smaller there (canvases that don't fit come out blank)
+function maxScale(p) { return Math.sqrt((fastMode() ? 6e6 : 14e6) / (p.w * p.h)); }
+let pdfErrShown = 0;
+function pdfFailed(where, err) { console.error('PDF render', where, err); if (Date.now() - pdfErrShown > 20000) { pdfErrShown = Date.now(); toast('A PDF page could not be drawn (' + where + '): ' + (err?.message || err), 8000); } }
 async function renderPdfToCanvas(p, scale) {
   const doc = await getPdfDoc(p.src);
   const pg = await doc.getPage(p.idx + 1), rot = (pg.rotate + (p.rot || 0)) % 360;
@@ -526,7 +529,8 @@ async function renderPdfToCanvas(p, scale) {
   }
   const vp = pg.getViewport({ scale, rotation: rot });
   const cv = document.createElement('canvas'); cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
-  const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  const ctx = cv.getContext('2d'); if (!ctx) throw new Error('no memory for a ' + cv.width + '×' + cv.height + ' canvas');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
   await pg.render({ canvasContext: ctx, viewport: vp }).promise;
   return cv;
 }
@@ -538,9 +542,9 @@ function ensurePdf(p, scale) {
   pdfPending.set(k, true);
   renderPdfToCanvas(p, scale).then(canvas => {
     pdfCache.delete(k); pdfCache.set(k, { canvas, scale });
-    while (pdfCache.size > 10) pdfCache.delete(pdfCache.keys().next().value);
+    while (pdfCache.size > (fastMode() ? 4 : 10)) { const old = pdfCache.keys().next().value; const c = pdfCache.get(old).canvas; pdfCache.delete(old); c.width = c.height = 0; }   // free the memory now, not at the next clean-up
     if (Math.abs(S.nb.pages.indexOf(p) - S.pageIdx) <= 8) invalidate('bg');
-  }).catch(err => console.error('PDF render', err)).finally(() => pdfPending.delete(k));
+  }).catch(err => { pdfFailed('page ' + (p.idx + 1), err); if (scale > 0.6) setTimeout(() => ensurePdf(p, scale / 2), 300); }).finally(() => pdfPending.delete(k));
 }
 const ensurePdfDebounced = debounce((p, s) => ensurePdf(p, s), 160);
 
@@ -1901,7 +1905,7 @@ async function renderThumb(i) {
   const ctx = cv.getContext('2d'); ctx.setTransform(s, 0, 0, s, 0, 0);
   if (p.kind === 'pdf') {
     let t = thumbPdf.get(pdfKey(p));
-    if (!t) { t = await renderPdfToCanvas(p, Math.min(s * 1.5, 1)); thumbPdf.set(pdfKey(p), t); if (thumbPdf.size > 400) thumbPdf.delete(thumbPdf.keys().next().value); }
+    if (!t) { try { t = await renderPdfToCanvas(p, Math.min(s * 1.5, 1)); } catch (err) { pdfFailed('thumbnail ' + (i + 1), err); return; } thumbPdf.set(pdfKey(p), t); if (thumbPdf.size > (fastMode() ? 60 : 400)) thumbPdf.delete(thumbPdf.keys().next().value); }
     ctx.drawImage(t, 0, 0, p.w, p.h);
   } else drawBoardBg(ctx, p, 1 / s);
   DARK = isDarkPage(p); ctx.save(); ctx.beginPath(); ctx.rect(0, 0, p.w, p.h); ctx.clip();
@@ -4648,13 +4652,14 @@ async function cloudPush() {
 }
 // Upload what changed in one notebook. Returns true when something was sent.
 async function pushNotebook(nb, quiet) {
-  const c = nb.cloud ||= { students: [] }; let sent = false;
+  const c = nb.cloud ||= { students: [] }; let sent = false, bad = null;
   for (const k of nbKeys(nb)) if (!CS.blobsUp.has(k)) {
     if (!(await CLOUD.hasBlob(k))) { const b = await DB.get('blobs', k); if (b) { if (!quiet) $('#saveState').textContent = 'Uploading files…'; await CLOUD.putBlob(nb.id, k, b); } }
     CS.blobsUp.add(k);
   }
   const sig = metaSigOf(nb);
-  if (sig !== c.metaSig) {
+  // a copy that came down incomplete (pages still missing) must not send its shorter page list back: that would cut the pages from your other devices
+  if (sig !== c.metaSig && !c.partial) {
     const m = nb === S.nb ? null : await DB.get('meta', nb.id).catch(() => null);
     c.metaAt = Date.now();
     await CLOUD.putMeta(nb, c.students || [], c.roles || {}, { dev: DEV, at: c.metaAt, kind: nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: (nb === S.nb ? coverImage() : m?.cover) || null, created: nb.created || Date.now(),
@@ -4667,11 +4672,14 @@ async function pushNotebook(nb, quiet) {
     const p = nb.pages[i], ps = pageSig(nb, p, i);
     if (c.pv[p.id] === ps) continue;
     p.mt = Date.now(); const nla = p.la?.length || 0;
-    await CLOUD.putPage(nb.id, nla ? { ...p, la: undefined } : p, i, pageVisible(nb, p, i), { dev: DEV }); c.pv[p.id] = ps; sent = true;
+    try { await CLOUD.putPage(nb.id, nla ? { ...p, la: undefined } : p, i, pageVisible(nb, p, i), { dev: DEV }); }
+    catch (e) { console.error('page upload', i + 1, e); (bad ||= []).push(`page ${i + 1}: ${e.message || e}`); continue; }   // try the next pages anyway; this one is retried next time
+    c.pv[p.id] = ps; sent = true;
     if (nla) { p.la.splice(0, nla); if (!p.la.length) delete p.la; }
   }
+  if (sent) await CLOUD.touch(nb.id, { touched: Date.now(), tdev: DEV }).catch(() => {});
+  if (bad) throw new Error(`${bad.length} page${bad.length > 1 ? 's' : ''} could not upload (${bad[0]})`);
   c.at = Date.now();
-  if (sent) await CLOUD.touch(nb.id, { touched: c.at, tdev: DEV }).catch(() => {});
   c.pulledAt = Math.max(c.pulledAt || 0, c.at);
   return sent;
 }
@@ -4699,7 +4707,7 @@ async function syncAll(manual) {
       const nb = await DB.get('notebooks', lm.id).catch(() => null); if (!nb || nb.shared) { st.done++; continue; }
       try {
         let dirty = false, kept = false;
-        if (cm && cm.tdev !== DEV && (cm.touched || cm.at || 0) > (nb.cloud?.pulledAt || 0)) { const r = await mergeRemote(nb, cm, await pagesOnce(nb.id)); dirty = r.changed; kept = r.kept; nb.cloud.pulledAt = cm.touched || cm.at; }
+        if (cm && cm.tdev !== DEV && (cm.touched || cm.at || 0) > (nb.cloud?.pulledAt || 0)) { const r = await mergeRemote(nb, cm, await pagesOnce(nb.id)); dirty = r.changed; kept = r.kept; nb.cloud.pulledAt = nb.cloud.partial ? 0 : cm.touched || cm.at; }
         if (!untouched(nb) && (kept || !cm || !nb.cloud?.at || (nb.updated || 0) > nb.cloud.at)) { await pushNotebook(nb, true); dirty = true; }
         if (dirty) { await DB.put('notebooks', nb); await DB.put('meta', { ...lm, name: nb.name, updated: nb.updated, pages: nb.pages.length }); }
         st.done++;
@@ -4738,10 +4746,16 @@ async function mergeRemote(nb, m, list) {
     if (mine.length) { p.items = [...p.items, ...mine]; p.la = mine.map(it => it.id); keep.add(p.id); } else delete p.la;
   }
   const missing = m ? (m.order || []).some(id => !byId.has(id) && !nb.pages.some(p => p.id === id)) : false;   // new pages still on their way: wait for them
-  if (m && !missing && m.dev !== DEV && (m.at || 0) > (c.metaAt || 0)) {
+  if (missing && m.dev !== DEV) c.partial = true;
+  // pages in the other device's list that this copy never got (an earlier download that stopped short), and this device hasn't changed its own page list since
+  const lacking = m && m.dev !== DEV && metaSigOf(nb) === c.metaSig && (m.order || []).some(id => byId.has(id) && !nb.pages.some(p => p.id === id));
+  if (m && !missing && m.dev !== DEV && ((m.at || 0) > (c.metaAt || 0) || c.partial || lacking)) {
+    const extra = c.partial ? nb.pages.filter(p => !(m.order || []).includes(p.id)) : [];   // pages added here while this copy was incomplete stay
+    delete c.partial;   // every page in the other device's list is here now
     for (const k of Object.values(m.sources || {}).map(x => x.blob)) await ensureBlob(k);
     const have = new Map(nb.pages.map(p => [p.id, p]));
     const pages = (m.order || []).map(id => have.get(id) || (byId.get(id) && remotePage(byId.get(id)))).filter(Boolean);
+    pages.push(...extra);
     for (const p of pages) if (!have.has(p.id)) { if (p.bg?.image) await ensureBlob(p.bg.image); for (const it of p.items) if (it.t === 'img') await ensureBlob(it.key); }
     if (pages.length) { reorder = pages.length !== nb.pages.length || pages.some((p, i) => p !== nb.pages[i]); nb.pages = pages; }
     nb.name = m.name; nb.sources = m.sources || {}; nb.recs = m.recs || [];
@@ -4803,6 +4817,7 @@ async function pullNotebook(id, open = true) {
     const nb = { id, name: m.name, created: m.created || Date.now(), updated: m.at || Date.now(), sources: m.sources || {}, recs: m.recs || [], pages: pages.length ? pages : [blankPage()], lastPage: 0,
       cloud: { students: m.students || [], roles: m.roles || {}, ...(m.share || {}), metaAt: m.at || 0 } };
     nb.cloud.metaSig = metaSigOf(nb); nb.cloud.order = nb.pages.map(p => p.id); nb.cloud.pv = {}; nb.pages.forEach((p, i) => { nb.cloud.pv[p.id] = pageSig(nb, p, i); }); nb.cloud.at = nb.updated; nb.cloud.pulledAt = m.touched || m.at || 0;
+    if ((m.order || []).some(pid => !byId.has(pid))) { nb.cloud.partial = true; nb.cloud.pulledAt = 0; if (open) toast(`Only ${pages.length} of ${m.order.length} pages have reached the cloud so far. The rest come in when your other device finishes uploading.`, 6000); }
     if (!open) { await DB.put('notebooks', nb); await DB.put('meta', { id, name: nb.name, updated: nb.updated, savedAt: 0, file: null, pages: nb.pages.length, kind: m.kind || 'board', cover: m.cover || null }); return true; }
     closeHome(); await openNotebook(nb); await saveNow();
     return true;
