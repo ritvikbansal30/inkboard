@@ -226,7 +226,7 @@ const S = {
   tablet: Object.assign({ curve: 'normal', min: 0.12, btn2: 'eraser', btn1: 'pan', snap: true, sizeRing: false, fingerDraw: false, scribble: true, steady: 1 }, LS.get('tablet', {})),
   laserCfg: Object.assign({ mode: 'trail', color: '#ff2d2d', size: 1, fade: 3 }, LS.get('laser', {})),
   penBar: LS.get('penBar', 'pens'),
-  dockLocked: LS.get('dockLocked', true), qsOpen: LS.get('qsOpen', true), qsLast: LS.get('qsLast', 'line'),
+  dockLocked: LS.get('dockLocked', true), qsOpen: LS.get('qsOpen', true), tlOpen: LS.get('tlOpen', false), tlLast: LS.get('tlLast', 'text'), qsLast: LS.get('qsLast', 'line'),
   selMode: LS.get('selMode', 'lasso'), selPart: LS.get('selPart', LS.get('selTouch', false) ? 'touch' : 'cut'),
   tabletKeys: LS.get('tabletKeys', null) || DEFAULT_TKEYS.map(r => ({ ...r })),
   guide: null, laserStroke: 0, panCode: null,
@@ -2190,18 +2190,19 @@ function renderDock() {
       return (open ? all.map(btn).join('') : btn(last)) + fillBtn + more + `<button class="qs-tog" data-act="qstog" title="${open ? 'Fold the quick shapes' : 'Show all quick shapes'}">${icon(open ? 'left' : 'right')}</button>`;
     })() +
     '<div class="sep"></div>' +
-    `<button class="tool${t === 'eraser' ? ' on' : ''}" data-er="any" title="Eraser (E) — click again for whole-stroke / precise (Shift+E)">${icon(S.eraser.mode === 'partial' ? 'eraserp' : 'eraser')}<span class="caret"></span></button>` +
-    `<button class="tool${t === 'sym' ? ' on' : ''}" data-act="phys" title="Shapes & physics library (K)">${icon('atom')}</button>` +
-    b('text', 'text', 'Text (T)') +
-    b('cover', 'cover', 'Cover box (J): hide an answer under a box in the page colour. Tap a box to reveal it, tap again to hide') +
-    `<button class="tool${S.guide ? ' on' : ''}" data-act="guide" title="Ruler & protractor (G)">${icon('ruler')}<span class="caret"></span></button>` +
-    `<button class="tool${typeof timerEl !== 'undefined' && !timerEl.hidden ? ' on' : ''}" data-act="timer" title="Class timer">${icon('timer')}</button>` +
-    `<button class="tool${typeof calcEl !== 'undefined' && !calcEl.hidden ? ' on' : ''}" data-act="calc" title="Scientific calculator (C)">${icon('calc')}</button>` +
+    `<button class="tool er-btn${t === 'eraser' ? ' on' : ''}" data-er="any" title="Eraser (E) — click again for whole-stroke / precise (Shift+E)">${icon(S.eraser.mode === 'partial' ? 'eraserp' : 'eraser')}<span class="caret"></span></button>` +
     '<div class="sep"></div>' +
-    S.quick.map(c => `<button class="sw${cc && cc.toLowerCase() === c ? ' on' : ''}" data-color="${c}" style="background:${c}" title="${c}"></button>`).join('') +
-    `<button class="sw more" data-act="colors" title="More colours"></button>` +
-    '<div class="sep"></div>' +
-    `<div class="sizes">${sz.vals.map((v, i) => `<button class="size${Math.abs(sz.cur - v) < 0.01 ? ' on' : ''}" data-size="${v}" title="Size ${v}"><i style="width:${4 + i * 5}px;height:${4 + i * 5}px"></i></button>`).join('')}</div>` +
+    (() => {   // extra tools: fold away to one button (the one you used last) + an arrow to open them all
+      const all = [
+        ['sym', `<button class="tool${t === 'sym' ? ' on' : ''}" data-act="phys" title="Shapes & physics library (K)">${icon('atom')}</button>`, t === 'sym'],
+        ['text', b('text', 'text', 'Text (T)'), t === 'text'],
+        ['cover', b('cover', 'cover', 'Cover box (J): hide an answer under a box in the page colour. Tap a box to reveal it, tap again to hide'), t === 'cover'],
+        ['guide', `<button class="tool${S.guide ? ' on' : ''}" data-act="guide" title="Ruler & protractor (G)">${icon('ruler')}<span class="caret"></span></button>`, !!S.guide],
+        ['timer', `<button class="tool${typeof timerEl !== 'undefined' && !timerEl.hidden ? ' on' : ''}" data-act="timer" title="Class timer">${icon('timer')}</button>`, typeof timerEl !== 'undefined' && !timerEl.hidden],
+        ['calc', `<button class="tool${typeof calcEl !== 'undefined' && !calcEl.hidden ? ' on' : ''}" data-act="calc" title="Scientific calculator (C)">${icon('calc')}</button>`, typeof calcEl !== 'undefined' && !calcEl.hidden]];
+      const open = !!S.tlOpen, shown = open ? all : (all.filter(x => x[2]).length ? all.filter(x => x[2]) : [all.find(x => x[0] === S.tlLast) || all[1]]);
+      return shown.map(x => x[1]).join('') + `<button class="qs-tog" data-act="tltog" title="${open ? 'Fold the extra tools' : 'More tools: text, cover box, ruler, timer, calculator, physics'}">${icon(open ? 'left' : 'right')}</button>`;
+    })() +
     '<div class="sep"></div>' +
     `<button class="tool" data-act="undo" title="Undo (Cmd+Z)">${icon('undo')}</button><button class="tool" data-act="redo" title="Redo (Cmd+Shift+Z)">${icon('redo')}</button>` +
     `<button class="tool lockbtn${S.dockLocked ? ' on' : ''}" data-act="lock" title="${S.dockLocked ? 'Dock locked: always visible. Hold a pen or colour for a moment, then drag to rearrange. Click to unlock' : 'Dock unlocked: drag pens/colours straight away; hides in full screen. Click to lock'}">${icon(S.dockLocked ? 'lock' : 'unlock')}</button>`;
@@ -2272,6 +2273,7 @@ window.addEventListener('pointerup', e => {
 dock.addEventListener('click', e => {
   if (suppressDockClick) return;
   const el = e.target.closest('button'); if (!el) return;
+  { const k = { phys: 'sym', guide: 'guide', timer: 'timer', calc: 'calc' }[el.dataset.act] || (['text', 'cover'].includes(el.dataset.tool) ? el.dataset.tool : null); if (k) { S.tlLast = k; LS.set('tlLast', k); } }
   if (el.dataset.er) { if (S.tool === 'eraser') return openToolPopover('eraser', el); return setTool('eraser'); }
   if (el.dataset.tool) {
     const tl = el.dataset.tool;
@@ -2297,6 +2299,7 @@ dock.addEventListener('click', e => {
     if (S.shape.fill && wasShape) return openFillPopover(dock.querySelector('[data-act=qsfill]'));
     S.shape.fill = true; savePrefs(); renderDock(); toast(wasShape ? 'Shapes: filled · tap again for fill colour & opacity' : 'Filled rectangle · tap again for fill colour & opacity', 1600);
   }
+  else if (el.dataset.act === 'tltog') { S.tlOpen = !S.tlOpen; LS.set('tlOpen', S.tlOpen); renderDock(); }
   else if (el.dataset.act === 'qstog') { S.qsOpen = !S.qsOpen; LS.set('qsOpen', S.qsOpen); renderDock(); }
   else if (el.dataset.act === 'lock') { S.dockLocked = !S.dockLocked; LS.set('dockLocked', S.dockLocked); renderDock(); toast(S.dockLocked ? 'Dock locked' : 'Dock unlocked: drag pens and colours to rearrange', 1600); }
   else if (el.dataset.act === 'undo') undo(); else if (el.dataset.act === 'redo') redo();

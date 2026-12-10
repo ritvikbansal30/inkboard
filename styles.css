@@ -1080,3 +1080,4 @@ body.present .paste-chip{top:64px}
 .bgdrop,.bgpdf{width:30px;height:30px;border-radius:9px;border:1.5px dashed #b9b3d9;background:#fff;color:#6b6688;display:grid;place-items:center;font:700 10px "Outfit",sans-serif}
 .bgdrop .i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2}
 body.dropping #stage,body.dropping #stage *{cursor:crosshair!important}
+#dock .er-btn{margin-left:10px;margin-right:4px}
