@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     static final String URL = "https://ritvikbansal30.github.io/inkboard/";
     static final String DOUBLE_CLICK = "com.oplus.ipemanager.action.PENCIL_DOUBLE_CLICK";
     WebView web;
+    String pendingLogin;
     LinearLayout cover; TextView coverSub; ProgressBar coverSpin; Button coverRetry; boolean pageOk;
     ValueCallback<Uri[]> fileCb;
     BroadcastReceiver penReceiver;
@@ -109,6 +110,7 @@ public class MainActivity extends Activity {
                 ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
             }
         });
+        takeLoginFrom(getIntent());
         if (b != null) web.restoreState(b); else web.loadUrl(URL);
 
         // the pen's double tap (only delivered once OnePlus/Oppo approve this app)
@@ -192,6 +194,16 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (req == 7 && fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data)); fileCb = null; }
     }
+    /** inkboard://auth?t=… : the browser finished Google sign-in and hands the token back */
+    boolean takeLoginFrom(Intent i) {
+        Uri u = i == null ? null : i.getData();
+        if (u == null || !"inkboard".equals(u.getScheme())) return false;
+        pendingLogin = u.getQueryParameter("t"); return pendingLogin != null;
+    }
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (takeLoginFrom(i) && web != null) { String t = pendingLogin; pendingLogin = null; web.evaluateJavascript("window.__appLogin && window.__appLogin(" + org.json.JSONObject.quote(t) + ")", null); }
+    }
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); web.saveState(b); }
     @Override public void onBackPressed() { if (web.canGoBack()) web.goBack(); else super.onBackPressed(); }
     @Override protected void onDestroy() { try { unregisterReceiver(penReceiver); } catch (Exception ignored) {} super.onDestroy(); }
@@ -206,7 +218,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface public boolean hasVibrator() { Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE); return v != null && v.hasVibrator(); }
         /** Pen motor: works only after Oppo approval (to be wired to their SDK with the auth code). */
         @JavascriptInterface public boolean penVibrate(int type) { return false; }
-        @JavascriptInterface public String version() { return "android-2"; }
+        @JavascriptInterface public String version() { return "android-3"; }
+        @JavascriptInterface public void openExternal(String url) {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            runOnUiThread(() -> startActivity(i));
+        }
+        @JavascriptInterface public String takeLogin() { String t = pendingLogin; pendingLogin = null; return t == null ? "" : t; }
         @JavascriptInterface public boolean saveFile(String name, String mime, String base64) {
             try {
                 byte[] data = Base64.decode(base64, Base64.DEFAULT);

@@ -42,6 +42,10 @@ async function firebaseCloud(cfg) {
     get user() { return userOf(auth.currentUser); },
     onAuth: cb => A.onAuthStateChanged(auth, u => cb(userOf(u))),
     signInGoogle: () => A.signInWithPopup(auth, new A.GoogleAuthProvider()),
+    // app sign-in hand-off: Google refuses its sign-in inside apps, so the app opens this site in the real browser,
+    // the browser signs in and passes Google's one-time ID token back to the app, which signs in with it
+    async googleIdToken() { const r = await A.signInWithPopup(auth, new A.GoogleAuthProvider()); const t = A.GoogleAuthProvider.credentialFromResult(r)?.idToken; if (!t) throw new Error('Google did not return a sign-in token'); return t; },
+    signInIdToken: tok => A.signInWithCredential(auth, A.GoogleAuthProvider.credential(tok)),
     async sendEmailLink(email) {
       const url = location.origin + location.pathname + location.hash;
       await A.sendSignInLinkToEmail(auth, email, { url, handleCodeInApp: true });

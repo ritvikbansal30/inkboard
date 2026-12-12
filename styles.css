@@ -1081,3 +1081,10 @@ body.present .paste-chip{top:64px}
 .bgdrop .i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2}
 body.dropping #stage,body.dropping #stage *{cursor:crosshair!important}
 #dock .er-btn{margin-left:10px;margin-right:4px}
+/* sign-in page the Android / Windows app opens in the browser */
+#appLogin{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:#f4f2fb;font-family:"Outfit",sans-serif}
+#appLogin .al-card{max-width:420px;margin:20px;padding:28px;background:#fff;border-radius:20px;box-shadow:0 12px 40px rgba(70,55,150,.15);text-align:center}
+#appLogin h2{margin:0 0 8px;color:#232032}
+#appLogin p{color:#6b6688;font-size:14px;line-height:1.45}
+#appLogin .primary{display:inline-flex;align-items:center;gap:8px;margin-top:10px;padding:12px 20px;border-radius:12px;background:var(--accent,#8576e6);color:#fff;font:600 15px "Outfit",sans-serif;text-decoration:none;border:0}
+#appLogin .primary .i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2}

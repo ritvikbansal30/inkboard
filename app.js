@@ -4867,8 +4867,39 @@ const amOwner = () => S.nb && !S.nb.shared;
 const cloudNbId = () => S.nb?.shared ? S.nb.shared.id : S.nb?.id;
 const canCommentUI = () => !!S.nb && (S.nb.shared ? CS.role !== 'viewer' : !!S.nb.cloud?.students?.length) && !!CLOUD?.user;
 
+/* ---- signing in from the Android / Windows app: Google sign-in happens in the real browser, then hands back to the app ---- */
+const APP_SHELL = window.InkboardNative?.openExternal ? 'android' : window.InkboardDesktop ? 'win' : null;
+function startAppLogin() {
+  const url = location.origin + location.pathname + '?applogin=' + APP_SHELL;
+  try { APP_SHELL === 'android' ? window.InkboardNative.openExternal(url) : window.InkboardDesktop.openExternal(url); } catch (e) { return toast('Could not open the browser: ' + e.message, 4000); }
+  toast('Sign in with Google in the browser that opened, then tap "Back to the Inkboard app"', 8000);
+}
+window.__appLogin = async tok => {
+  if (!tok) return; const go = async () => { try { await CLOUD.signInIdToken(tok); closeModal?.(); toast('Signed in', 1500); } catch (e) { toast('Sign-in failed: ' + e.message, 6000); } };
+  if (CLOUD) go(); else { const t = setInterval(() => { if (CLOUD) { clearInterval(t); go(); } }, 300); }
+};
+// in the browser: the page the app opened for signing in
+function appLoginPage(shell) {
+  const ov = document.createElement('div'); ov.id = 'appLogin';
+  ov.innerHTML = `<div class="al-card"><h2>Sign in to the Inkboard app</h2><p>Google only allows its sign-in in a browser, so it happens here and then goes back to the app.</p>
+    <button class="primary" data-go>${icon('user')}Sign in with Google</button><p class="al-msg"></p></div>`;
+  document.body.appendChild(ov);
+  const msg = ov.querySelector('.al-msg'), btn = ov.querySelector('[data-go]');
+  btn.onclick = async () => {
+    if (!CLOUD) return (msg.textContent = 'Still loading, try again in a second');
+    try {
+      btn.disabled = true; msg.textContent = 'Signing in…';
+      const tok = await CLOUD.googleIdToken();
+      const link = shell === 'android' ? `intent://auth?t=${encodeURIComponent(tok)}#Intent;scheme=inkboard;package=app.inkboard;end` : `inkboard://auth?t=${encodeURIComponent(tok)}`;
+      btn.outerHTML = `<a class="primary" href="${link}">${icon('check')}Back to the Inkboard app</a>`; msg.textContent = 'Signed in. Tap the button to finish in the app (the link works for one hour).';
+      setTimeout(() => { location.href = link; }, 300);
+    } catch (e) { btn.disabled = false; msg.textContent = 'Sign-in failed: ' + e.message; }
+  };
+}
+{ const sh = new URLSearchParams(location.search).get('applogin'); if (sh && !APP_SHELL) appLoginPage(sh); }
 initCloud().then(c => {
   CLOUD = c; updateCloudUI(); if (!c) return;
+  { const t = window.InkboardNative?.takeLogin?.(); if (t) window.__appLogin(t); }
   c.onAuth(u => { CS.user = u; updateCloudUI(); if (!home.hidden) loadHome().then(() => renderHome()); openSharedFromLink(); if (S.nb && !S.nb.shared) { watchThreads(); watchClassLayers(); watchOwn(u ? S.nb : null); cloudSoon(true); } watchMineList(); if (u) setTimeout(syncAll, 2500); });
 });
 function updateCloudUI() {
@@ -5105,7 +5136,7 @@ function signInBlock(why) {
     </details></div>`;
 }
 function wireSignIn(root, after) {
-  root.querySelector('[data-g]')?.addEventListener('click', async () => { try { await CLOUD.signInGoogle(); after?.(); } catch (e) { toast(e.message, 3000); } });
+  root.querySelector('[data-g]')?.addEventListener('click', async () => { if (APP_SHELL) return startAppLogin(); try { await CLOUD.signInGoogle(); after?.(); } catch (e) { toast(e.message, 3000); } });
   root.querySelector('[data-el]')?.addEventListener('click', async () => {
     const em = root.querySelector('[data-em]').value.trim(); if (!/\S+@\S+\.\S+/.test(em)) return toast('Enter your email address', 1500);
     try { await CLOUD.sendEmailLink(em); toast('Sign-in link sent. Open it from your email on this device.', 4000); } catch (e) { toast(e.message, 3500); }
