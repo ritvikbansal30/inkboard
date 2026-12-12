@@ -1174,8 +1174,9 @@ stage.addEventListener('pointerdown', e => {
 // pen/board reports a position, so while writing we take ink points from it and ignore the late copies.
 const RAW_INPUT = 'onpointerrawupdate' in window;
 const onStageMove = e => {
-  if (e.type === 'pointerrawupdate') { if (drag?.mode !== 'ink' || e.pointerId !== drag.pid) return; drag.gotRaw = true; }
-  else if (drag?.mode === 'ink' && drag.gotRaw) return;
+  // pen points can arrive twice (raw updates and normal moves, and some tablets stop the raw ones mid-stroke):
+  // take every point once, newest first wins, whichever event brings it
+  if (e.type === 'pointerrawupdate' && (drag?.mode !== 'ink' || e.pointerId !== drag.pid)) return;
   if (e.pointerType === 'touch' && touches.has(e.pointerId)) { touchMove(e); return; }
   const P = evPt(e); S.hover = P;
   if (!drag) { if (S.guide) { const gh = guideHit(P.x, P.y); stage.style.cursor = gh === 'rotate' ? 'alias' : gh === 'move' || (gh === 'edge' && S.tool !== 'ink') ? 'move' : baseCursor; invalidate('live'); } if (S.tool === 'eraser' || S.tool === 'laser' || S.tool === 'sym') invalidate('live'); return; }
@@ -1185,6 +1186,7 @@ const onStageMove = e => {
     case 'ink': {
       const pr = activePreset();
       for (const ev of evs.length ? evs : [e]) {
+        const ts = ev.timeStamp || 0; if (ts && ts <= (drag.lastTs || 0)) continue; drag.lastTs = ts;
         const q = evPt(ev); let [qx, qy] = drag.snap ? guideSnap(q.x, q.y, drag.item.size) : [q.x, q.y];
         // board / finger input is jittery and coarse: smooth it a little so lines come out clean instead of choppy
         const L = drag.item.pts[drag.item.pts.length - 1], lvl = S.tablet.steady ?? STEADY_DEF;
