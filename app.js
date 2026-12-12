@@ -4735,6 +4735,10 @@ function driveTokForget() { DRV.tok = null; DRV.exp = 0; LS.set('drvTok', { tok:
 async function driveTok(fresh) {
   if (!fresh && DRV.tok && Date.now() < DRV.exp) return DRV.tok;
   if (DRV.wait) return DRV.wait;   // one Google window at a time
+  if (APP_SHELL) {   // inside the app Google won't open its window: get the Drive key in the browser and bring it back
+    DRV.wait = new Promise((res, rej) => { DRV.res = res; setTimeout(() => rej(new Error('Google Drive access was not finished in the browser')), 5 * 60e3); }).finally(() => { DRV.wait = null; DRV.res = null; });
+    startAppLogin('drive'); return DRV.wait;
+  }
   DRV.wait = CLOUD.driveToken().then(t => { DRV.tok = t; DRV.exp = Date.now() + 50 * 60e3; LS.set('drvTok', { tok: t, exp: DRV.exp }); return t; }).finally(() => { DRV.wait = null; });
   return DRV.wait;
 }
@@ -4961,19 +4965,22 @@ const canCommentUI = () => !!S.nb && (S.nb.shared ? CS.role !== 'viewer' : !!S.n
 /* ---- signing in from the Android / Windows app: Google sign-in happens in the real browser, then hands back to the app ---- */
 const APP_SHELL = window.InkboardNative?.openExternal ? 'android' : window.InkboardDesktop ? 'win' : null;
 if (window.InkboardNative) document.body.classList.add('app-android');   // the Android app: flatter, calmer look (styles.css)
-function startAppLogin() {
-  const url = location.origin + location.pathname + '?applogin=' + APP_SHELL;
+function startAppLogin(what) {
+  const url = location.origin + location.pathname + '?applogin=' + APP_SHELL + (what === 'drive' ? '&drive=1' : '');
   try { APP_SHELL === 'android' ? window.InkboardNative.openExternal(url) : window.InkboardDesktop.openExternal(url); } catch (e) { return toast('Could not open the browser: ' + e.message, 4000); }
   toast('Sign in with Google in the browser that opened, then tap "Back to the Inkboard app"', 8000);
 }
 window.__appLogin = async tok => {
-  if (!tok) return; const go = async () => { try { await CLOUD.signInIdToken(tok); closeModal?.(); toast('Signed in', 1500); } catch (e) { toast('Sign-in failed: ' + e.message, 6000); } };
+  if (!tok) return;
+  if (tok.startsWith('d:')) {   // a Google Drive key for Study Hub / recordings
+    DRV.tok = tok.slice(2); DRV.exp = Date.now() + 50 * 60e3; LS.set('drvTok', { tok: DRV.tok, exp: DRV.exp }); DRV.res?.(DRV.tok); shPending?.(false); toast('Google Drive connected', 1500); return;
+  } const go = async () => { try { await CLOUD.signInIdToken(tok); closeModal?.(); toast('Signed in', 1500); } catch (e) { toast('Sign-in failed: ' + e.message, 6000); } };
   if (CLOUD) go(); else { const t = setInterval(() => { if (CLOUD) { clearInterval(t); go(); } }, 300); }
 };
 // in the browser: the page the app opened for signing in
-function appLoginPage(shell) {
+function appLoginPage(shell, drive) {
   const ov = document.createElement('div'); ov.id = 'appLogin';
-  ov.innerHTML = `<div class="al-card"><h2>Sign in to the Inkboard app</h2><p>Google only allows its sign-in in a browser, so it happens here and then goes back to the app.</p>
+  ov.innerHTML = `<div class="al-card"><h2>${drive ? 'Connect Google Drive for the Inkboard app' : 'Sign in to the Inkboard app'}</h2><p>Google only allows this in a browser, so it happens here and then goes back to the app.</p>
     <button class="primary" data-go>${icon('user')}Sign in with Google</button><p class="al-msg"></p></div>`;
   document.body.appendChild(ov);
   const msg = ov.querySelector('.al-msg'), btn = ov.querySelector('[data-go]');
@@ -4981,14 +4988,14 @@ function appLoginPage(shell) {
     if (!CLOUD) return (msg.textContent = 'Still loading, try again in a second');
     try {
       btn.disabled = true; msg.textContent = 'Signing in…';
-      const tok = await CLOUD.googleIdToken();
+      const tok = drive ? 'd:' + await CLOUD.driveToken() : await CLOUD.googleIdToken();
       const link = shell === 'android' ? `intent://auth?t=${encodeURIComponent(tok)}#Intent;scheme=inkboard;package=app.inkboard;end` : `inkboard://auth?t=${encodeURIComponent(tok)}`;
       btn.outerHTML = `<a class="primary" href="${link}">${icon('check')}Back to the Inkboard app</a>`; msg.textContent = 'Signed in. Tap the button to finish in the app (the link works for one hour).';
       setTimeout(() => { location.href = link; }, 300);
     } catch (e) { btn.disabled = false; msg.textContent = 'Sign-in failed: ' + e.message; }
   };
 }
-{ const sh = new URLSearchParams(location.search).get('applogin'); if (sh && !APP_SHELL) appLoginPage(sh); }
+{ const q = new URLSearchParams(location.search), sh = q.get('applogin'); if (sh && !APP_SHELL) appLoginPage(sh, q.has('drive')); }
 initCloud().then(c => {
   CLOUD = c; updateCloudUI(); if (!c) return;
   { const t = window.InkboardNative?.takeLogin?.(); if (t) window.__appLogin(t); }
