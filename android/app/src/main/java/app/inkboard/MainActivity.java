@@ -26,6 +26,18 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.webkit.WebResourceError;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.content.res.ColorStateList;
 import java.io.File;
 import java.io.FileOutputStream;
 
@@ -34,6 +46,7 @@ public class MainActivity extends Activity {
     static final String URL = "https://ritvikbansal30.github.io/inkboard/";
     static final String DOUBLE_CLICK = "com.oplus.ipemanager.action.PENCIL_DOUBLE_CLICK";
     WebView web;
+    LinearLayout cover; TextView coverSub; ProgressBar coverSpin; Button coverRetry; boolean pageOk;
     ValueCallback<Uri[]> fileCb;
     BroadcastReceiver penReceiver;
 
@@ -43,7 +56,10 @@ public class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         fastestRefreshRate();
         web = new InkWebView(this);
-        setContentView(web);
+        FrameLayout root = new FrameLayout(this);
+        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        buildCover(root);
+        setContentView(root);
         immersive();
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);   // no stretch / glow when a finger reaches the page edge
         web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
@@ -64,6 +80,11 @@ public class MainActivity extends Activity {
         s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
         web.addJavascriptInterface(new Bridge(), "InkboardNative");
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) { pageOk = true; }
+            @Override public void onPageFinished(WebView v, String url) { if (pageOk) v.postDelayed(MainActivity.this::hideCover, 180); }
+            @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                if (r.isForMainFrame()) { pageOk = false; showOffline(); }
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String host = r.getUrl().getHost();
                 if (host != null && (host.endsWith("github.io") || host.endsWith("firebaseapp.com") || host.endsWith("google.com") || host.endsWith("googleapis.com"))) return false;
@@ -96,6 +117,44 @@ public class MainActivity extends Activity {
         };
         IntentFilter f = new IntentFilter(DOUBLE_CLICK);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(penReceiver, f, RECEIVER_EXPORTED); else registerReceiver(penReceiver, f);
+    }
+
+    int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    /** the launch screen carries on (same colours, same logo) until your notes are on screen; if there's no internet the
+     *  very first time, it says so and offers to try again */
+    void buildCover(FrameLayout root) {
+        cover = new LinearLayout(this); cover.setOrientation(LinearLayout.VERTICAL); cover.setGravity(Gravity.CENTER);
+        cover.setBackgroundColor(getColor(R.color.ink_desk)); cover.setClickable(true);
+        ImageView logo = new ImageView(this); logo.setImageResource(R.drawable.splash_logo);
+        cover.addView(logo, new LinearLayout.LayoutParams(dp(240), dp(240)));
+        TextView name = new TextView(this); name.setText("Inkboard"); name.setTextSize(26); name.setTextColor(getColor(R.color.ink_text));
+        name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); name.setLetterSpacing(0.01f); name.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT); lp.topMargin = -dp(26);
+        cover.addView(name, lp);
+        coverSub = new TextView(this); coverSub.setText("Opening your notes…"); coverSub.setTextSize(14); coverSub.setTextColor(getColor(R.color.ink_sub)); coverSub.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT); sp.topMargin = dp(6);
+        cover.addView(coverSub, sp); coverSub.setAlpha(0f); coverSub.animate().alpha(1f).setStartDelay(900).setDuration(300);
+        coverSpin = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); coverSpin.setIndeterminate(true);
+        coverSpin.setIndeterminateTintList(ColorStateList.valueOf(getColor(R.color.ink_accent)));
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(dp(120), dp(6)); pp.topMargin = dp(18);
+        cover.addView(coverSpin, pp); coverSpin.setAlpha(0f); coverSpin.animate().alpha(1f).setStartDelay(1400).setDuration(300);
+        coverRetry = new Button(this); coverRetry.setText("Try again"); coverRetry.setAllCaps(false); coverRetry.setTextColor(Color.WHITE);
+        coverRetry.setBackgroundTintList(ColorStateList.valueOf(getColor(R.color.ink_accent))); coverRetry.setVisibility(View.GONE);
+        coverRetry.setOnClickListener(v -> { coverSub.setText("Opening your notes…"); coverRetry.setVisibility(View.GONE); coverSpin.setVisibility(View.VISIBLE); web.reload(); });
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT); bp.topMargin = dp(18);
+        cover.addView(coverRetry, bp);
+        root.addView(cover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.postDelayed(() -> { if (pageOk) hideCover(); }, 12000);   // never get stuck behind the cover
+    }
+    void hideCover() {
+        if (cover == null || cover.getVisibility() != View.VISIBLE) return;
+        cover.animate().alpha(0f).scaleX(1.03f).scaleY(1.03f).setDuration(220).withEndAction(() -> cover.setVisibility(View.GONE));
+    }
+    void showOffline() {
+        if (cover == null) return;
+        cover.animate().cancel(); cover.setAlpha(1f); cover.setScaleX(1f); cover.setScaleY(1f); cover.setVisibility(View.VISIBLE);
+        coverSub.setText("Can't reach Inkboard. Connect to the internet once, then it also opens offline."); coverSub.setAlpha(1f);
+        coverSpin.setVisibility(View.GONE); coverRetry.setVisibility(View.VISIBLE);
     }
 
     /** Pen and touch go straight to the page as the screen reports them (up to 240+ times a second), instead of being
