@@ -3452,7 +3452,7 @@ const home = $('#home');
 const HS = { q: '', sort: 'recent', f: 'all', metas: [], disk: [], perm: 'none' };
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (!home.hidden) renderHome(); });
-function closeHome() { home.hidden = true; document.body.classList.remove('nb-in'); void document.body.offsetWidth; document.body.classList.add('nb-in'); }
+function closeHome() { home.hidden = true; }
 function showInstallHelp() {
   if (IOS) {
     card.innerHTML = `<h2>Add Inkboard to your Home Screen</h2>
