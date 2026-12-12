@@ -1088,3 +1088,38 @@ body.dropping #stage,body.dropping #stage *{cursor:crosshair!important}
 #appLogin p{color:#6b6688;font-size:14px;line-height:1.45}
 #appLogin .primary{display:inline-flex;align-items:center;gap:8px;margin-top:10px;padding:12px 20px;border-radius:12px;background:var(--accent,#8576e6);color:#fff;font:600 15px "Outfit",sans-serif;text-decoration:none;border:0}
 #appLogin .primary .i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2}
+#stage canvas{transform-origin:0 0;will-change:transform}
+
+/* ================= Android app: clean, flat, StarNote-style =================
+   Same tools and features; just fewer frames, no glass/blur (also much faster to scroll on a tablet), edge-to-edge page. */
+body.app-android, body.app-android *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+body.app-android{--bg:#f5f5f8;--desk:#ececf1;background:#f5f5f8!important}
+/* top bar: one flat white strip */
+body.app-android #topbar{height:52px;background:#fff!important;border-bottom:1px solid #e7e6ee;padding:0 10px;box-shadow:none}
+body.app-android #topbar .tb-center,body.app-android #topbar .pager{background:transparent!important;border:0!important;box-shadow:none!important}
+body.app-android #topbar .ibtn,body.app-android #topbar .tbtn{background:transparent!important;border:0!important;box-shadow:none!important;color:#3d3a4d}
+body.app-android #topbar .ibtn:active,body.app-android #topbar .tbtn:active{background:#f0eff6!important}
+body.app-android #topbar .tbtn{font-size:0;gap:0;padding:8px 9px}            /* icons only: the long labels go */
+body.app-android #topbar .tbtn .i{width:20px;height:20px}
+body.app-android #topbar .tsep{opacity:.5}
+body.app-android #saveState,body.app-android #btnSave{display:none!important}   /* autosaves; folders don't exist on Android */
+body.app-android #nbName{font-weight:600;color:#232032;background:transparent;border:0}
+/* page area: edge to edge, plain light grey desk, soft page shadow */
+body.app-android #stage{margin:0!important;border:0!important;border-radius:0!important;background:#ececf1!important}
+body.app-android #sidebar{margin:0!important;border:0!important;border-right:1px solid #e7e6ee!important;border-radius:0!important;background:#fafafc!important;box-shadow:none!important}
+body.app-android .thumb canvas{box-shadow:0 1px 3px rgba(0,0,0,.12)!important}
+body.app-android #zoomCtl{background:#fff!important;border:1px solid #e7e6ee!important;box-shadow:0 2px 8px rgba(0,0,0,.06)!important;transform:scale(.9);transform-origin:100% 0}
+/* dock: a slim white bar */
+body.app-android #dock{background:#fff!important;border:1px solid #e7e6ee!important;border-radius:18px!important;box-shadow:0 6px 24px rgba(40,35,70,.1)!important;padding:4px 10px!important;bottom:12px}
+body.app-android #dock .sep{background:#ecebf2!important}
+body.app-android #dock .tool{color:#3d3a4d}
+body.app-android #dock .tool.on{background:#efedfb!important;color:#5b4fc4}
+body.app-android #dock [data-preset]{transform:scale(.88);transform-origin:50% 100%}
+/* panels and menus: white cards with a hairline */
+body.app-android #popover,body.app-android .modal-card,body.app-android .menu{background:#fff!important;border:1px solid #e7e6ee!important;box-shadow:0 10px 32px rgba(40,35,70,.14)!important}
+/* home: flat */
+body.app-android #home{background:#f5f5f8!important}
+body.app-android .hm-side{background:#fff!important;border:0!important;border-right:1px solid #e7e6ee!important;border-radius:0!important;margin:0!important;box-shadow:none!important;height:100%}
+body.app-android .card{background:#fff!important;border:1px solid #e7e6ee!important;box-shadow:0 1px 3px rgba(0,0,0,.04)!important}
+body.app-android .card:active{transform:scale(.98)}
+body.app-android .folderbar,body.app-android .hm-nav[data-a="install"],body.app-android .hm-nav[data-a="import"]{display:none!important}

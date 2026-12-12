@@ -586,8 +586,27 @@ function frame() {
   raf = 0;
   if (!S.nb) return;
   const d = { ...dirty }; dirty.bg = dirty.ink = dirty.live = 0;
-  if (d.bg) drawBg(); if (d.ink) drawInk(); if (d.live) drawLive();
+  if (d.bg) { drawBg(); RV.bg = { ...S.view }; $('#bgC').style.transform = ''; }
+  if (d.ink) { drawInk(); RV.ink = { ...S.view }; for (const id of ['objC', 'hlC', 'inkC']) $('#' + id).style.transform = ''; }
+  if (d.live) drawLive();
   if (S.laser.length) invalidate('live');
+}
+/* Fast scrolling: while a finger or the wheel moves the page, the already-drawn layers are just slid / scaled by the
+   graphics chip (no redrawing every stroke 60 times a second). A sharp redraw follows when the movement pauses,
+   and every ~1/4 s during a long scroll so the edges fill in. */
+const RV = { bg: null, ink: null }; let panT = 0, panLast = 0;
+function slideLayers() {
+  const v = S.view;
+  const tf = r => { const k = v.scale / r.scale; return `translate(${v.x - r.x * k}px,${v.y - r.y * k}px) scale(${k})`; };
+  if (RV.bg) $('#bgC').style.transform = tf(RV.bg);
+  if (RV.ink) { const t = tf(RV.ink); for (const id of ['objC', 'hlC', 'inkC']) $('#' + id).style.transform = t; }
+}
+function panView() {
+  if (!S.nb || !RV.bg || !RV.ink || CROP || S.editingText || drag?.mode === 'ink') return viewChanged();
+  slideLayers(); placePins(); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%';
+  const now = performance.now();
+  if (now - panLast > 380) { panLast = now; growInf(); invalidate('bg', 'ink', 'live'); }   // keep edges filled in on long scrolls
+  clearTimeout(panT); panT = setTimeout(() => { panLast = performance.now(); viewChanged(); }, 110);
 }
 function pageBg(p) { return p.bg || S.defaultBg; }
 function isDarkPage(p) { return p.kind !== 'pdf' && lum(pageBg(p).color) < 0.45; }
@@ -1291,7 +1310,7 @@ stage.addEventListener('wheel', e => {
   e.preventDefault();
   const P = evPt(e);
   if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * (e.ctrlKey && !e.metaKey ? 0.012 : 0.004)), P.sx, P.sy);
-  else { S.view.x -= e.deltaX; S.view.y -= e.deltaY; limitScroll(); S.autoFit = false; viewChanged(); }
+  else { S.view.x -= e.deltaX; S.view.y -= e.deltaY; limitScroll(); S.autoFit = false; panView(); }
 }, { passive: false });
 
 function setShapeEnd(s, x, y, shift) {
@@ -4284,13 +4303,13 @@ function touchMove(e) {
     if (S.tablet.lockView) {   // up/down only; remember recent movement for the fling
       S.view.y = drag.vy + pts[0].y - drag.sy; (drag.vs ||= []).push([performance.now(), pts[0].y]); if (drag.vs.length > 8) drag.vs.shift();
     } else { S.view.x = drag.vx + pts[0].x - drag.sx; S.view.y = drag.vy + pts[0].y - drag.sy; }
-    limitScroll(); S.autoFit = false; viewChanged();
+    limitScroll(); S.autoFit = false; panView();
   }
   else if (drag?.mode === 'tpinch' && pts.length >= 2) {
     const [a, b] = pts, r = stage.getBoundingClientRect(), d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
     const sc = clamp(drag.s0 * d / drag.d0, 0.05, 24), px = (drag.m0[0] - r.left - drag.vx) / drag.s0, py = (drag.m0[1] - r.top - drag.vy) / drag.s0;
     if (Math.abs(d - drag.d0) > 12 || Math.hypot(mx - drag.m0[0], my - drag.m0[1]) > 12) drag.moved = true;
-    S.view.scale = sc; S.view.x = mx - r.left - px * sc; S.view.y = my - r.top - py * sc; S.autoFit = false; viewChanged();
+    S.view.scale = sc; S.view.x = mx - r.left - px * sc; S.view.y = my - r.top - py * sc; S.autoFit = false; panView();
   }
 }
 function touchUp(e) {
@@ -4318,7 +4337,7 @@ function fling(vs) {
   if (Math.abs(v) < 0.25) return;
   v = clamp(v, -6, 6); const id = ++flingId; let last = performance.now();
   const step = t => { if (id !== flingId) return; const dt = Math.min(40, t - last); last = t;
-    const y = S.view.y; S.view.y += v * dt; limitScroll(); viewChanged(); v *= Math.pow(0.9965, dt);
+    const y = S.view.y; S.view.y += v * dt; limitScroll(); panView(); v *= Math.pow(0.9965, dt);
     if (Math.abs(v) > 0.03 && S.view.y !== y) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
@@ -4869,6 +4888,7 @@ const canCommentUI = () => !!S.nb && (S.nb.shared ? CS.role !== 'viewer' : !!S.n
 
 /* ---- signing in from the Android / Windows app: Google sign-in happens in the real browser, then hands back to the app ---- */
 const APP_SHELL = window.InkboardNative?.openExternal ? 'android' : window.InkboardDesktop ? 'win' : null;
+if (window.InkboardNative) document.body.classList.add('app-android');   // the Android app: flatter, calmer look (styles.css)
 function startAppLogin() {
   const url = location.origin + location.pathname + '?applogin=' + APP_SHELL;
   try { APP_SHELL === 'android' ? window.InkboardNative.openExternal(url) : window.InkboardDesktop.openExternal(url); } catch (e) { return toast('Could not open the browser: ' + e.message, 4000); }
