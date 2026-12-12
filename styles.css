@@ -1088,7 +1088,7 @@ body.dropping #stage,body.dropping #stage *{cursor:crosshair!important}
 #appLogin p{color:#6b6688;font-size:14px;line-height:1.45}
 #appLogin .primary{display:inline-flex;align-items:center;gap:8px;margin-top:10px;padding:12px 20px;border-radius:12px;background:var(--accent,#8576e6);color:#fff;font:600 15px "Outfit",sans-serif;text-decoration:none;border:0}
 #appLogin .primary .i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2}
-#stage canvas{transform-origin:0 0;will-change:transform}
+#stage canvas{transform-origin:0 0}
 
 /* ================= Android app: clean, flat, StarNote-style =================
    Same tools and features; just fewer frames, no glass/blur (also much faster to scroll on a tablet), edge-to-edge page. */

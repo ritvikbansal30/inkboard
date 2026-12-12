@@ -562,9 +562,11 @@ function ensurePdf(p, scale) {
   if (c && c.scale >= scale * 0.9) return;
   if (pdfPending.has(k)) return;
   pdfPending.set(k, true);
-  renderPdfToCanvas(p, scale).then(canvas => {
+  const quick = !c && scale > 0.9 ? Math.max(0.5, scale * 0.35) : 0;   // nothing on screen yet: show a soft copy at once, then sharpen
+  (quick ? renderPdfToCanvas(p, quick).then(cv => { if (!pdfCache.has(k)) { pdfCache.set(k, { canvas: cv, scale: quick }); if (curPage() === p || Math.abs(S.nb.pages.indexOf(p) - S.pageIdx) <= 2) invalidate('bg'); } }).catch(() => {}) : Promise.resolve())
+  .then(() => renderPdfToCanvas(p, scale)).then(canvas => {
     pdfCache.delete(k); pdfCache.set(k, { canvas, scale });
-    while (pdfCache.size > (fastMode() ? 4 : 10)) { const old = pdfCache.keys().next().value; const c = pdfCache.get(old).canvas; pdfCache.delete(old); c.width = c.height = 0; }   // free the memory now, not at the next clean-up
+    while (pdfCache.size > (fastMode() ? 6 : 12)) { const old = pdfCache.keys().next().value; const c = pdfCache.get(old).canvas; pdfCache.delete(old); c.width = c.height = 0; }   // free the memory now, not at the next clean-up
     if (Math.abs(S.nb.pages.indexOf(p) - S.pageIdx) <= 8) invalidate('bg');
   }).catch(err => { pdfFailed('page ' + (p.idx + 1), err); if (scale > 0.6) setTimeout(() => ensurePdf(p, scale / 2), 300); }).finally(() => pdfPending.delete(k));
 }
@@ -600,15 +602,17 @@ function frame() {
   raf = 0;
   if (!S.nb) return;
   const d = { ...dirty }; dirty.bg = dirty.ink = dirty.live = 0;
+  const t0 = performance.now();
   if (d.bg) { drawBg(); RV.bg = { ...S.view }; $('#bgC').style.transform = ''; }
   if (d.ink) { drawInk(); RV.ink = { ...S.view }; for (const id of ['objC', 'hlC', 'inkC']) $('#' + id).style.transform = ''; }
+  if (d.bg && d.ink) drawMs = drawMs * 0.6 + (performance.now() - t0) * 0.4;   // how long a full redraw takes on this device / page
   if (d.live) drawLive();
   if (S.laser.length) invalidate('live');
 }
 /* Fast scrolling: while a finger or the wheel moves the page, the already-drawn layers are just slid / scaled by the
    graphics chip (no redrawing every stroke 60 times a second). A sharp redraw follows when the movement pauses,
    and every ~1/4 s during a long scroll so the edges fill in. */
-const RV = { bg: null, ink: null }; let panT = 0, panLast = 0;
+const RV = { bg: null, ink: null }; let panT = 0, panLast = 0, drawMs = 0;
 function slideLayers() {
   const v = S.view;
   const tf = r => { const k = v.scale / r.scale; return `translate(${v.x - r.x * k}px,${v.y - r.y * k}px) scale(${k})`; };
@@ -616,7 +620,8 @@ function slideLayers() {
   if (RV.ink) { const t = tf(RV.ink); for (const id of ['objC', 'hlC', 'inkC']) $('#' + id).style.transform = t; }
 }
 function panView() {
-  if (!S.nb || !RV.bg || !RV.ink || CROP || S.editingText || drag?.mode === 'ink') return viewChanged();
+  // quick to redraw (computer, light page): just redraw every frame, always sharp. Slow (tablet, busy page / big PDF): slide
+  if (!S.nb || !RV.bg || !RV.ink || CROP || S.editingText || drag?.mode === 'ink' || drawMs < 12) return viewChanged();
   slideLayers(); placePins(); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%';
   const now = performance.now();
   if (now - panLast > 380) { panLast = now; growInf(); invalidate('bg', 'ink', 'live'); }   // keep edges filled in on long scrolls
@@ -655,11 +660,18 @@ function drawPattern(ctx, p, unit, bg) {
     case 'staff': { const n = 2, cw = W / n; ctx.strokeStyle = col(A * 1.6); ctx.lineWidth = Math.max(unit * 1.5, 1); ctx.beginPath(); for (let i = 1; i < n; i++) { ctx.moveTo(cw * i, g); ctx.lineTo(cw * i, H - g); } ctx.stroke(); ctx.strokeStyle = col(A * 0.6); ctx.lineWidth = Math.max(unit, 0.6); hl(g * 1.5, g); break; }
   }
 }
+// soft page shadow: real blur on computers; on tablets / boards three see-through layers (looks alike, costs ~nothing)
+function pageShadow(ctx, p, ox = 0, oy = 0, w = p.w, h = p.h) {
+  if (!fastMode() && !window.InkboardNative) { ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 28 * DPR(); ctx.shadowOffsetY = 6 * DPR(); return; }
+  const u = 1 / S.view.scale, f = ctx.fillStyle;
+  for (const [d, a] of [[7, 0.04], [4, 0.06], [2, 0.08]]) { ctx.fillStyle = `rgba(30,25,60,${a})`; ctx.fillRect(ox - d * u, oy - d * u * 0.4, w + 2 * d * u, h + d * u * 1.8); }
+  ctx.fillStyle = f;
+}
 function drawBg() {
   const ctx = X.bg, p = curPage();
   clearCtx(ctx); ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--desk') || '#1d2026'; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   setView(ctx);
-  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 28 * DPR(); ctx.shadowOffsetY = 6 * DPR();
+  ctx.save(); pageShadow(ctx, p);
   ctx.fillStyle = p.kind === 'pdf' ? '#fff' : pageBg(p).color; ctx.fillRect(0, 0, p.w, p.h); ctx.restore();
   if (p.kind === 'pdf') {
     const want = S.view.scale * DPR(), c = pdfCache.get(pdfKey(p));
@@ -708,7 +720,7 @@ function neighbourBitmap(p, k) {          // k = device pixels per page unit
 function drawNeighbour(ctx, n) {
   const p = n.p, sc = S.view.scale * n.f;
   ctx.save(); ctx.translate(n.ox, n.oy); ctx.scale(n.f, n.f);
-  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 28 * DPR(); ctx.shadowOffsetY = 6 * DPR();
+  ctx.save(); pageShadow(ctx, p);
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, p.w, p.h); ctx.restore();
   if (p.kind === 'pdf') { const c = pdfCache.get(pdfKey(p)); if (!c || c.scale < Math.min(sc * DPR(), maxScale(p)) * 0.9) setTimeout(() => ensurePdf(p, sc * DPR()), 120); }
   ctx.drawImage(neighbourBitmap(p, sc * DPR()), 0, 0, p.w, p.h);
@@ -1260,7 +1272,7 @@ const endDrag = e => {
       clearTimeout(d.holdT);
       if (d.raw && !d.straight) { const L = d.item.pts[d.item.pts.length - 1]; if (Math.hypot(L[0] - d.raw[0], L[1] - d.raw[1]) > 0.5 / S.view.scale) d.item.pts.push([r2(d.raw[0]), r2(d.raw[1]), L[2]]); }   // touch strokes are smoothed and trail the finger: finish exactly where it lifted
       const it = { ...d.item, id: uid() };
-      if (S.tablet.scribble && !it.hl && !d.snap && !d.straight && scribbleErase(page, it)) { invalidate('ink'); break; }
+      if (S.tablet.scribble && !it.hl && !d.snap && !d.straight && scribbleErase(page, it, !!d.touch)) { invalidate('ink'); break; }
       const before = page.items; page.items = [...before, it]; commit(page, before);
       if (it.hl) { S.lastHl = activePreset().id; } else S.lastPen = activePreset().id;
       // plain ink goes straight on top of the ink layer: no need to redraw every stroke on the page after each one
@@ -1905,7 +1917,7 @@ function selectPage(i) {
   const cur = document.querySelector('.thumb.cur'); cur?.classList.remove('cur');
   const th = document.querySelector(`.thumb[data-i="${i}"]`); if (th) { th.classList.add('cur'); th.scrollIntoView({ block: 'nearest' }); }
   // prefetch neighbours
-  for (const j of [i + 1, i - 1]) { const p = S.nb.pages[j]; if (p?.kind === 'pdf') setTimeout(() => ensurePdf(p, S.view.scale * DPR()), 250); }
+  [i + 1, i - 1, i + 2].forEach((j, n) => { const p = S.nb.pages[j]; if (p?.kind === 'pdf') setTimeout(() => ensurePdf(p, S.view.scale * DPR()), 200 + n * 350); });
   saveSoon();
 }
 function updatePageUI() {
@@ -4245,12 +4257,14 @@ function zigzags(rs) {
 //  - dense: a tight back-and-forth (≥ 4 sharp turns, path ≥ 3.6× the area it covers) — e.g. over the dot of an i
 //  - crossing: a looser zig-zag (≥ 2 sharp turns) that cuts back and forth across existing ink (≥ 3 crossings)
 // Plain handwriting has no zig-zag over other ink, so it is left alone.
-function scribbleErase(page, it) {
+function scribbleErase(page, it, board = false) {
   const rs = scribblePoints(it.pts); if (rs.length < 5) return false;
   // dense (tight, over the same spot) needs big sweeps so cursive words never count on their own;
   // a looser zig-zag counts only if it also cuts across existing writing 3+ times (checked below) — handwriting doesn't
-  const sw = sweeps(rs), dense = isScribble(rs) && sw >= 2, rev = Math.max(zigzags(rs), axisTurns(rs, 0), axisTurns(rs, 1));
-  if (!dense && rev < 2) return false;
+  const sw = sweeps(rs), dense = isScribble(rs) && sw >= 2, rev = board ? Math.max(zigzags(rs), axisTurns(rs, 0), axisTurns(rs, 1)) : zigzags(rs);
+  // a pen (tablet / Mac) needs real back-and-forth sweeps, so fast handwriting over other writing is never eaten;
+  // smoothed board / finger strokes get the looser test
+  if (!dense && (rev < 2 || (!board && sw < 2))) return false;
   const r = Math.max(it.size, 6 / S.view.scale);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of rs) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   const bx0 = x0 - r, by0 = y0 - r, bx1 = x1 + r, by1 = y1 + r;
