@@ -1140,3 +1140,9 @@ body.app-android #sidebar{position:absolute;top:0;bottom:0;left:0;z-index:6;marg
 body.app-android #sidebar.hidden{margin:0!important;transform:translateX(-104%);box-shadow:none!important}
 body.app-android.side-right #sidebar{left:auto;right:0;box-shadow:-6px 0 24px rgba(40,35,70,.12)!important}
 body.app-android.side-right #sidebar.hidden{margin:0!important;transform:translateX(104%)}
+/* upright toolbar: pens lie on their side so they fit the narrow bar */
+#dock.vert .nib{width:54px;height:30px;align-items:center;justify-content:center;overflow:visible}
+#dock.vert .nib svg{transform:rotate(-90deg)}
+#dock.vert .nib.on svg{transform:rotate(-90deg) translateY(7px)}
+#dock.vert .nib.on::after{left:auto;right:-2px;bottom:50%;margin:0 0 -2.5px}
+#dock.vert{max-height:none}

@@ -691,9 +691,10 @@ function pageShadow(ctx, p, ox = 0, oy = 0, w = p.w, h = p.h) {
   for (const [d, a] of [[7, 0.04], [4, 0.06], [2, 0.08]]) { ctx.fillStyle = `rgba(30,25,60,${a})`; ctx.fillRect(ox - d * u, oy - d * u * 0.4, w + 2 * d * u, h + d * u * 1.8); }
   ctx.fillStyle = f;
 }
+const DESK = { c: '' }; new MutationObserver(() => { DESK.c = ''; }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 function drawBg() {
   const ctx = X.bg, p = curPage();
-  clearCtx(ctx); ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--desk') || '#1d2026'; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  clearCtx(ctx); ctx.fillStyle = DESK.c || (DESK.c = getComputedStyle(document.documentElement).getPropertyValue('--desk') || '#1d2026'); ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   setView(ctx);
   ctx.save(); pageShadow(ctx, p);
   ctx.fillStyle = p.kind === 'pdf' ? '#fff' : pageBg(p).color; ctx.fillRect(0, 0, p.w, p.h); ctx.restore();
@@ -2309,24 +2310,30 @@ const dockPlaced = () => !!(window.InkboardNative && LS.get('dockPos', null));
 function placeDock() {
   const pos = LS.get('dockPos', null); if (!pos) return;
   dock.classList.toggle('vert', !!pos.vert); dock.classList.add('placed'); dock.classList.remove('fit', 'mag');
-  dock.style.transform = 'none'; dock.style.maxWidth = pos.vert ? 'none' : `calc(100vw - 16px)`; dock.style.bottom = 'auto';
-  const w = dock.offsetWidth, h = dock.offsetHeight;
-  dock.style.left = clamp(pos.fx * innerWidth - w / 2, 6, innerWidth - w - 6) + 'px';
-  dock.style.top = clamp(pos.fy * innerHeight - h / 2, 56, innerHeight - h - 6) + 'px';
+  const z = LS.get('dockZoom', 1); dock.style.zoom = z;
+  dock.style.transform = 'none'; dock.style.right = 'auto'; dock.style.bottom = 'auto';
+  dock.style.maxWidth = pos.vert ? 'none' : `calc((100vw - 16px) / ${z})`; dock.style.maxHeight = pos.vert ? `calc((100vh - 70px) / ${z})` : '';
+  const r = dock.getBoundingClientRect(), w = r.width, h = r.height;   // on-screen size (after the zoom)
+  if (pos.edge === 'r') dock.style.left = (innerWidth - w - 6) / z + 'px';          // stuck to the right edge whatever its size
+  else if (pos.edge === 'l') dock.style.left = 6 / z + 'px';
+  else dock.style.left = clamp(pos.fx * innerWidth - w / 2, 6, innerWidth - w - 6) / z + 'px';
+  dock.style.top = clamp(pos.fy * innerHeight - h / 2, 56, innerHeight - h - 6) / z + 'px';
 }
-function resetDock() { LS.set('dockPos', null); dock.classList.remove('vert', 'placed'); Object.assign(dock.style, { left: '', top: '', bottom: '', transform: '', maxWidth: '' }); fitDock(); toast('Toolbar back at the bottom', 1200); }
+function resetDock() { LS.set('dockPos', null); dock.classList.remove('vert', 'placed'); Object.assign(dock.style, { left: '', top: '', bottom: '', right: '', transform: '', maxWidth: '', maxHeight: '', zoom: LS.get('dockZoom', 1) }); fitDock(); toast('Toolbar back at the bottom', 1200); }
+function setDockZoom(z) { LS.set('dockZoom', z); dock.style.zoom = z; dockPlaced() ? placeDock() : fitDock(); }
+if (window.InkboardNative) dock.style.zoom = LS.get('dockZoom', 1);
 dock.addEventListener('pointerdown', e => {
   const g = e.target.closest('.dock-grip'); if (!g) return;
   e.preventDefault(); e.stopPropagation(); dock.setPointerCapture(e.pointerId);
   const now = performance.now(); if (now - (dock._gt || 0) < 350) { dock._gt = 0; return resetDock(); } dock._gt = now;
   dockMagReset(); dock.classList.add('moving');
   const mv = ev => {   // keep the grip under the finger, whichever way the toolbar is standing
-    const vert = ev.clientX < 90 || ev.clientX > innerWidth - 90;
+    const edge = ev.clientX < 90 ? 'l' : ev.clientX > innerWidth - 90 ? 'r' : '', vert = !!edge;
     dock.classList.toggle('vert', vert);
     const dr = dock.getBoundingClientRect(), gr = dock.querySelector('.dock-grip').getBoundingClientRect();
     const gx = gr.left + gr.width / 2 - dr.left, gy = gr.top + gr.height / 2 - dr.top;
     const left = ev.clientX - gx, top = ev.clientY - gy;
-    LS.set('dockPos', { fx: (left + dr.width / 2) / innerWidth, fy: (top + dr.height / 2) / innerHeight, vert }); placeDock();
+    LS.set('dockPos', { fx: (left + dr.width / 2) / innerWidth, fy: (top + dr.height / 2) / innerHeight, vert, edge }); placeDock();
   };
   const up = () => { dock.removeEventListener('pointermove', mv); dock.removeEventListener('pointerup', up); dock.removeEventListener('pointercancel', up); dock.classList.remove('moving'); };
   dock.addEventListener('pointermove', mv); dock.addEventListener('pointerup', up); dock.addEventListener('pointercancel', up);
@@ -2470,10 +2477,12 @@ function openSettings(anchor) {
        <div class="menu" style="margin:4px -6px 0"><button data-syncnow>${icon('live')}Sync all notebooks now</button><button data-pw>${icon('share')}Password for other browsers…</button><button data-out>${icon('x')}Sign out</button></div>`
     : `<div class="lbl">Sync across devices</div><div class="menu" style="margin:0 -6px"><button data-in>${icon('share')}Sign in to sync…</button></div>`;
   setTimeout(async () => { const k = (await caches?.keys?.().catch(() => []) || []).find(x => /^inkboard-v/.test(x)); const el = $('#popover [data-ver]'); if (el && k) el.textContent = 'Inkboard ' + k.replace('inkboard-', '') + (window.InkboardNative ? ' · Android app ' + (window.InkboardNative.version?.() || '').replace('android-', 'build ') : window.InkboardDesktop ? ' · Windows app' : '') + (window.InkboardNative && !window.InkboardNative.openExternal ? ' (old: reinstall for Google sign-in)' : ''); }, 0);
+  const dz = window.InkboardNative ? `<div class="lbl">Toolbar size</div><div class="seg" data-dz>${[[0.8, 'Small'], [1, 'Normal'], [1.2, 'Large']].map(([v, l]) => `<button data-v="${v}" class="${LS.get('dockZoom', 1) == v ? 'on' : ''}">${l}</button>`).join('')}</div><div class="note">Drag the toolbar by its grip to put it anywhere · double-tap the grip to put it back.</div>` : '';
   openPopover(anchor, `<h4>Settings <small data-ver style="float:right;font-weight:500;opacity:.55;font-size:11px"></small></h4>
     <div class="menu" style="margin:0 -6px 4px"><button data-side>${icon('sidebar')}Pages panel: ${LS.get('sideRight', false) ? 'right · move to left' : 'left · move to right'}</button><button data-tab>${icon('pen')}Pen & tablet settings…</button>
       <button data-dtap>${icon('eraser')}Pen double tap → eraser: ${DTAP.sig ? 'set · learn again' : 'learn…'}</button>${DTAP.sig ? `<button data-dtapx>${icon('x')}Forget pen double tap</button>` : ''}</div>
-    ${acct}${hp}`, el => {
+    ${dz}${acct}${hp}`, el => {
+    el.querySelectorAll('[data-dz] button').forEach(b => b.onclick = () => { el.querySelectorAll('[data-dz] button').forEach(x => x.classList.toggle('on', x === b)); setDockZoom(+b.dataset.v); });
     el.querySelector('[data-in]')?.addEventListener('click', () => { closePopover(); openAccount(); });
     el.querySelector('[data-out]')?.addEventListener('click', async () => { closePopover(); await CLOUD.signOut(); toast('Signed out', 1200); });
     el.querySelector('[data-syncnow]')?.addEventListener('click', () => { closePopover(); syncAll(true); });
