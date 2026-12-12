@@ -624,7 +624,9 @@ function panView() {
   if (!S.nb || !RV.bg || !RV.ink || CROP || S.editingText || drag?.mode === 'ink' || drawMs < 12) return viewChanged();
   slideLayers(); placePins(); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%';
   const now = performance.now();
-  if (now - panLast > 380) { panLast = now; growInf(); invalidate('bg', 'ink', 'live'); }   // keep edges filled in on long scrolls
+  // long scroll: refresh only the page layer (cheap: pages are cached pictures, and pages coming into view show with their
+  // writing); the costly writing layer of the current page is redrawn once, when the movement stops
+  if (now - panLast > 300) { panLast = now; growInf(); invalidate('bg'); }
   clearTimeout(panT); panT = setTimeout(() => { panLast = performance.now(); viewChanged(); }, 110);
 }
 function pageBg(p) { return p.bg || S.defaultBg; }
