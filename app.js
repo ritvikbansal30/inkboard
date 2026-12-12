@@ -253,7 +253,19 @@ function svgFromOutline(pts) {
   }
   d.push('Z'); return d.join(' ');
 }
-const STEADY_R = [0, 5, 9, 15], STEADY_L = ['Off', 'Light', 'Medium', 'Strong'];
+const STEADY_L = ['Off', 'Light', 'Medium', 'Strong'];
+// steady hand = a "one euro" filter: it works by time, not by how many points the pen sends, so it behaves the same on a
+// 240 Hz tablet pen as on a mouse. Slow movement (where shake shows) is smoothed; fast strokes pass through untouched.
+const STEADY_CUT = [0, 6, 3, 1.6];   // Hz: lower = steadier
+function oneEuro(st, x, y, t, level) {
+  if (!st.t) { Object.assign(st, { x, y, dx: 0, dy: 0, t }); return [x, y]; }
+  const dt = Math.max(0.001, Math.min(0.05, (t - st.t) / 1000)); st.t = t;
+  const a = c => 1 / (1 + 1 / (2 * Math.PI * c * dt));
+  const ad = a(1.2); st.dx += ad * ((x - st.x) / dt - st.dx); st.dy += ad * ((y - st.y) / dt - st.dy);
+  const speed = Math.hypot(st.dx, st.dy) * S.view.scale;            // screen px per second
+  const k = a(STEADY_CUT[level] + 0.04 * speed);
+  st.x += k * (x - st.x); st.y += k * (y - st.y); return [st.x, st.y];
+}
 function inkOptions(it, last = true) {
   const st = STYLES[it.style] || STYLES.ballpoint;
   return { size: it.size, thinning: st.thinning, smoothing: st.smoothing, streamline: st.streamline, simulatePressure: !!it.sim, last,
@@ -1161,12 +1173,13 @@ const onStageMove = e => {
       for (const ev of evs.length ? evs : [e]) {
         const q = evPt(ev); let [qx, qy] = drag.snap ? guideSnap(q.x, q.y, drag.item.size) : [q.x, q.y];
         // board / finger input is jittery and coarse: smooth it a little so lines come out clean instead of choppy
-        const L = drag.item.pts[drag.item.pts.length - 1], stR = STEADY_R[S.tablet.steady ?? 1] || 0;
+        const L = drag.item.pts[drag.item.pts.length - 1], lvl = S.tablet.steady ?? 1;
+        if (L && Math.abs(q.x - (drag.lq?.[0] ?? NaN)) < 1e-3 && Math.abs(q.y - drag.lq[1]) < 1e-3) continue;   // the same point reported twice
+        drag.lq = [q.x, q.y];
         if (L && drag.touch) { qx = L[0] + (qx - L[0]) * 0.6; qy = L[1] + (qy - L[1]) * 0.6; }
-        // steady hand: tiny tremors / sensor jitter are damped, real movement passes straight through (so no visible lag)
-        else if (L && stR && !drag.snap) { const d = Math.hypot(qx - L[0], qy - L[1]) * S.view.scale, k = Math.min(1, Math.max(0.28, d / stR)); qx = L[0] + (qx - L[0]) * k; qy = L[1] + (qy - L[1]) * k; }
+        else if (lvl > 0 && !drag.snap) [qx, qy] = oneEuro(drag.oe ||= {}, qx, qy, ev.timeStamp || performance.now(), lvl);
         drag.item.pts.push([r2(qx), r2(qy), pressureOf(ev, pr)]);
-        drag.raw = (drag.touch || stR) && !drag.snap ? [q.x, q.y] : null;
+        drag.raw = (drag.touch || lvl > 0) && !drag.snap ? [q.x, q.y] : null;
       }
       if (canDrawIncrementally(drag) && !raf) { drawInkIncrement(X.live, drag); }   // draw now, not at the next screen refresh
       if (HAP.feel) { const n = drag.item.pts.length; if (n > 1) { const A = drag.item.pts[n - 2], B = drag.item.pts[n - 1]; hapticFeel(e, Math.hypot(B[0] - A[0], B[1] - A[1]) * S.view.scale); } }
