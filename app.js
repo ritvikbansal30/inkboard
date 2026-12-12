@@ -621,7 +621,7 @@ function slideLayers() {
 }
 function panView() {
   // quick to redraw (computer, light page): just redraw every frame, always sharp. Slow (tablet, busy page / big PDF): slide
-  if (!S.nb || !RV.bg || !RV.ink || CROP || S.editingText || drag?.mode === 'ink' || drawMs < 12) return viewChanged();
+  if (!S.nb || !RV.bg || !RV.ink || CROP || S.editingText || drag?.mode === 'ink' || (drawMs < 12 && !window.InkboardNative && !TOUCH_SCREEN())) return viewChanged();
   slideLayers(); placePins(); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%';
   const now = performance.now();
   // long scroll: refresh only the page layer (cheap: pages are cached pictures, and pages coming into view show with their
