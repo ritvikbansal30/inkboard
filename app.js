@@ -2307,7 +2307,7 @@ function renderDock() {
     (() => {
       const all = [['line', 's_line', 'Straight line in your pen colour', false], ['arrow', 's_arrow', 'Arrow in your pen colour', false], ['darrowd', 's_darrowd', 'Dashed arrow in your pen colour', true], ['rect', 's_rect', 'Rectangle in your pen colour (Shift = square)', false], ['ellipse', 's_ellipse', 'Circle / ellipse in your pen colour (Shift = circle)', false], ['triangle', 's_triangle', 'Triangle in your pen colour', false]];
       const on = ([q, , , dash]) => t === 'shape' && S.shape.kind === (q === 'darrowd' ? 'arrow' : q) && !!S.shape.dash === dash;
-      const open = S.qsOpen !== false, last = all.find(on) || all.find(x => x[0] === S.qsLast) || all[0];
+      const open = (document.body.classList.contains('newlook') && window.InkboardNative) ? !!LS.get('qsOpenTop', false) : S.qsOpen !== false, last = all.find(on) || all.find(x => x[0] === S.qsLast) || all[0];
       const col = lum(penColor()) > 0.85 ? '#8a86a0' : penColor();
       const btn = x => `<button class="tool qs${on(x) ? ' on' : ''}" data-qs="${x[0]}" title="${x[2]}" style="color:${col}">${icon(x[1])}</button>`;
       const fillBtn = `<button class="tool qs-fill${S.shape.fill ? ' on' : ''}" data-act="qsfill" title="${S.shape.fill ? 'Shapes are filled: tap for fill colour, opacity or no fill' : 'Shapes are outlines: tap to fill them'}"${S.shape.fill ? ` style="--fc:${S.shape.fm === 'pen' ? S.shape.color : S.shape.fm === 'custom' ? (S.shape.fcc || '#fff') : '#ffffff'}"` : ''}>${icon(S.shape.fill ? 'fillon' : 'filloff')}</button>`;
@@ -2353,7 +2353,7 @@ function fitDock() {
 window.addEventListener('resize', () => fitDock());
 /* Android app: drag the toolbar by its grip to anywhere on screen; near the left or right edge it stands upright.
    The spot is kept per device (fractions of the screen, so rotating the tablet keeps it in the same place). */
-const dockPlaced = () => !!(window.InkboardNative && LS.get('dockPos', null));
+const dockPlaced = () => !!(window.InkboardNative && LS.get('dockPos', null) && !document.body.classList.contains('newlook'));   // New look in the app: the toolbar sits under the top bar instead
 function placeDock() {
   const pos = LS.get('dockPos', null); if (!pos) return;
   dock.classList.toggle('vert', !!pos.vert); dock.classList.add('placed'); dock.classList.remove('fit', 'mag');
@@ -2474,7 +2474,7 @@ dock.addEventListener('click', e => {
     S.shape.fill = true; savePrefs(); renderDock(); toast(wasShape ? 'Shapes: filled · tap again for fill colour & opacity' : 'Filled rectangle · tap again for fill colour & opacity', 1600);
   }
   else if (el.dataset.act === 'tltog') { S.tlOpen = !S.tlOpen; LS.set('tlOpen', S.tlOpen); renderDock(); }
-  else if (el.dataset.act === 'qstog') { S.qsOpen = !S.qsOpen; LS.set('qsOpen', S.qsOpen); renderDock(); }
+  else if (el.dataset.act === 'qstog') { if (document.body.classList.contains('newlook') && window.InkboardNative) LS.set('qsOpenTop', !LS.get('qsOpenTop', false)); else { S.qsOpen = !S.qsOpen; LS.set('qsOpen', S.qsOpen); } renderDock(); }
   else if (el.dataset.act === 'lock') { S.dockLocked = !S.dockLocked; LS.set('dockLocked', S.dockLocked); renderDock(); toast(S.dockLocked ? 'Dock locked' : 'Dock unlocked: drag pens and colours to rearrange', 1600); }
   else if (el.dataset.act === 'undo') undo(); else if (el.dataset.act === 'redo') redo();
 });
@@ -2538,7 +2538,7 @@ function openSettings(anchor) {
       <button data-dtap>${icon('eraser')}Pen double tap → eraser: ${DTAP.sig ? 'set · learn again' : 'learn…'}</button>${DTAP.sig ? `<button data-dtapx>${icon('x')}Forget pen double tap</button>` : ''}</div>
     <div class="lbl">Look</div><div class="seg" data-look><button data-v="0" class="${LS.get('newLook', true) ? '' : 'on'}">Classic</button><button data-v="1" class="${LS.get('newLook', true) ? 'on' : ''}">New look</button></div>
     ${dz}${acct}${hp}`, el => {
-    el.querySelectorAll('[data-look] button').forEach(b => b.onclick = () => { el.querySelectorAll('[data-look] button').forEach(x => x.classList.toggle('on', x === b)); LS.set('newLook', b.dataset.v === '1'); document.body.classList.toggle('newlook', b.dataset.v === '1'); });
+    el.querySelectorAll('[data-look] button').forEach(b => b.onclick = () => { el.querySelectorAll('[data-look] button').forEach(x => x.classList.toggle('on', x === b)); LS.set('newLook', b.dataset.v === '1'); document.body.classList.toggle('newlook', b.dataset.v === '1'); renderDock(); dock.classList.remove('vert', 'placed'); Object.assign(dock.style, { left: '', top: '', right: '', bottom: '', transform: '', maxWidth: '', maxHeight: '' }); fitDock(); setTimeout(fitPage, 60); });
     el.querySelectorAll('[data-dz] button').forEach(b => b.onclick = () => { el.querySelectorAll('[data-dz] button').forEach(x => x.classList.toggle('on', x === b)); setDockZoom(+b.dataset.v); });
     el.querySelector('[data-in]')?.addEventListener('click', () => { closePopover(); openAccount(); });
     el.querySelector('[data-out]')?.addEventListener('click', async () => { closePopover(); await CLOUD.signOut(); toast('Signed out', 1200); });
