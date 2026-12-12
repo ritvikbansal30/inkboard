@@ -665,6 +665,7 @@ function slideLayers() {
 function panView() {
   // quick to redraw (computer, light page): just redraw every frame, always sharp. Slow (tablet, busy page / big PDF): slide
   if (!S.nb || !RV.bg || !RV.ink || CROP || S.editingText || drag?.mode === 'ink' || (drawMs < 12 && !window.InkboardNative && !TOUCH_SCREEN())) return viewChanged();
+  followScroll();   // the page in the middle of the screen becomes the current one while you scroll, so it (and its neighbours) load first
   slideLayers(); placePins(); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%';
   const now = performance.now();
   // long scroll: refresh only the page layer (cheap: pages are cached pictures, and pages coming into view show with their
@@ -780,6 +781,8 @@ function neighbourAt(x, y) {
 function switchToNeighbour(n) {
   const s = S.view.scale;
   S.view.x += n.ox * s; S.view.y += n.oy * s; S.view.scale = s * n.f;
+  // layers drawn before the switch are still being slid on screen: express where they were drawn in the new page's terms
+  for (const k of ['bg', 'ink']) { const r = RV[k]; if (r) RV[k] = { x: r.x + n.ox * r.scale, y: r.y + n.oy * r.scale, scale: r.scale * n.f }; }
   if (drag && (drag.mode === 'pan' || drag.mode === 'tpan')) { drag.vx += n.ox * s; drag.vy += n.oy * s; }
   if (drag && drag.mode === 'tpinch') { drag.vx += n.ox * drag.s0; drag.vy += n.oy * drag.s0; drag.s0 *= n.f; }
   selectPage(n.j);
