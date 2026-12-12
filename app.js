@@ -538,7 +538,7 @@ function getPdfDoc(src) {
 const pdfCache = new Map(); const pdfPending = new Map();
 const pdfKey = p => p.src + ':' + p.idx;
 // big boards have little graphics memory: keep each rendered PDF page smaller there (canvases that don't fit come out blank)
-function maxScale(p) { return Math.sqrt((fastMode() ? 6e6 : 14e6) / (p.w * p.h)); }
+function maxScale(p) { return Math.sqrt((fastMode() ? 4.5e6 : 14e6) / (p.w * p.h)); }
 let pdfErrShown = 0;
 function pdfFailed(where, err) { console.error('PDF render', where, err); if (Date.now() - pdfErrShown > 20000) { pdfErrShown = Date.now(); toast('A PDF page could not be drawn (' + where + '): ' + (err?.message || err), 8000); } }
 async function renderPdfToCanvas(p, scale) {
@@ -556,19 +556,39 @@ async function renderPdfToCanvas(p, scale) {
   await pg.render({ canvasContext: ctx, viewport: vp }).promise;
   return cv;
 }
+/* Rendered PDF pages are also kept on the device (browser page cache): opening the same PDF again, or coming back to a
+   page, shows it at once instead of drawing it again (PDF drawing is the slow part on tablets). */
+const PGC = 'inkboard-pages-v1', pgcUrl = (p) => location.origin + '/__inkpage/' + encodeURIComponent(p.src) + '/' + p.idx + '/' + (p.rot || 0);
+async function pageFromStore(p, scale) {
+  try {
+    const r = await (await caches.open(PGC)).match(pgcUrl(p)); if (!r) return null;
+    const sc = +r.headers.get('x-scale'); if (!(sc >= scale * 0.9)) return null;
+    const bm = await createImageBitmap(await r.blob()), cv = document.createElement('canvas'); cv.width = bm.width; cv.height = bm.height;
+    cv.getContext('2d').drawImage(bm, 0, 0); bm.close?.(); return { canvas: cv, scale: sc };
+  } catch { return null; }
+}
+function pageToStore(p, cv, scale) {
+  if (!window.caches) return;
+  setTimeout(() => cv.width && cv.toBlob(b => { if (b) caches.open(PGC).then(c => c.put(pgcUrl(p), new Response(b, { headers: { 'x-scale': String(scale), 'content-type': b.type } }))).catch(() => {}); }, 'image/webp', 0.92), 400);
+}
 function ensurePdf(p, scale) {
   const k = pdfKey(p), c = pdfCache.get(k);
   scale = Math.min(scale, maxScale(p));
   if (c && c.scale >= scale * 0.9) return;
   if (pdfPending.has(k)) return;
   pdfPending.set(k, true);
-  const quick = !c && scale > 0.9 ? Math.max(0.5, scale * 0.35) : 0;   // nothing on screen yet: show a soft copy at once, then sharpen
-  (quick ? renderPdfToCanvas(p, quick).then(cv => { if (!pdfCache.has(k)) { pdfCache.set(k, { canvas: cv, scale: quick }); if (curPage() === p || Math.abs(S.nb.pages.indexOf(p) - S.pageIdx) <= 2) invalidate('bg'); } }).catch(() => {}) : Promise.resolve())
-  .then(() => renderPdfToCanvas(p, scale)).then(canvas => {
-    pdfCache.delete(k); pdfCache.set(k, { canvas, scale });
+  const keep = (canvas, sc) => {
+    pdfCache.delete(k); pdfCache.set(k, { canvas, scale: sc });
     while (pdfCache.size > (fastMode() ? 6 : 12)) { const old = pdfCache.keys().next().value; const c = pdfCache.get(old).canvas; pdfCache.delete(old); c.width = c.height = 0; }   // free the memory now, not at the next clean-up
     if (Math.abs(S.nb.pages.indexOf(p) - S.pageIdx) <= 8) invalidate('bg');
-  }).catch(err => { pdfFailed('page ' + (p.idx + 1), err); if (scale > 0.6) setTimeout(() => ensurePdf(p, scale / 2), 300); }).finally(() => pdfPending.delete(k));
+  };
+  (async () => {
+    const stored = !c && await pageFromStore(p, scale);
+    if (stored) return keep(stored.canvas, stored.scale);
+    const quick = !c && scale > 0.9 ? Math.max(0.5, scale * 0.35) : 0;   // nothing on screen yet: show a soft copy at once, then sharpen
+    if (quick) await renderPdfToCanvas(p, quick).then(cv => { if (!pdfCache.has(k)) { pdfCache.set(k, { canvas: cv, scale: quick }); if (curPage() === p || Math.abs(S.nb.pages.indexOf(p) - S.pageIdx) <= 2) invalidate('bg'); } }).catch(() => {});
+    const canvas = await renderPdfToCanvas(p, scale); keep(canvas, scale); pageToStore(p, canvas, scale);
+  })().catch(err => { pdfFailed('page ' + (p.idx + 1), err); if (scale > 0.6) setTimeout(() => ensurePdf(p, scale / 2), 300); }).finally(() => pdfPending.delete(k));
 }
 const ensurePdfDebounced = debounce((p, s) => ensurePdf(p, s), 160);
 
