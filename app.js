@@ -1071,7 +1071,7 @@ const saveNow = async () => {
   try {
     saving = true; $('#saveState').textContent = 'Saving…';
     await DB.put('notebooks', S.nb);
-    const meta = { id: S.nb.id, name: S.nb.name, updated: S.nb.updated, savedAt: S.nb.savedAt || 0, file: S.nb.file || null, pages: S.nb.pages.length, kind: S.nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: coverImage() };
+    const meta = { id: S.nb.id, name: S.nb.name, updated: S.nb.updated, savedAt: S.nb.savedAt || 0, file: S.nb.file || null, pages: S.nb.pages.length, kind: S.nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: coverImage(), folder: S.nb.folder || '' };
     await DB.put('meta', meta);
     $('#saveState').textContent = 'Autosaved';
     folderSoon();
@@ -3473,7 +3473,7 @@ async function openHome() {
   if (S.editingText) finishText();
   closePopover(); closeModal();
   if (S.nb) await saveNow();
-  home.hidden = false; await loadHome(); renderHome();
+  home.hidden = false; HS.anim = true; await loadHome(); renderHome();
   setTimeout(async () => { if (!home.hidden && await saveAllQuiet()) { await loadHome(); renderHome(); } }, 1500);
   if (CLOUD?.user && SYNC && Date.now() - (CS.syncStat?.at || 0) > 60000) syncAll();
 }
@@ -3499,7 +3499,7 @@ function homeEntries() {
   for (const c of HS.cloud || []) {
     if (c.deleted) { map.delete(c.id); continue; }
     const e = map.get(c.id), at = c.at || c.updated || 0;
-    if (!e) map.set(c.id, { id: c.id, name: c.name, updated: at, pages: (c.order || []).length, kind: c.kind || 'board', cover: c.cover || null, cloudOnly: true });
+    if (!e) map.set(c.id, { id: c.id, name: c.name, updated: at, pages: (c.order || []).length, kind: c.kind || 'board', cover: c.cover || null, folder: c.folder || '', cloudOnly: true });
     else if (c.dev !== DEV && at > (e.updated || 0) + 2000) e.cloudNewer = true;
   }
   return [...map.values()];
@@ -3513,121 +3513,236 @@ function cardBadges(m) {
   else if (FS.dir && (!m.savedAt || (m.updated || 0) > m.savedAt)) b.push('<span class="badge warn">Unsaved</span>');
   return b.join('');
 }
+/* ================= Home: folders, recent notebooks, animated =================
+   A notebook's folder is saved on the notebook (nb.folder, a name), so it travels with sync to every device.
+   Empty folders and the folder order are kept on this device. */
+const FOLD_COLS = ['#8b7cf6', '#f59e6b', '#4cc3a5', '#f06f9a', '#5aa9f0', '#e8b93c', '#9b6fe0', '#5fbf6a'];
+const foldCol = n => { const c = LS.get('foldCol', {})[n]; if (c) return c; let h = 0; for (const ch of String(n)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return FOLD_COLS[h % FOLD_COLS.length]; };
+function folderList(all) {
+  const own = LS.get('folders', []), seen = new Set(own), out = [...own];
+  for (const m of all) if (m.folder && !seen.has(m.folder)) { seen.add(m.folder); out.push(m.folder); }
+  return out;
+}
+async function setFolder(ids, name) {
+  name = (name || '').trim();
+  for (const id of ids) {
+    if (S.nb?.id === id) { S.nb.folder = name; S.nb.updated = Date.now(); await saveNow(); cloudSoon?.(true); continue; }
+    const nb = await DB.get('notebooks', id).catch(() => null); if (!nb) continue;
+    nb.folder = name; nb.updated = Date.now(); await DB.put('notebooks', nb);
+    const mm = HS.metas.find(x => x.id === id); if (mm) { mm.folder = name; mm.updated = nb.updated; await DB.put('meta', mm); }
+  }
+  if (name && !LS.get('folders', []).includes(name)) LS.set('folders', [...LS.get('folders', []), name]);
+  if (CLOUD?.user && SYNC) syncSoon(800);
+  await loadHome(); renderHome();
+}
+async function renameFolder(from, to) {
+  to = to.trim(); if (!to || to === from) return;
+  LS.set('folders', LS.get('folders', []).map(f => f === from ? to : f));
+  const cols = LS.get('foldCol', {}); if (cols[from]) { cols[to] = cols[from]; delete cols[from]; LS.set('foldCol', cols); }
+  if (HS.folder === from) HS.folder = to;
+  await setFolder(homeEntries().filter(m => m.folder === from && !m.cloudOnly && !m.diskOnly).map(m => m.id), to);
+}
+async function deleteFolder(n) {
+  LS.set('folders', LS.get('folders', []).filter(f => f !== n)); if (HS.folder === n) HS.folder = null;
+  await setFolder(homeEntries().filter(m => m.folder === n && !m.cloudOnly && !m.diskOnly).map(m => m.id), '');
+}
+function askText(title, sub, val, ok, extra = '') {
+  card.innerHTML = `<h2>${title}</h2>${sub ? `<div class="sub">${sub}</div>` : ''}<input id="askT" value="${esc(val || '')}" spellcheck="false" style="width:100%;margin:12px 0">${extra}
+    <div class="btnrow"><button class="pbtn primary" data-ok>${ok}</button><button class="pbtn" data-x>Cancel</button></div>`;
+  modal.hidden = false; const inp = card.querySelector('#askT'); setTimeout(() => { inp.focus(); inp.select(); }, 30);
+  return new Promise(res => {
+    const done = v => { closeModal(); res(v); };
+    card.querySelector('[data-ok]').onclick = () => done(inp.value.trim() || null); card.querySelector('[data-x]').onclick = () => done(null);
+    inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') done(inp.value.trim() || null); if (e.key === 'Escape') done(null); };
+  });
+}
+async function newFolderFlow(moveIds) {
+  const n = await askText('New folder', moveIds ? 'The notebook moves into it.' : 'Group notebooks by subject, batch or chapter.', '', 'Create');
+  if (!n) return; if (!LS.get('folders', []).includes(n)) LS.set('folders', [...LS.get('folders', []), n]);
+  if (moveIds) return setFolder(moveIds, n);
+  renderHome();
+}
+function moveDialog(m) {
+  const fl = folderList(homeEntries());
+  card.innerHTML = `<h2>Move “${esc(m.name || 'Untitled')}”</h2><div class="hx-mv">
+    ${fl.map(f => `<button data-to="${esc(f)}" class="${m.folder === f ? 'on' : ''}"><i style="--c:${foldCol(f)}"></i>${esc(f)}</button>`).join('')}
+    <button data-to="" class="${!m.folder ? 'on' : ''}"><i class="none"></i>No folder</button>
+    <button data-new>${icon('plus')}New folder…</button></div>
+    <div class="btnrow"><button class="pbtn" data-x>Cancel</button></div>`;
+  modal.hidden = false; card.querySelector('[data-x]').onclick = closeModal;
+  card.querySelectorAll('[data-to]').forEach(b => b.onclick = () => { closeModal(); setFolder([m.id], b.dataset.to); });
+  card.querySelector('[data-new]').onclick = () => { closeModal(); newFolderFlow([m.id]); };
+}
+function homeNav(fn) {   // smooth hand-over between home and a folder where the browser can morph the views
+  HS.anim = true;
+  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(fn); else fn();
+}
 function renderHome(focusSearch) {
   const all = homeEntries(), q = HS.q.trim().toLowerCase();
-  const list = all.filter(m => !q || (m.name || '').toLowerCase().includes(q)).filter(m => HS.f === 'all' || (m.kind || 'board') === HS.f)
-    .sort(HS.sort === 'name' ? (a, b) => (a.name || '').localeCompare(b.name || '') : HS.sort === 'pages' ? (a, b) => (b.pages || 0) - (a.pages || 0) : (a, b) => (b.updated || 0) - (a.updated || 0));
+  if (HS.view !== 'list' && HS.view !== 'grid') HS.view = PHONE ? 'list' : (LS.get('homeView', 'grid') === 'list' ? 'list' : 'grid');
+  const view = HS.view, nShared = HS.f === 'shared', folders = folderList(all);
+  if (HS.folder && !folders.includes(HS.folder)) HS.folder = null;
+  const inF = HS.folder, root = !inF && !q && !nShared;
+  const sorter = HS.sort === 'name' ? (a, b) => (a.name || '').localeCompare(b.name || '') : HS.sort === 'pages' ? (a, b) => (b.pages || 0) - (a.pages || 0) : (a, b) => (b.updated || 0) - (a.updated || 0);
+  const kindOK = m => HS.f === 'all' || HS.f === 'shared' || (m.kind || 'board') === HS.f;
+  const list = all.filter(m => (!q || (m.name || '').toLowerCase().includes(q)) && kindOK(m) && (q ? true : inF ? m.folder === inF : !m.folder || !folders.includes(m.folder))).sort(sorter);
   const pages = all.reduce((s, m) => s + (m.pages || 0), 0);
   const unsaved = FS.dir ? all.filter(m => !m.diskOnly && (!m.savedAt || (m.updated || 0) > m.savedAt)).length : 0;
-  const seg = (attr, cur, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-${attr}="${v}" class="${cur === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-  const folderBar = !window.showDirectoryPicker
-    ? `${icon('folder')}<span>Your notes autosave on this device. To move a notebook to another device, use <b>Export → Backup notebook</b> here and <b>Import backup file…</b> there.</span>`
-    : !FS.dir
-    ? `${icon('folder')}<span>Your notes autosave in this browser. Choose a <b>notes folder</b> to also keep real files you can back up or sync through iCloud Drive.</span><button class="pbtn primary" data-a="folder">Choose notes folder</button>`
-    : HS.perm !== 'granted'
-      ? `${icon('folder')}<span>Notes folder <b>${esc(FS.dir.name)}</b> needs permission again.</span><button class="pbtn primary" data-a="reconnect">Reconnect folder</button><button class="pbtn" data-a="folder">Change</button>`
-      : `${icon('folder')}<span>Notes folder: <b>${esc(FS.dir.name)}</b>${unsaved ? ` · <span class="warnt">${unsaved} with unsaved changes</span>` : ' · everything saved'}</span>${unsaved ? '<button class="pbtn primary" data-a="saveall">Save all</button>' : ''}<button class="pbtn" data-a="folder">Change</button>`;
-  const view = PHONE ? (HS.view === 'grid' ? 'grid' : 'list') : HS.view || (HS.view = LS.get('homeView', 'board'));
-  const nShared = HS.f === 'shared';
-  const cnt = k => all.filter(m => k === 'all' || (m.kind || 'board') === k).length;
-  const nav = (f, ic, label, n) => `<button class="hm-nav${HS.f === f ? ' on' : ''}" data-f="${f}">${icon(ic)}<span>${label}</span>${n == null ? '' : `<span class="n">${n}</span>`}</button>`;
-  const when = t => { const d = Date.now() - (t || 0); return d < 864e5 ? new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : new Date(t || Date.now()).toLocaleDateString([], { day: 'numeric', month: 'short' }); };
-  const cardHTML = m => `<div class="card${m.id === S.nb?.id ? ' cur' : ''}" data-id="${esc(m.id)}" tabindex="0">
-      <div class="cov" style="${m.cover ? `background-image:url(${m.cover})` : ''}">${m.cover ? '' : icon('page')}</div>
-      <div class="meta"><div class="t">${esc(m.name || 'Untitled')}</div><div class="d">${cardBadges(m)}${view === 'board' ? '' : `${m.pages || 0} page${m.pages === 1 ? '' : 's'} · ${PHONE ? when(m.updated) : new Date(m.updated || Date.now()).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`}</div></div>
-      ${view === 'board' ? `<div class="foot"><span>${icon('page')}${m.pages || 0}</span><span class="when">${icon('clock')}${when(m.updated)}</span></div>` : ''}
-      ${m.diskOnly ? '' : `<div class="acts"><button data-ren title="Rename">${icon('text')}</button><button data-del title="Delete">${icon('trash')}</button></div>`}${PHONE && !m.diskOnly ? `<button class="inapp" data-inapp>${PHONE_OPEN === 'app' ? icon('file') + 'PDF' : 'In app'}</button>` : ''}</div>`;
+  const folderOK = FS.dir && HS.perm === 'granted';
+  const folderBar = !window.showDirectoryPicker ? '' : !FS.dir ? '' : HS.perm !== 'granted'
+    ? `<div class="folderbar">${icon('folder')}<span>Notes folder <b>${esc(FS.dir.name)}</b> needs permission again.</span><button class="pbtn primary" data-a="reconnect">Reconnect folder</button></div>` : '';
+  const when = t => { const d = Date.now() - (t || 0); return d < 864e5 ? new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d < 6 * 864e5 ? new Date(t).toLocaleDateString([], { weekday: 'long' }) : new Date(t || Date.now()).toLocaleDateString([], { day: 'numeric', month: 'short' }); };
+  let k = 0; const A = () => `style="--i:${Math.min(k++, 18)}"`;
+  const cardHTML = (m, big) => `<div class="card hx-card hx-in${big ? ' big' : ''}${m.id === S.nb?.id ? ' cur' : ''}" data-id="${esc(m.id)}" tabindex="0" ${A()} ${!TOUCH_SCREEN() && !m.cloudOnly && !m.diskOnly ? 'draggable="true"' : ''}>
+      <div class="cov${m.cover ? '' : ' blank'}" style="${m.cover ? `background-image:url(${m.cover})` : ''}">${m.cover ? '' : `<span class="hx-lines"></span>${icon(m.kind === 'pdf' ? 'file' : 'pen')}`}
+        <span class="hx-kind ${m.kind === 'pdf' ? 'pdf' : ''}">${m.kind === 'pdf' ? 'PDF' : 'Board'}</span>${m.folder && q ? `<span class="hx-fchip" style="--c:${foldCol(m.folder)}">${esc(m.folder)}</span>` : ''}</div>
+      <div class="meta"><div class="t">${esc(m.name || 'Untitled')}</div><div class="d"><span>${m.pages || 0} page${m.pages === 1 ? '' : 's'} · ${when(m.updated)}</span>${cardBadges(m).replace(/<span class="badge (pdf)?">(PDF|Board)<\/span>/, '')}</div></div>
+      ${m.diskOnly ? '' : `<button class="hx-dots" data-cm title="More">${icon('dots')}</button><div class="acts hx-menu"><button data-ren>${icon('text')}Rename</button>${m.cloudOnly ? '' : `<button data-mv>${icon('folder')}Move to folder</button>`}<button data-del class="danger">${icon('trash')}Delete</button></div>`}
+      ${PHONE && !m.diskOnly ? `<button class="inapp" data-inapp>${PHONE_OPEN === 'app' ? icon('file') + 'PDF' : 'In app'}</button>` : ''}</div>`;
+  const folderHTML = f => {
+    const ms = all.filter(m => m.folder === f).sort((a, b) => (b.updated || 0) - (a.updated || 0)), c = foldCol(f);
+    return `<div class="hx-folder hx-in" data-fold="${esc(f)}" tabindex="0" style="--c:${c};--i:${Math.min(k++, 18)}">
+      <div class="hx-fback"></div>
+      <div class="hx-papers">${ms.slice(0, 3).map((m, i) => `<span style="--j:${i};${m.cover ? `background-image:url(${m.cover})` : ''}"></span>`).join('') || '<span style="--j:0"></span>'}</div>
+      <div class="hx-ffront"><b>${esc(f)}</b><small>${ms.length} notebook${ms.length === 1 ? '' : 's'}${ms[0] ? ' · ' + when(ms[0].updated) : ''}</small></div></div>`;
+  };
+  const hr = new Date().getHours(), hello = hr < 5 ? 'Working late' : hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+  const who = (CS.user?.name || '').split(' ')[0];
+  const chips = [['all', 'All'], ['board', 'Whiteboards'], ['pdf', 'PDFs'], ...(CLOUD ? [['shared', 'Shared with me']] : [])];
+  const recent = root && HS.f === 'all' && all.length > 4 ? [...all].sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 6) : [];
+  const cont = S.nb && !(PHONE && untouched(S.nb)) ? S.nb : null;
   let body = '';
   if (!nShared) {
-    if (!list.length) body = `<div class="empty">${all.length ? 'No notebooks match.' : 'No notebooks yet. Start a whiteboard or open a PDF.'}</div>`;
-    else if (view === 'board') {
-      const now = new Date(), day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-      const cols = [['Today', m => (m.updated || 0) >= day0], ['This week', m => (m.updated || 0) >= day0 - 6 * 864e5], ['This month', m => (m.updated || 0) >= day0 - 30 * 864e5], ['Earlier', () => true]];
-      const left = [...list].sort((x, y) => (y.updated || 0) - (x.updated || 0)), buckets = cols.map(() => []);
-      for (const m of left) buckets[cols.findIndex(([, f]) => f(m))].push(m);
-      body = `<div class="kb">${cols.map(([t], i) => `<div class="kb-col"><div class="kb-h">${t}<span class="c">${buckets[i].length}</span>${i === 0 ? `<button class="plus" data-a="board2" title="New whiteboard">${icon('plus')}</button>` : ''}</div>
-        <div class="kb-list">${buckets[i].length ? buckets[i].map(cardHTML).join('') : `<div class="kb-empty">Nothing here</div>`}</div></div>`).join('')}</div>`;
-    } else body = `<div class="${view === 'list' ? 'hl' : 'home-grid'}">${list.map(cardHTML).join('')}</div>`;
+    if (root) body += `<section class="hx-sec"><div class="hx-sh"><h2>Folders</h2><span class="c">${folders.length}</span></div>
+      <div class="hx-folders">${folders.map(folderHTML).join('')}<button class="hx-folder hx-newf hx-in" data-a="newfolder" ${A()}><div class="hx-fback"></div><div class="hx-ffront">${icon('plus')}<b>New folder</b></div></button></div></section>`;
+    if (recent.length) body += `<section class="hx-sec"><div class="hx-sh"><h2>Jump back in</h2></div><div class="hx-recent">${recent.map(m => cardHTML(m, true)).join('')}</div></section>`;
+    body += `<section class="hx-sec"><div class="hx-sh"><h2>${q ? 'Results' : inF ? 'Notebooks' : folders.length ? 'Not in a folder' : 'Notebooks'}</h2><span class="c">${list.length}</span></div>
+      ${list.length ? `<div class="${view === 'list' ? 'hl hx-list' : 'hx-grid'}">${list.map(m => cardHTML(m)).join('')}</div>`
+        : `<div class="hx-empty hx-in" ${A()}><div class="hx-eart">${icon(inF ? 'folder' : 'pen')}</div><b>${q ? 'Nothing matches “' + esc(HS.q) + '”' : inF ? 'This folder is empty' : all.length ? 'Everything is tucked into folders' : 'Your first notebook is one tap away'}</b>
+          <span>${inF ? 'Create a notebook here, or move one in from its ⋯ menu' + (TOUCH_SCREEN() ? '.' : ' (or drag it onto the folder).') : q ? 'Try a different word.' : all.length ? 'Open a folder above.' : 'Start a whiteboard or open a PDF to annotate.'}</span>
+          ${q ? '' : `<div class="hx-erow"><button class="pbtn primary" data-a="board2">${icon('plus')}New whiteboard</button><button class="pbtn" data-a="pdf2">${icon('file')}Open PDF</button></div>`}</div>`}</section>`;
   }
-  const folderOK = FS.dir && HS.perm === 'granted';   // folder allowed: it saves by itself, so just a quiet line in the sidebar
-  const title = { all: 'All notebooks', board: 'Whiteboards', pdf: 'PDFs', shared: 'Shared with me' }[HS.f] || 'Notebooks';
-  home.innerHTML = `<aside class="hm-side">
-      <div class="hm-brand"><i>${icon('pen')}</i>Inkboard</div>
-      ${nav('all', 'grid', PHONE ? 'All' : 'All notebooks', all.length)}${nav('board', 'board', PHONE ? 'Boards' : 'Whiteboards', cnt('board'))}${nav('pdf', 'file', 'PDFs', cnt('pdf'))}${CLOUD ? nav('shared', 'share', PHONE ? 'Shared' : 'Shared with me') : ''}
-      <div class="hm-lbl">Create</div>
-      <button class="hm-nav" data-a="board">${icon('plus')}<span>New whiteboard</span></button>
-      <button class="hm-nav" data-a="infboard">${icon('board')}<span>New infinite board</span></button>
-      <button class="hm-nav" data-a="pdf">${icon('file')}<span>Open PDF…</span></button>
-      <button class="hm-nav" data-a="import">${icon('folder')}<span>Import notes…</span></button>
-      <button class="hm-nav" data-a="restore">${icon('upload')}<span>Import backup file…</span></button>
-      ${CLOUD ? (CS.user ? `<button class="hm-nav" data-a="acct" title="Signed in as ${esc(CS.user.email)}">${icon('live')}<span>${esc(syncLabel())}</span></button>` : `<button class="hm-nav" data-a="acct">${icon('share')}<span>Sign in to sync</span></button>`) : ''}
-      ${matchMedia('(display-mode: standalone)').matches ? '' : `<button class="hm-nav" data-a="install">${icon('download')}<span>Install as app</span></button>`}
-      ${folderOK ? `<button class="hm-nav hm-folder" data-a="folder" title="Change notes folder">${icon('folder')}<span>${esc(FS.dir.name)}<small>${unsaved ? 'Saving…' : 'All saved'} · change</small></span></button>` : ''}
-      <button class="hm-nav" data-a="settings">${icon('gear')}<span>Settings</span></button>
-      <div class="hm-help"><div class="q">?</div><b>Shortcuts & help</b><p>Every tool, key and what's new in Inkboard.</p><button data-a="help">Open help</button></div>
-    </aside>
-    <main class="hm-main">
-      <div class="hm-head"><h1>${title}</h1><span class="sub">${all.length} notebook${all.length === 1 ? '' : 's'} · ${pages} pages</span>
-        ${nShared ? '' : `<div class="hm-views">${[['board', 'board', 'Board'], ['grid', 'grid', 'Grid'], ['list', 'list', 'List']].map(([v, ic, l]) => `<button data-v="${v}" class="${view === v ? 'on' : ''}">${icon(ic)}${l}</button>`).join('')}</div>`}
-        ${S.nb && !(PHONE && untouched(S.nb)) ? `<button class="pbtn" data-a="back" style="flex:none;padding:8px 14px">${icon('left')}${PHONE ? 'Continue: ' : 'Back to '}${esc(S.nb.name)}</button>` : ''}</div>
-      ${nShared ? '' : `<div class="hm-bar"><input id="hSearch" placeholder="Search notebooks" value="${esc(HS.q)}" spellcheck="false">${seg('s', HS.sort, [['recent', 'Recent'], ['name', 'Name'], ['pages', 'Pages']])}<span class="grow"></span><button class="pbtn primary" data-a="board3">${icon('plus')}New whiteboard</button></div>`}
+  home.classList.toggle('hx-anim', !!HS.anim && !focusSearch); HS.anim = false;
+  home.innerHTML = `<div class="hx-bg" aria-hidden="true"><i></i><i></i><i></i></div>
+    <header class="hx-top">
+      <div class="hx-brand"><i>${icon('pen')}</i><span>Inkboard</span></div>
+      <label class="hx-search">${icon('search')}<input id="hSearch" placeholder="Search notebooks" value="${esc(HS.q)}" spellcheck="false"></label>
+      <span class="grow"></span>
+      ${CLOUD ? `<button class="hx-pill" data-a="acct" title="${CS.user ? 'Signed in as ' + esc(CS.user.email) : 'Sign in to sync'}">${icon(CS.user ? 'live' : 'share')}<span>${CS.user ? esc(syncLabel()) : 'Sign in'}</span></button>` : ''}
+      <button class="hx-ib" data-a="settings" title="Settings">${icon('gear')}</button>
+      <div class="hx-pop"><button class="hx-ib" data-pop="more" title="More">${icon('dots')}</button>
+        <div class="hx-menu hx-dd" data-dd="more">
+          <button data-a="import">${icon('folder')}Import notes folder…</button><button data-a="restore">${icon('upload')}Import backup file…</button>
+          ${window.showDirectoryPicker ? `<button data-a="folder">${icon('folder')}${folderOK ? 'Notes folder: ' + esc(FS.dir.name) + (unsaved ? ' (saving…)' : '') : 'Choose notes folder…'}</button>` : ''}
+          ${folderOK && unsaved ? `<button data-a="saveall">${icon('download')}Save all to folder</button>` : ''}
+          ${matchMedia('(display-mode: standalone)').matches || window.InkboardNative ? '' : `<button data-a="install">${icon('download')}Install as app</button>`}
+          <button data-a="help">${icon('help')}Shortcuts & help</button></div></div>
+      <div class="hx-pop"><button class="hx-new" data-pop="new">${icon('plus')}<span>New</span></button>
+        <div class="hx-menu hx-dd right" data-dd="new">
+          <button data-a="board">${icon('pen')}<span><b>Whiteboard</b><small>Pages you write on</small></span></button>
+          <button data-a="infboard">${icon('board')}<span><b>Infinite board</b><small>One canvas, no edges</small></span></button>
+          <button data-a="pdf">${icon('file')}<span><b>Open a PDF</b><small>Annotate slides or notes</small></span></button>
+          <button data-a="newfolder">${icon('folder')}<span><b>Folder</b><small>Group your notebooks</small></span></button></div></div>
+    </header>
+    <main class="hx-main">
+      <div class="hx-hero${inF ? '' : ' root'}">
+        ${inF ? `<div class="hx-crumb"><button data-a="root">${icon('left')}All notebooks</button></div>
+          <div class="hx-ftitle"><i class="hx-ficon" style="--c:${foldCol(inF)}">${icon('folder')}</i><h1>${esc(inF)}</h1>
+            <button class="hx-ib sm" data-a="frename" title="Rename folder">${icon('text')}</button><button class="hx-ib sm" data-a="fcolor" title="Folder colour"><i class="hx-dot" style="--c:${foldCol(inF)}"></i></button><button class="hx-ib sm" data-a="fdelete" title="Delete folder (notebooks stay)">${icon('trash')}</button></div>`
+        : `<h1 class="hx-hello">${hello}${who ? ', <span>' + esc(who) + '</span>' : ''}</h1><p class="hx-sub">${all.length} notebook${all.length === 1 ? '' : 's'} · ${pages} pages${folders.length ? ` · ${folders.length} folder${folders.length === 1 ? '' : 's'}` : ''}</p>`}
+        ${cont && !inF ? `<button class="hx-cont" data-a="back"><span class="cv" style="${HS.metas.find(x => x.id === cont.id)?.cover ? `background-image:url(${HS.metas.find(x => x.id === cont.id).cover})` : ''}"></span><span class="tx"><small>Continue</small><b>${esc(cont.name)}</b></span>${icon('right')}</button>` : ''}
+      </div>
+      <div class="hx-tools">
+        <div class="hx-chips">${chips.map(([v, l]) => `<button data-f="${v}" class="${HS.f === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <span class="grow"></span>
+        ${nShared ? '' : `<div class="seg">${[['recent', 'Recent'], ['name', 'Name'], ['pages', 'Pages']].map(([v, l]) => `<button data-s="${v}" class="${HS.sort === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <div class="hx-vt">${[['grid', 'grid'], ['list', 'list']].map(([v, ic]) => `<button data-v="${v}" class="${view === v ? 'on' : ''}" title="${v}">${icon(ic)}</button>`).join('')}</div>`}
+      </div>
       ${PHONE && !nShared ? `<div class="ph-open"><span>Tap opens in</span><div class="seg"><button data-po="pdf" class="${PHONE_OPEN === 'pdf' ? 'on' : ''}">PDF viewer</button><button data-po="app" class="${PHONE_OPEN === 'app' ? 'on' : ''}">Inkboard</button></div></div>` : ''}
-      <div class="hm-body">
-        ${nShared || folderOK ? '' : `<div class="folderbar">${folderBar}</div>`}
-        ${HS.f === 'all' || nShared ? '<div id="homeShared"></div>' : ''}
+      <div class="hm-body hx-body">
+        ${folderBar}
+        ${(HS.f === 'all' && root) || nShared ? '<div id="homeShared"></div>' : ''}
         ${body}
       </div>
     </main>`;
   fillShared();
   const sIn = home.querySelector('#hSearch');
-  if (sIn) {
-    sIn.oninput = () => { HS.q = sIn.value; renderHome(true); };
-    sIn.onkeydown = e => e.stopPropagation();
-    if (focusSearch) { sIn.focus(); sIn.setSelectionRange(sIn.value.length, sIn.value.length); }
-  }
+  sIn.oninput = () => { HS.q = sIn.value; renderHome(true); };
+  sIn.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') { HS.q = ''; renderHome(true); } };
+  if (focusSearch) { sIn.focus(); sIn.setSelectionRange(sIn.value.length, sIn.value.length); }
+  // dropdowns
+  const closeDD = () => home.querySelectorAll('.hx-dd.open,.hx-card .hx-menu.open').forEach(d => d.classList.remove('open'));
+  home.querySelectorAll('[data-pop]').forEach(b => b.onclick = e => { e.stopPropagation(); const d = home.querySelector(`[data-dd=${b.dataset.pop}]`), was = d.classList.contains('open'); closeDD(); if (!was) d.classList.add('open'); });
+  home.onclick = e => { if (!e.target.closest('.hx-dd,.hx-menu')) closeDD(); };
+  home.querySelectorAll('.hx-dd button').forEach(b => b.addEventListener('click', closeDD));
   home.querySelectorAll('[data-po]').forEach(b => b.onclick = () => { PHONE_OPEN = b.dataset.po; LS.set('phoneOpen', PHONE_OPEN); renderHome(); });
-  home.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { HS.view = b.dataset.v; LS.set('homeView', HS.view); renderHome(); });
-  const on = (a, fn) => home.querySelector(`[data-a=${a}]`)?.addEventListener('click', fn);
-  home.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { HS.f = b.dataset.f; renderHome(); });
-  home.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { HS.sort = b.dataset.s; renderHome(); });
+  home.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { HS.view = b.dataset.v; LS.set('homeView', HS.view); homeNav(() => renderHome()); });
+  const on = (a, fn) => home.querySelectorAll(`[data-a=${a}]`).forEach(el => el.addEventListener('click', fn));
+  home.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { HS.f = b.dataset.f; homeNav(() => renderHome()); });
+  home.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { HS.sort = b.dataset.s; homeNav(() => renderHome()); });
   on('back', closeHome);
-  const mkBoard = async () => { closeHome(); await openNotebook(newNotebook('Untitled board')); saveNow(); };
-  on('board', mkBoard); on('board2', mkBoard); on('board3', mkBoard);
-  on('infboard', async () => { closeHome(); await openNotebook(newInfBoard()); saveNow(); });
+  on('root', () => { const f = HS.folder; HS.folder = null; homeNav(() => { renderHome(); const t = home.querySelector(`.hx-folder[data-fold="${CSS.escape(f || '')}"]`); if (t) t.style.viewTransitionName = 'hxf'; }); });
+  const fold = () => HS.folder || '';
+  const mkBoard = async () => { const nb = newNotebook('Untitled board'); nb.folder = fold(); closeHome(); await openNotebook(nb); saveNow(); };
+  on('board', mkBoard); on('board2', mkBoard);
+  on('infboard', async () => { const nb = newInfBoard(); nb.folder = fold(); closeHome(); await openNotebook(nb); saveNow(); });
+  const openPdf = () => { const f0 = fold(); pickFile('#filePdf', async f => { closeHome(); await importPdf(f, false); if (f0 && S.nb && !S.nb.folder) { S.nb.folder = f0; saveNow(); } }); };
+  on('pdf', openPdf); on('pdf2', openPdf);
+  on('newfolder', () => newFolderFlow());
+  on('frename', async () => { const n = await askText('Rename folder', '', inF, 'Rename'); if (n) renameFolder(inF, n); });
+  on('fdelete', () => { if (confirm(`Delete the folder “${inF}”? Its notebooks are kept and move back to the main list.`)) deleteFolder(inF); });
+  on('fcolor', e => {
+    const b = e.currentTarget, pal = document.createElement('div'); pal.className = 'hx-menu hx-pal open';
+    pal.innerHTML = FOLD_COLS.map(c => `<button style="--c:${c}" data-c="${c}"></button>`).join(''); b.parentElement.appendChild(pal);
+    pal.querySelectorAll('[data-c]').forEach(x => x.onclick = ev => { ev.stopPropagation(); const cols = LS.get('foldCol', {}); cols[inF] = x.dataset.c; LS.set('foldCol', cols); renderHome(); });
+  });
   on('help', openHelp);
   on('settings', () => openSettings(home.querySelector('[data-a=settings]')));
   on('acct', () => !CS.user ? openAccount() : CS.syncStat?.failed.length && SYNC ? syncAll(true) : openSettings(home.querySelector('[data-a=acct]')));
-  on('pdf', () => pickFile('#filePdf', f => { closeHome(); importPdf(f, false); }));
   on('restore', () => pickFile('#fileBackup', f => { closeHome(); importBackup(f); }));
   on('import', importNotesFolder);
   on('install', async () => { if (installEvt) { const ev = installEvt; installEvt = null; await ev.prompt(); return renderHome(); } showInstallHelp(); });
   on('folder', async () => { if (await chooseFolder()) { await loadHome(); renderHome(); } });
   on('reconnect', async () => { await fsPerm(true); await loadHome(); renderHome(); });
   on('saveall', saveAll);
+  // folders: open, and drop notebooks on them (mouse / pen on a computer)
+  home.querySelectorAll('.hx-folder[data-fold]').forEach(t => {
+    const f = t.dataset.fold;
+    const go = () => { t.style.viewTransitionName = 'hxf'; HS.folder = f; homeNav(() => renderHome()); };
+    t.onclick = go; t.onkeydown = e => { if (e.key === 'Enter') go(); };
+    t.ondragover = e => { if (HS.drag) { e.preventDefault(); t.classList.add('drop'); } };
+    t.ondragleave = () => t.classList.remove('drop');
+    t.ondrop = e => { e.preventDefault(); t.classList.remove('drop'); if (HS.drag) { const id = HS.drag; HS.drag = null; setFolder([id], f); toast('Moved to ' + f, 1200); } };
+  });
+  const ft = home.querySelector('.hx-ficon'); if (ft) ft.style.viewTransitionName = 'hxf';
   home.querySelectorAll('.card').forEach(c => {
     const id = c.dataset.id, m = all.find(x => x.id === id);
+    c.ondragstart = e => { HS.drag = id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); c.classList.add('dragging'); home.classList.add('dragging'); };
+    c.ondragend = () => { HS.drag = null; c.classList.remove('dragging'); home.classList.remove('dragging'); };
     const open = async () => {
       if (m.cloudOnly) return pullNotebook(id);
       if (m.diskOnly || m.newer) return openFromDisk(m.dir, m.dirName);
-      const nb = await DB.get('notebooks', id); closeHome(); if (nb && nb.id !== S.nb?.id) await openNotebook(nb);
+      const nb = await DB.get('notebooks', id); c.classList.add('opening'); await new Promise(r => setTimeout(r, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 160)); closeHome(); if (nb && nb.id !== S.nb?.id) await openNotebook(nb);
     };
     c.onclick = async e => {
-      if (e.target.closest('.acts,input')) return;
+      if (e.target.closest('.acts,input,[data-cm]')) return;
       if (!PHONE || (PHONE_OPEN === 'app') !== !!e.target.closest('[data-inapp]')) return open();
       const win = previewWin();   // phone: the notes open in the system PDF viewer
       const saved = m.cloudOnly || !PV[id] ? null : await DB.get('notebooks', id).catch(() => null), hit = saved ? await pdfCached(id, pdfKeyOf(saved)).catch(() => null) : null;
-      if (hit) return showPdf(hit, win);   // already made: opens at once, without loading the notebook
+      if (hit) return showPdf(hit, win);
       c.classList.add('busy');
       Promise.resolve(open()).then(() => S.nb?.id === id ? openInPreview(win) : win?.close(), () => win?.close());
     };
     c.onkeydown = e => { if (e.key === 'Enter' && e.target === c) open(); };
+    c.querySelector('[data-cm]')?.addEventListener('click', e => { e.stopPropagation(); const mn = c.querySelector('.hx-menu'), was = mn.classList.contains('open'); closeDD(); if (!was) mn.classList.add('open'); });
+    c.querySelector('[data-mv]')?.addEventListener('click', e => { e.stopPropagation(); closeDD(); moveDialog(m); });
     c.querySelector('[data-del]')?.addEventListener('click', async e => {
-      e.stopPropagation();
+      e.stopPropagation(); closeDD();
       if (!confirm(`Delete "${m.name}" permanently?${m.file ? ' Its copy in your notes folder is deleted too.' : ''} This cannot be undone.`)) return;
-      await deleteNotebook(id); await loadHome(); renderHome();
+      c.classList.add('leaving'); await deleteNotebook(id); await loadHome(); renderHome();
     });
     c.querySelector('[data-ren]')?.addEventListener('click', e => {
-      e.stopPropagation();
+      e.stopPropagation(); closeDD();
       const t = c.querySelector('.t'); t.innerHTML = '<input>'; const inp = t.firstChild; inp.value = m.name; inp.focus(); inp.select();
       let done = false;
       const finish = async ok => {
@@ -3637,6 +3752,7 @@ function renderHome(focusSearch) {
         else { const nb = await DB.get('notebooks', id); if (nb) { nb.name = v; nb.updated = Date.now(); await DB.put('notebooks', nb); const mm = HS.metas.find(x => x.id === id); if (mm) { mm.name = v; mm.updated = nb.updated; await DB.put('meta', mm); } } }
         await loadHome(); renderHome();
       };
+      inp.onclick = ev => ev.stopPropagation();
       inp.onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Enter') finish(true); if (ev.key === 'Escape') finish(false); };
       inp.onblur = () => finish(true);
     });
@@ -3731,7 +3847,7 @@ async function writeNotebook(nb, cover) {
   nb.updated = nb.updated || Date.now(); nb.savedAt = nb.updated;
   const d = await FS.dir.getDirectoryHandle(nb.file, { create: true }), fd = await d.getDirectoryHandle('files', { create: true });
   for (const k of blobKeysOf(nb)) { if (await fileExists(fd, k)) continue; const b = await DB.get('blobs', k); if (b) await writeFile(fd, k, b); }
-  const meta = { id: nb.id, name: nb.name, updated: nb.updated, savedAt: nb.savedAt, file: nb.file, pages: nb.pages.length, kind: nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: cover || null };
+  const meta = { id: nb.id, name: nb.name, updated: nb.updated, savedAt: nb.savedAt, file: nb.file, pages: nb.pages.length, kind: nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: cover || null , folder: nb.folder || '' };
   await writeFile(d, 'notebook.json', JSON.stringify({ format: 'inkboard', v: 2, notebook: nb }));
   await writeFile(d, 'meta.json', JSON.stringify(meta));
   await DB.put('notebooks', nb); await DB.put('meta', meta);
@@ -3794,7 +3910,7 @@ async function readDiskNotebook(dir, dirName) {
   try { const fd = await dir.getDirectoryHandle('files'); for await (const [k, h] of fd.entries()) if (h.kind === 'file' && !(await DB.has('blobs', k))) await DB.put('blobs', await h.getFile(), k); } catch {}
   nb.file = dirName || null; nb.savedAt = dirName ? nb.updated : 0;
   await DB.put('notebooks', nb);
-  await DB.put('meta', { id: nb.id, name: nb.name, updated: nb.updated, savedAt: nb.savedAt, file: nb.file, pages: nb.pages.length, kind: nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: null });
+  await DB.put('meta', { id: nb.id, name: nb.name, updated: nb.updated, savedAt: nb.savedAt, file: nb.file, pages: nb.pages.length, kind: nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: null, folder: nb.folder || '' });
   return nb;
 }
 async function openFromDisk(dir, dirName) {
@@ -5101,7 +5217,7 @@ let SYNC = LS.get('sync', true);
 const syncable = nb => !!(CLOUD && CS.user && nb && !nb.shared && (SYNC || nb.cloud?.students?.length || nb.cloud?.link));
 const untouched = nb => !nb.cloud?.students?.length && !nb.cloud?.link && !nb.cloud?.at && nb.pages.length === 1 && !nb.pages[0].items.length && nb.pages[0].kind !== 'pdf';   // empty new boards stay off the cloud until used
 const pageSig = (nb, p, i) => `${p.v || 0}|${pageVisible(nb, p, i)}|${i}|${p.w}|${p.h}|${JSON.stringify(p.bg || '')}|${p.rot || 0}|${p.ocr?.length || 0}`;
-const metaSigOf = nb => JSON.stringify([!!nb.cloud?.link, nb.name, nb.pages.map(p => p.id), nb.cloud?.students || [], nb.cloud?.roles || {}, nb.cloud?.pages || 'all', nb.cloud?.vis || {}, nb.cloud?.upto || 0, nb.cloud?.auto ?? true, Object.keys(nb.sources || {}), nb.recs || []]);
+const metaSigOf = nb => JSON.stringify([!!nb.cloud?.link, nb.name, nb.pages.map(p => p.id), nb.cloud?.students || [], nb.cloud?.roles || {}, nb.cloud?.pages || 'all', nb.cloud?.vis || {}, nb.cloud?.upto || 0, nb.cloud?.auto ?? true, Object.keys(nb.sources || {}), nb.recs || [], nb.folder || '']);
 function cloudSoon(now) {
   if (!syncable(S.nb)) return;
   clearTimeout(CS.t); CS.t = setTimeout(cloudPush, now ? 0 : S.nb.cloud?.students?.length ? 450 : 1500);
@@ -5126,7 +5242,7 @@ async function pushNotebook(nb, quiet) {
   if (sig !== c.metaSig && !c.partial) {
     const m = nb === S.nb ? null : await DB.get('meta', nb.id).catch(() => null);
     c.metaAt = Date.now();
-    await CLOUD.putMeta(nb, c.students || [], c.roles || {}, { dev: DEV, at: c.metaAt, kind: nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: (nb === S.nb ? coverImage() : m?.cover) || null, created: nb.created || Date.now(),
+    await CLOUD.putMeta(nb, c.students || [], c.roles || {}, { dev: DEV, at: c.metaAt, kind: nb.pages.some(p => p.kind === 'pdf') ? 'pdf' : 'board', cover: (nb === S.nb ? coverImage() : m?.cover) || null, created: nb.created || Date.now(), folder: nb.folder || '',
       share: { pages: c.pages || 'all', vis: c.vis || {}, upto: c.upto || 1, auto: c.auto ?? true }, recs: nb.recs || [], linkView: !!c.link });
     const ids = new Set(nb.pages.map(p => p.id)); for (const id of c.order || []) if (!ids.has(id)) await CLOUD.delPage(nb.id, id).catch(() => {});
     c.metaSig = sig; c.order = nb.pages.map(p => p.id); sent = true;
@@ -5173,7 +5289,7 @@ async function syncAll(manual) {
         let dirty = false, kept = false;
         if (cm && cm.tdev !== DEV && (cm.touched || cm.at || 0) > (nb.cloud?.pulledAt || 0)) { const r = await mergeRemote(nb, cm, await pagesOnce(nb.id)); dirty = r.changed; kept = r.kept; nb.cloud.pulledAt = nb.cloud.partial ? 0 : cm.touched || cm.at; }
         if (!untouched(nb) && (kept || !cm || !nb.cloud?.at || (nb.updated || 0) > nb.cloud.at)) { await pushNotebook(nb, true); dirty = true; }
-        if (dirty) { await DB.put('notebooks', nb); await DB.put('meta', { ...lm, name: nb.name, updated: nb.updated, pages: nb.pages.length }); }
+        if (dirty) { await DB.put('notebooks', nb); await DB.put('meta', { ...lm, name: nb.name, updated: nb.updated, pages: nb.pages.length, folder: nb.folder || '' }); }
         st.done++;
       } catch (e) { failed(lm.name || 'Untitled', e); }
     }
@@ -5201,6 +5317,7 @@ const remotePage = r => { const { i: _i, vis: _v, dev: _d, d: _dd, n: _n, la: _l
 async function mergeRemote(nb, m, list) {
   const byId = new Map(list.map(r => [r.id, r])), c = nb.cloud ||= { students: [] };
   let changed = false, reorder = false; const keep = new Set();
+  if (m.folder !== undefined && m.dev !== DEV && (m.folder || '') !== (nb.folder || '')) { nb.folder = m.folder || ''; changed = true; }   // moved into a folder on another device
   for (const p of nb.pages) {
     const r = byId.get(p.id); if (!r || r.dev === DEV || (r.mt || 0) <= (p.mt || 0)) continue;
     const rid = new Set(r.items.map(it => it.id)), mine = p.la?.length ? p.items.filter(it => p.la.includes(it.id) && !rid.has(it.id)) : [];   // written here and not uploaded yet
@@ -5278,11 +5395,11 @@ async function pullNotebook(id, open = true) {
     for (const k of Object.values(m.sources || {}).map(x => x.blob)) await ensureBlob(k);
     const pages = (m.order || list.map(r => r.id)).filter(pid => byId.has(pid)).map(pid => remotePage(byId.get(pid)));
     for (const p of pages) { if (p.bg?.image) await ensureBlob(p.bg.image); for (const it of p.items) if (it.t === 'img') await ensureBlob(it.key); }
-    const nb = { id, name: m.name, created: m.created || Date.now(), updated: m.at || Date.now(), sources: m.sources || {}, recs: m.recs || [], pages: pages.length ? pages : [blankPage()], lastPage: 0,
+    const nb = { id, name: m.name, folder: m.folder || '', created: m.created || Date.now(), updated: m.at || Date.now(), sources: m.sources || {}, recs: m.recs || [], pages: pages.length ? pages : [blankPage()], lastPage: 0,
       cloud: { students: m.students || [], roles: m.roles || {}, ...(m.share || {}), metaAt: m.at || 0 } };
     nb.cloud.metaSig = metaSigOf(nb); nb.cloud.order = nb.pages.map(p => p.id); nb.cloud.pv = {}; nb.pages.forEach((p, i) => { nb.cloud.pv[p.id] = pageSig(nb, p, i); }); nb.cloud.at = nb.updated; nb.cloud.pulledAt = m.touched || m.at || 0;
     if ((m.order || []).some(pid => !byId.has(pid))) { nb.cloud.partial = true; nb.cloud.pulledAt = 0; if (open) toast(`Only ${pages.length} of ${m.order.length} pages have reached the cloud so far. The rest come in when your other device finishes uploading.`, 6000); }
-    if (!open) { await DB.put('notebooks', nb); await DB.put('meta', { id, name: nb.name, updated: nb.updated, savedAt: 0, file: null, pages: nb.pages.length, kind: m.kind || 'board', cover: m.cover || null }); return true; }
+    if (!open) { await DB.put('notebooks', nb); await DB.put('meta', { id, name: nb.name, updated: nb.updated, savedAt: 0, file: null, pages: nb.pages.length, kind: m.kind || 'board', cover: m.cover || null, folder: nb.folder }); return true; }
     closeHome(); await openNotebook(nb); await saveNow();
     return true;
   } catch (e) { console.error(e); if (open) toast('Could not download: ' + e.message, 3500); throw e; }
