@@ -1950,7 +1950,7 @@ function selectPage(i) {
   const th = document.querySelector(`.thumb[data-i="${i}"]`); if (th) { th.classList.add('cur'); th.scrollIntoView({ block: 'nearest' }); }
   // prefetch neighbours
   [i + 1, i - 1, i + 2].forEach((j, n) => { const p = S.nb.pages[j]; if (p?.kind === 'pdf') setTimeout(() => ensurePdf(p, S.view.scale * DPR()), 200 + n * 350); });
-  saveSoon();
+  LS.set('lp:' + S.nb.id, i);   // remember the page cheaply (saving the whole notebook on every page turn made flipping stutter)
 }
 function updatePageUI() {
   $('#pageInput').value = S.pageIdx + 1; $('#pageCount').textContent = '/ ' + S.nb.pages.length;
@@ -2134,6 +2134,7 @@ async function renderThumb(i, into) {
   const ctx = cv.getContext('2d'); ctx.setTransform(s, 0, 0, s, 0, 0);
   if (p.kind === 'pdf') {
     let t = thumbPdf.get(pdfKey(p));
+    if (!t) t = pdfCache.get(pdfKey(p))?.canvas || (await pageFromStore(p, 0))?.canvas;   // already drawn: just shrink it
     if (!t) { try { t = await renderPdfToCanvas(p, Math.min(s * (el.dataset.retry ? 0.8 : 1.5), 1)); } catch (err) { console.warn('thumbnail', i + 1, err); if (!el.dataset.retry) { el.dataset.retry = 1; setTimeout(() => into ? renderThumb(i, into) : queueThumb(i), 4000); } return; } thumbPdf.set(pdfKey(p), t); if (thumbPdf.size > (fastMode() ? 60 : 400)) thumbPdf.delete(thumbPdf.keys().next().value); }
     ctx.drawImage(t, 0, 0, p.w, p.h);
   } else drawBoardBg(ctx, p, 1 / s);
@@ -3335,7 +3336,7 @@ async function openNotebook(nb) {
   pdfCache.clear(); thumbPdf.clear(); pdfDocs.clear();
   $('#nbName').value = nb.name; document.title = nb.name + ' — Inkboard';
   if (!nb.shared) LS.set('last', nb.id); updateSaveUI(); cloudOnOpen(nb);
-  buildThumbs(); gotoPage(nb.lastPage || 0);
+  buildThumbs(); gotoPage(LS.get('lp:' + nb.id, nb.lastPage || 0));
   if (PHONE) setTimeout(() => { if (S.nb === nb) makePdf(true).catch(() => {}); }, 1500);   // have the PDF ready before it's asked for
 }
 const modal = $('#modal'), card = modal.querySelector('.modal-card');
