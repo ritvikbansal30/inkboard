@@ -1327,3 +1327,69 @@ body.phone .hx-tools .seg{display:none}
 .hx-hero.root>h1,.hx-hero.root>p{grid-column:1}
 .hx-hero.root>.hx-cont{grid-column:2;grid-row:1/3;align-self:end}
 @media (max-width:700px){.hx-hero.root{grid-template-columns:1fr}.hx-hero.root>.hx-cont{grid-column:1;grid-row:auto;margin-top:12px}}
+
+/* ================= Inside a notebook, v139: same look as the new home ================= */
+html body{background:#f4f2fa}
+html body:not(.app-android) #app{background:radial-gradient(900px 520px at 0% -10%,rgba(207,196,255,.55),transparent 60%),radial-gradient(800px 520px at 105% 0%,rgba(255,217,199,.45),transparent 60%),radial-gradient(900px 600px at 60% 120%,rgba(198,239,227,.5),transparent 60%),#f4f2fa}
+html body.app-android{--desk:#f1eff8;background:#f1eff8!important}
+/* top bar: three floating white pills */
+html body #topbar{height:60px!important;background:transparent!important;border:0!important;box-shadow:none!important;padding:0 14px!important;gap:10px}
+html body #topbar>div{gap:4px;padding:4px;border-radius:16px;background:rgba(255,255,255,.88)!important;box-shadow:0 1px 2px rgba(40,30,90,.05),0 6px 20px rgba(40,30,90,.07),inset 0 0 0 1px rgba(60,50,110,.06)!important;min-width:0}
+html body #topbar .tb-right{overflow-x:auto;scrollbar-width:none}
+html body #topbar .ibtn,html body #topbar .tbtn{height:36px;border-radius:12px!important;color:#3f3a5a!important;border:0!important;background:transparent!important;transition:background .15s,transform .12s}
+html body #topbar .ibtn{width:36px}
+html body #topbar .ibtn:hover,html body #topbar .tbtn:hover{background:#f1eefc!important;color:#26213d!important}
+html body #topbar .ibtn:active,html body #topbar .tbtn:active{transform:scale(.94);background:#e9e4fb!important}
+html body #topbar .ibtn.on{background:#ece8fd!important;color:#6b5dd3!important}
+html body #btnLibrary{background:var(--grad)!important;color:#fff!important;box-shadow:0 6px 16px rgba(122,111,220,.35)}
+html body #btnLibrary:hover{filter:brightness(1.06);color:#fff!important}
+html body #nbName{font-weight:700;font-size:15px;letter-spacing:-.01em;color:#26213d;background:transparent;border:0;border-radius:10px;padding:6px 8px;min-width:60px;max-width:240px}
+html body #nbName:hover{background:#f6f4fc}html body #nbName:focus{background:#fff;box-shadow:0 0 0 3px rgba(139,124,246,.2)}
+html body #saveState{font-size:11.5px;color:#8a84a6;padding:3px 9px;border-radius:999px;background:#f4f2fb;white-space:nowrap;margin-right:4px}
+html body #topbar .pager{background:#f4f2fb!important;border:0!important;border-radius:11px!important;height:34px}
+html body #topbar .tsep{width:1px;height:20px;background:rgba(60,50,110,.1);margin:0 3px;opacity:1}
+html body #btnSave{background:#f4f2fb!important}
+html body #btnSave.dirty{background:var(--grad)!important;color:#fff!important}
+html body #btnStudyHub.alert{background:#fde8ec!important;color:#d6455d!important}
+/* pages panel: a floating card */
+html body:not(.app-android) #sidebar{margin:4px 0 12px 12px;border-radius:20px!important;background:rgba(255,255,255,.9)!important;border:0!important;box-shadow:0 1px 2px rgba(40,30,90,.05),0 10px 30px rgba(40,30,90,.08),inset 0 0 0 1px rgba(60,50,110,.06)!important}
+html body:not(.app-android) #sidebar.hidden{margin-left:-210px}
+html body.app-android #sidebar{background:rgba(255,255,255,.98)!important;border-radius:0 20px 20px 0!important;box-shadow:0 18px 50px rgba(40,30,90,.16)!important;border:0!important}
+html body #thumbHead{gap:2px;padding:8px!important;border-bottom:1px solid rgba(60,50,110,.06)}
+html body #thumbHead button{border-radius:9px;padding:5px 8px;font-size:12px;color:#6b6585}
+html body #thumbHead button.on{background:#26213d!important;color:#fff!important}
+/* zoom pill */
+html body #zoomCtl{background:rgba(255,255,255,.92)!important;border:0!important;border-radius:14px!important;box-shadow:0 6px 20px rgba(40,30,90,.08),inset 0 0 0 1px rgba(60,50,110,.06)!important}
+/* the tool dock: white, rounder, softer, with a clear active tool */
+html body #dock{background:rgba(255,255,255,.95)!important;border:0!important;border-radius:26px!important;box-shadow:0 2px 4px rgba(40,30,90,.05),0 18px 50px rgba(40,30,90,.14),inset 0 0 0 1px rgba(60,50,110,.06)!important}
+html body #dock .tool{border-radius:12px;transition:background .15s,transform .15s cubic-bezier(.3,1.5,.5,1)}
+html body #dock .tool:hover{background:#f3f0fd}
+html body #dock .tool.on{background:#ece8fd!important;color:#5a4cc8!important;box-shadow:inset 0 0 0 1px rgba(139,124,246,.25)}
+html body #dock .tool:active{transform:scale(.9)}
+html body #dock .sep{background:rgba(60,50,110,.09)!important}
+html body:not(.app-android) #topbar>div,html body:not(.app-android) #dock{backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3)}
+/* gentle entrance when a notebook opens */
+@keyframes ibIn{from{opacity:0;transform:translateY(-8px)}}
+@keyframes ibUp{from{opacity:0;transform:translate(-50%,14px)}}
+body.nb-in #topbar>div{animation:ibIn .45s cubic-bezier(.2,.9,.25,1) both}
+body.nb-in #topbar>div:nth-child(2){animation-delay:50ms}body.nb-in #topbar>div:nth-child(3){animation-delay:100ms}
+@media (prefers-reduced-motion:reduce){body.nb-in #topbar>div{animation:none}}
+/* phones and narrow windows: let the middle pill shrink */
+@media (max-width:900px){html body #topbar .tb-center{display:none}}
+html body #topbar #btnLibrary{width:auto!important;padding:0 12px 0 9px;gap:6px;display:flex;align-items:center;font-weight:600;font-size:13px}
+html body #topbar .tb-left{flex:0 1 auto}
+html body #nbName{field-sizing:content;width:auto}
+html body.app-android #topbar>div,html body.app-android #topbar .tb-center{background:#fff!important;box-shadow:0 1px 2px rgba(40,30,90,.05),0 6px 20px rgba(40,30,90,.07),inset 0 0 0 1px rgba(60,50,110,.06)!important;border-radius:16px!important}
+html body.app-android #topbar #btnLibrary{background:var(--grad)!important;color:#fff!important}
+html body.app-android #topbar .pager{background:#f4f2fb!important}
+html body #topbar .tb-right{flex:0 1 auto;margin-left:auto}
+html:has(body.app-android){--desk:#f1eff8}
+body.phone .hx-top{flex-wrap:wrap;row-gap:10px;padding:10px 14px}
+body.phone .hx-search{order:9;flex-basis:100%;width:auto!important}
+body.phone .hx-top .grow{display:block!important}
+body.phone .hx-pill{padding:0 11px}
+body.phone .hx-folder{height:118px}
+body.phone .hx-ffront{height:78px;padding:10px 12px}
+body.phone .hx-papers span{height:70px;top:calc(18px + var(--j) * 5px)}
+body.phone .hx-hello{font-size:30px}
+body.phone .hx-hero{padding:16px 0 12px}

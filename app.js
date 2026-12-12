@@ -2206,6 +2206,8 @@ async function pdfCached(id, key) {
   const file = new File([f], e.name, { type: 'application/pdf' }); h = { key, file, url: URL.createObjectURL(file) }; pdfMade.set(id, h); return h;
 }
 const pdfKeyOf = nb => `${nb.pages.length}|${nb.name}|${nb.pages.reduce((a, p) => a + (p.v || 0) + p.items.length * 7 + (p.mt || 0) % 1e7, 0)}`;   // changes only when the notes do
+// The iPhone PDF viewer re-reads the file when you zoom: freeing it right away made zooming fail with an error. Keep it 20 minutes.
+const lateRevoke = u => setTimeout(() => URL.revokeObjectURL(u), 20 * 60e3);
 // build (or reuse) the PDF of the open notebook
 function makePdf(quiet) {
   const nb = S.nb; if (!nb) return Promise.resolve(null); const key = pdfKeyOf(nb), bk = nb.id + '|' + key;
@@ -2213,11 +2215,11 @@ function makePdf(quiet) {
   const job = (async () => {
     let hit = await pdfCached(nb.id, key); if (hit) return hit;
     if (S.nb !== nb) return null;
-    const file = await exportPdf(false, null, (b, n) => new File([b], n.replace(' (annotated)', ''), { type: 'application/pdf' })).catch(() => null);
+    const file = await exportPdf(false, null, (b, n) => new File([b], n.replace(' (annotated)', ''), { type: 'application/pdf' }), { lite: PHONE }).catch(() => null);   // phone: lighter pictures, so the iPhone viewer can zoom without running out of memory
     if (!file) return null;
-    const old = pdfMade.get(nb.id); if (old) URL.revokeObjectURL(old.url);
+    const old = pdfMade.get(nb.id); if (old) lateRevoke(old.url);
     hit = { key, file, url: URL.createObjectURL(file) }; pdfMade.delete(nb.id); pdfMade.set(nb.id, hit);
-    if (pdfMade.size > 3) { const [id, o] = pdfMade.entries().next().value; URL.revokeObjectURL(o.url); pdfMade.delete(id); }
+    if (pdfMade.size > 3) { const [id, o] = pdfMade.entries().next().value; lateRevoke(o.url); pdfMade.delete(id); }
     if (file.size < 40e6) DB.put('blobs', file, 'pdfview:' + nb.id).then(() => {
       PV[nb.id] = { key, name: file.name, at: Date.now() };
       for (const x of Object.keys(PV).sort((p, q) => PV[q].at - PV[p].at).slice(6)) { delete PV[x]; DB.del('blobs', 'pdfview:' + x).catch(() => {}); }
@@ -3450,7 +3452,7 @@ const home = $('#home');
 const HS = { q: '', sort: 'recent', f: 'all', metas: [], disk: [], perm: 'none' };
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (!home.hidden) renderHome(); });
-function closeHome() { home.hidden = true; }
+function closeHome() { home.hidden = true; document.body.classList.remove('nb-in'); void document.body.offsetWidth; document.body.classList.add('nb-in'); }
 function showInstallHelp() {
   if (IOS) {
     card.innerHTML = `<h2>Add Inkboard to your Home Screen</h2>
@@ -3474,6 +3476,7 @@ async function openHome() {
   closePopover(); closeModal();
   if (S.nb) await saveNow();
   home.hidden = false; HS.anim = true; await loadHome(); renderHome();
+  autoArrange().catch(e => console.warn('arrange', e));
   setTimeout(async () => { if (!home.hidden && await saveAllQuiet()) { await loadHome(); renderHome(); } }, 1500);
   if (CLOUD?.user && SYNC && Date.now() - (CS.syncStat?.at || 0) > 60000) syncAll();
 }
@@ -3522,6 +3525,27 @@ function folderList(all) {
   const own = LS.get('folders', []), seen = new Set(own), out = [...own];
   for (const m of all) if (m.folder && !seen.has(m.folder)) { seen.add(m.folder); out.push(m.folder); }
   return out;
+}
+// Sort notebooks that are in no folder into B.Tech, B.Sc Physics, Tutoring or Notes by their name.
+// Each notebook is looked at once, so moving one out by hand is never undone.
+const AUTO_F = [
+  ['B.Tech', /\b(b\.?\s?tech|btech|mait|ggsipu|ipu|cic[- ]?\d|cie[- ]?\d|es[- ]?\d{3}|compiler|daa|algorithm|dbms|database|operating system|\bos\b|computer network|\bcn\b|automata|\btoc\b|software eng|machine learning|deep learning|\bml\b|\bai\b|artificial|data structure|\bdsa\b|java|python|c\+\+|web tech|microprocessor|digital logic|discrete|cloud computing|cyber|sem(ester)?\s?\d|unit\s?(i|ii|iii|iv|\d)\b|exam deck|minor project|viva|lab\\b)/i],
+  ['B.Sc Physics', /\b(b\.?\s?sc|bsc|bscm|ignou|tee|term[- ]end|bph[a-z]*\d*|bpcl|bmtc|bche|bpl|bbyc|assignment)/i],
+  ['Tutoring', /\b(jee|neet|dpp|olympiad|ipho|inpho|nsep|kvpy|class\s?1[12]|xi|xii|jm\b|jee main|advanced|crash course|batch|lecture|lec\s?\d|innovation|unacademy|invisible mechanics|kinematics|rotation|electrostatics|gauss|capacit|current electricity|magnet|emi\b|optics|waves|sho\b|thermo|kinetic theory|gravitation|fluids|modern physics|units and dim|vectors|newton|work energy|momentum|circular motion|ray optics|wave optics|semiconductor|nlm|com\b|sheet|worksheet|test series|mock)/i],
+];
+async function autoArrange() {
+  const seen = new Set(LS.get('autoSeen', [])), all = homeEntries(), moves = {};
+  for (const m of all) {
+    if (seen.has(m.id) || m.cloudOnly || m.diskOnly || String(m.id).startsWith('shared-')) continue;
+    seen.add(m.id); if (m.folder) continue;
+    const n = m.name || '', hit = AUTO_F.find(([, re]) => re.test(n));
+    const f = hit ? hit[0] : /untitled/i.test(n) ? '' : 'Notes';
+    if (f) (moves[f] ||= []).push(m.id);
+  }
+  LS.set('autoSeen', [...seen].slice(-3000));
+  const n = Object.values(moves).reduce((a, x) => a + x.length, 0); if (!n) return;
+  for (const [f, ids] of Object.entries(moves)) await setFolder(ids, f);
+  toast(`Arranged ${n} notebook${n === 1 ? '' : 's'} into ${Object.keys(moves).join(', ')}. Move any with its ⋯ menu.`, 4000);
 }
 async function setFolder(ids, name) {
   name = (name || '').trim();
