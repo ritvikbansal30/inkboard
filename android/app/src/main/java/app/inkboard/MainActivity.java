@@ -63,7 +63,6 @@ public class MainActivity extends Activity {
         setContentView(root);
         immersive();
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);   // no stretch / glow when a finger reaches the page edge
-        web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         if (Build.VERSION.SDK_INT >= 26) web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         WebSettings s = web.getSettings();
         s.setTextZoom(100);   // ignore the system font-size setting: the app sizes its own text
@@ -159,16 +158,14 @@ public class MainActivity extends Activity {
         coverSpin.setVisibility(View.GONE); coverRetry.setVisibility(View.VISIBLE);
     }
 
-    /** Pen and touch go straight to the page as the screen reports them (up to 240+ times a second), instead of being
-     *  bunched once per frame. Fewer missing points on fast strokes and less lag between the pen tip and the ink. */
+    /** plain WebView (kept as its own class for future pen tweaks). Unbuffered input was tried and removed: on the
+     *  OnePlus Pad it flooded the page with points and made strokes stall. */
     static class InkWebView extends WebView {
         InkWebView(Context c) { super(c); }
         @Override public boolean dispatchTouchEvent(MotionEvent e) {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(e);
             return super.dispatchTouchEvent(e);
         }
         @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {   // pen hover (palm rejection, cursor dot)
-            if (e.getActionMasked() == MotionEvent.ACTION_HOVER_ENTER) requestUnbufferedDispatch(e);
             return super.dispatchGenericMotionEvent(e);
         }
     }
