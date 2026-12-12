@@ -2359,15 +2359,22 @@ dock.addEventListener('pointerdown', e => {
   e.preventDefault(); e.stopPropagation(); dock.setPointerCapture(e.pointerId);
   const now = performance.now(); if (now - (dock._gt || 0) < 350) { dock._gt = 0; return resetDock(); } dock._gt = now;
   dockMagReset(); dock.classList.add('moving');
-  const mv = ev => {   // keep the grip under the finger, whichever way the toolbar is standing
-    const edge = ev.clientX < 90 ? 'l' : ev.clientX > innerWidth - 90 ? 'r' : '', vert = !!edge;
-    dock.classList.toggle('vert', vert);
-    const dr = dock.getBoundingClientRect(), gr = dock.querySelector('.dock-grip').getBoundingClientRect();
-    const gx = gr.left + gr.width / 2 - dr.left, gy = gr.top + gr.height / 2 - dr.top;
-    const left = ev.clientX - gx, top = ev.clientY - gy;
-    LS.set('dockPos', { fx: (left + dr.width / 2) / innerWidth, fy: (top + dr.height / 2) / innerHeight, vert, edge }); placeDock();
+  // Smooth drag: measure once (and again only when it turns upright/flat), move by left/top once per frame, save on release.
+  const z = LS.get('dockZoom', 1); let vert = dock.classList.contains('vert'), edge = '', W, H, gx, gy, px = e.clientX, py = e.clientY, raf = 0;
+  const measure = () => { const dr = dock.getBoundingClientRect(), gr = dock.querySelector('.dock-grip').getBoundingClientRect(); W = dr.width; H = dr.height; gx = gr.left + gr.width / 2 - dr.left; gy = gr.top + gr.height / 2 - dr.top; };
+  dock.classList.add('placed'); Object.assign(dock.style, { transform: 'none', right: 'auto', bottom: 'auto' }); measure();
+  const place = () => {
+    raf = 0; const ed = px < 90 ? 'l' : px > innerWidth - 90 ? 'r' : '', v = !!ed; edge = ed;
+    if (v !== vert) { vert = v; dock.classList.toggle('vert', v); dock.style.maxWidth = v ? 'none' : `calc((100vw - 16px) / ${z})`; dock.style.maxHeight = v ? `calc((100vh - 70px) / ${z})` : ''; measure(); }
+    dock.style.left = clamp(px - gx, 6, innerWidth - W - 6) / z + 'px'; dock.style.top = clamp(py - gy, 56, innerHeight - H - 6) / z + 'px';
   };
-  const up = () => { dock.removeEventListener('pointermove', mv); dock.removeEventListener('pointerup', up); dock.removeEventListener('pointercancel', up); dock.classList.remove('moving'); };
+  const mv = ev => { px = ev.clientX; py = ev.clientY; if (!raf) raf = requestAnimationFrame(place); };
+  const up = () => {
+    dock.removeEventListener('pointermove', mv); dock.removeEventListener('pointerup', up); dock.removeEventListener('pointercancel', up);
+    if (raf) { cancelAnimationFrame(raf); place(); } dock.classList.remove('moving');
+    const L = clamp(px - gx, 6, innerWidth - W - 6), T = clamp(py - gy, 56, innerHeight - H - 6);
+    LS.set('dockPos', { fx: (L + W / 2) / innerWidth, fy: (T + H / 2) / innerHeight, vert, edge }); placeDock();
+  };
   dock.addEventListener('pointermove', mv); dock.addEventListener('pointerup', up); dock.addEventListener('pointercancel', up);
 }, true);
 function dockMagItems() { return [...dock.querySelectorAll(':scope > button, .sizes > .size')]; }
@@ -3225,11 +3232,11 @@ const blobToDataURL = b => new Promise(r => { const f = new FileReader(); f.onlo
    Each notebook maps to ONE Study Hub note through its permanent notebook id, so renaming never makes a duplicate.
    Sends the annotated PDF when the notebook changed AND it has been 2 hours since the last send (checked every 10 min while open),
    when the tab is hidden after 15+ minutes, or when you press "Sync now". */
-let shBusy = false; const SH_2H = 2 * 3600e3, SH_15M = 15 * 60e3;
-async function shSync(why) {
-  const nb = S.nb; if (!nb || nb.shared || !nb.shub || !nb.shub.on || shBusy || !SH.isOwner(CLOUD?.user)) return;
+let shBusy = false; const SH_GAP = 20 * 60e3, SH_HIDE = 2 * 60e3;
+// why: 'manual' (button), 'leave' (switching notebook), 'open' / 'token' (catch up), 'hidden', 'timer'
+async function shSync(why, nb = S.nb) { if (!nb || nb.shared || !nb.shub || !nb.shub.on || shBusy || !SH.isOwner(CLOUD?.user)) return;
   const key = pdfKeyOf(nb), manual = why === 'manual';
-  if (!manual) { if (key === nb.shub.key) return; const gap = why === 'hidden' ? SH_15M : SH_2H; if (Date.now() - (nb.shub.at || 0) < gap) return; }
+  if (!manual) { if (key === nb.shub.key) return; const gap = why === 'timer' ? SH_GAP : why === 'hidden' ? SH_HIDE : 0; if (Date.now() - (nb.shub.at || 0) < gap) return; }
   // The PDF itself goes to Ritvik's own Google Drive (no Study Hub storage used, no size limit); Study Hub keeps only the note entry.
   // Google gives a Drive key for about an hour; outside that hour a background sync waits and the Study Hub button lights up: one tap renews it.
   // With the always-on helper (a Google Apps Script in Ritvik's account) a fresh Drive key is fetched every time: no hourly expiry, no taps.
@@ -3240,12 +3247,12 @@ async function shSync(why) {
     if (H) tok = await helperTok(H);
     else if (!tok) tok = await driveTok();   // straight from the tap, so Google's window is allowed
     if (!(await SH.session())) { if (manual) toast('Sign in to Study Hub first', 4000); return; }
-    if (manual) toast('Building PDF for Study Hub…', 60000);
+    if (manual) toast('Building PDF for Study Hub…', 60000); else if (why === 'leave') toast('Sending the last changes to Study Hub…', 15000);
     const hit = await makePdf(true); if (!hit || S.nb !== nb) return;
     if (manual) toast('Uploading to Google Drive…', 120000);
     const gd = await shDriveUpload(nb, hit.file, tok, H ? 'h' : '');
     await SH.push(nb, hit.file, nb.shub.subject, nb.shub.share, nb.shub.link, gd);
-    nb.shub.key = key; nb.shub.at = Date.now(); shPending(false); saveSoon(); if (manual) toast('Sent to Study Hub', 3000);
+    nb.shub.key = key; nb.shub.at = Date.now(); shPending(false); saveSoon(); if (manual || why === 'leave') toast('Sent to Study Hub', 2000);
   } catch (e) {
     console.warn('Study Hub sync', e); if (/401|invalid credentials/i.test(e?.message || '')) driveTokForget();
     const m = /popup|cancelled|closed/i.test(String(e?.code || e?.message)) ? 'Google sign-in was closed' : /has not been used|is disabled|accessNotConfigured/i.test(e?.message || '') ? 'Google Drive is not switched on for Inkboard yet (see setup)' : e?.message || String(e);
@@ -3285,7 +3292,7 @@ async function helperTok(H) {
   const j = await r.json().catch(() => ({})); if (!j.tok) throw new Error('Google helper: ' + (j.error || 'no answer (check its address and key)'));
   HT.tok = j.tok; HT.exp = Date.now() + 40 * 60e3; return HT.tok;
 }
-setInterval(() => shSync('timer'), 10 * 60e3);
+setInterval(() => shSync('timer'), 5 * 60e3);
 document.addEventListener('visibilitychange', () => { if (document.hidden) shSync('hidden'); });
 $('#btnStudyHub').onclick = () => openShModal();
 async function openShModal() {
@@ -3361,7 +3368,7 @@ async function importBackup(file) {
 
 /* ================= library ================= */
 async function openNotebook(nb) {
-  if (S.nb && S.nb.id !== nb.id) { if (S.editingText) finishText(); await saveNow(); }
+  if (S.nb && S.nb.id !== nb.id) { if (S.editingText) finishText(); await saveNow(); await Promise.race([shSync('leave'), new Promise(r => setTimeout(r, 15000))]).catch(() => {}); await saveNow(); }
   S.nb = nb; S.undo = []; S.redo = []; S.sel.clear();
   nb.sources ||= {};
   pdfCache.clear(); thumbPdf.clear(); pdfDocs.clear();
@@ -3369,6 +3376,7 @@ async function openNotebook(nb) {
   if (!nb.shared) LS.set('last', nb.id); updateSaveUI(); cloudOnOpen(nb);
   buildThumbs(); gotoPage(LS.get('lp:' + nb.id, nb.lastPage || 0));
   if (PHONE) setTimeout(() => { if (S.nb === nb) makePdf(true).catch(() => {}); }, 1500);   // have the PDF ready before it's asked for
+  setTimeout(() => { if (S.nb === nb) shSync('open'); }, 4000);   // changes that never reached Study Hub last time go now
 }
 const modal = $('#modal'), card = modal.querySelector('.modal-card');
 function closeModal() { modal.hidden = true; }
@@ -4804,7 +4812,7 @@ async function driveTok(fresh) {
     DRV.wait = new Promise((res, rej) => { DRV.res = res; setTimeout(() => rej(new Error('Google Drive access was not finished in the browser')), 5 * 60e3); }).finally(() => { DRV.wait = null; DRV.res = null; });
     startAppLogin('drive'); return DRV.wait;
   }
-  DRV.wait = CLOUD.driveToken().then(t => { DRV.tok = t; DRV.exp = Date.now() + 50 * 60e3; LS.set('drvTok', { tok: t, exp: DRV.exp }); return t; }).finally(() => { DRV.wait = null; });
+  DRV.wait = CLOUD.driveToken().then(t => { DRV.tok = t; DRV.exp = Date.now() + 50 * 60e3; LS.set('drvTok', { tok: t, exp: DRV.exp }); setTimeout(() => shSync('token'), 1500); return t; }).finally(() => { DRV.wait = null; });
   return DRV.wait;
 }
 async function gapi(path, opt = {}, tok) {
@@ -5038,7 +5046,7 @@ function startAppLogin(what) {
 window.__appLogin = async tok => {
   if (!tok) return;
   if (tok.startsWith('d:')) {   // a Google Drive key for Study Hub / recordings
-    DRV.tok = tok.slice(2); DRV.exp = Date.now() + 50 * 60e3; LS.set('drvTok', { tok: DRV.tok, exp: DRV.exp }); DRV.res?.(DRV.tok); shPending?.(false); toast('Google Drive connected', 1500); return;
+    DRV.tok = tok.slice(2); DRV.exp = Date.now() + 50 * 60e3; LS.set('drvTok', { tok: DRV.tok, exp: DRV.exp }); DRV.res?.(DRV.tok); shPending?.(false); toast('Google Drive connected', 1500); if (!DRV.res) setTimeout(() => shSync('token'), 1500); return;
   } const go = async () => { try { await CLOUD.signInIdToken(tok); closeModal?.(); toast('Signed in', 1500); } catch (e) { toast('Sign-in failed: ' + e.message, 6000); } };
   if (CLOUD) go(); else { const t = setInterval(() => { if (CLOUD) { clearInterval(t); go(); } }, 300); }
 };
