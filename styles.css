@@ -1393,3 +1393,49 @@ body.phone .hx-ffront{height:78px;padding:10px 12px}
 body.phone .hx-papers span{height:70px;top:calc(18px + var(--j) * 5px)}
 body.phone .hx-hello{font-size:30px}
 body.phone .hx-hero{padding:16px 0 12px}
+
+/* ================= v140: "Ink & Paper" colour scheme for the annotating screen ================= */
+:root{--text:#1f1d2b;--muted:#6c6880;--accent:#5b5bd6;--accent2:#4646c0;--grad:linear-gradient(135deg,#5352d0 0%,#7468ee 60%,#9a8cf5 100%);--panel:rgba(255,255,255,.97);--panel2:#f2f2f6;--line:rgba(20,20,45,.08)}
+html body{background:#eef0f4;color:var(--text)}
+html body:not(.app-android) #app{background:#eef0f4}
+html body:not(.app-android) #stage{background-color:#eef0f4;background-image:radial-gradient(rgba(40,40,80,.13) 1px,transparent 1.3px);background-size:22px 22px}
+html:has(body.app-android){--desk:#eceef3}
+html body.app-android{background:#eceef3!important}
+/* bars and panels: solid white, neutral greys, indigo for what's active */
+html body #topbar>div,html body.app-android #topbar>div{background:#fff!important;box-shadow:0 1px 2px rgba(20,20,45,.06),0 4px 16px rgba(20,20,45,.06),inset 0 0 0 1px rgba(20,20,45,.06)!important;backdrop-filter:none!important}
+html body #topbar .ibtn,html body #topbar .tbtn{color:#3a3850!important}
+html body #topbar .ibtn:hover,html body #topbar .tbtn:hover{background:#f2f2f7!important;color:#1f1d2b!important}
+html body #topbar .ibtn.on{background:#ebebfb!important;color:var(--accent2)!important}
+html body #topbar .pager,html body #saveState,html body #btnSave{background:#f2f2f7!important}
+html body #saveState{color:#6c6880}
+html body:not(.app-android) #sidebar,html body.app-android #sidebar{background:#fff!important;box-shadow:0 1px 2px rgba(20,20,45,.06),0 8px 26px rgba(20,20,45,.08),inset 0 0 0 1px rgba(20,20,45,.06)!important}
+html body #thumbHead button.on{background:#1f1d2b!important}
+html body #dock,html body.app-android #dock{background:#fff!important;backdrop-filter:none!important;box-shadow:0 2px 4px rgba(20,20,45,.05),0 14px 40px rgba(20,20,45,.13),inset 0 0 0 1px rgba(20,20,45,.06)!important}
+html body #dock .tool:hover{background:#f2f2f7}
+html body #dock .tool.on{background:#ebebfb!important;color:var(--accent2)!important;box-shadow:inset 0 0 0 1px rgba(91,91,214,.28)}
+html body #zoomCtl{background:#fff!important;box-shadow:0 4px 16px rgba(20,20,45,.08),inset 0 0 0 1px rgba(20,20,45,.06)!important}
+/* page thumbnails: paper cards with a number chip */
+html body #thumbs{padding:10px 12px}
+html body .thumb{margin-bottom:16px;transition:transform .2s}
+html body .thumb:hover{transform:translateY(-2px)}
+html body .thumb canvas{border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(20,20,45,.08),0 4px 12px rgba(20,20,45,.08);outline:2.5px solid transparent;outline-offset:3px}
+html body .thumb:hover canvas{outline-color:rgba(91,91,214,.25)}
+html body .thumb.cur canvas{outline-color:var(--accent)}
+html body .thumb .num{left:6px;bottom:6px;background:rgba(255,255,255,.95);color:#3a3850;font-weight:600;box-shadow:0 1px 3px rgba(20,20,45,.15);border-radius:6px}
+html body .thumb.cur .num{background:var(--accent);color:#fff}
+/* menus and pen settings: clean white sheets */
+html body #popover{background:#fff!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border:0!important;border-radius:18px!important;box-shadow:0 2px 6px rgba(20,20,45,.06),0 22px 60px rgba(20,20,45,.18),inset 0 0 0 1px rgba(20,20,45,.06)!important;animation:hxPop .18s cubic-bezier(.2,1.3,.4,1)}
+html body #popover .seg,html body #popover [class*=seg]{background:#f2f2f7}
+html body #popover input[type=range]::-webkit-slider-thumb{background:#fff;box-shadow:0 0 0 2px var(--accent),0 2px 6px rgba(20,20,45,.2)}
+html body .modal-card,html body #modal>div{border-radius:20px}
+html body #selBar{background:#fff!important;border-radius:14px!important;box-shadow:0 10px 30px rgba(20,20,45,.15),inset 0 0 0 1px rgba(20,20,45,.06)!important}
+/* home follows the same calmer tones */
+#home:not([hidden]){background:#f3f3f7}
+.hx-chips button.on{background:#1f1d2b}
+.hx-menu button:hover,.hx-mv button:hover{background:#f2f2f7}
+.hx-menu button svg{color:var(--accent)}
+html body #stage{border:0!important;border-radius:0!important;margin:0!important;box-shadow:none!important;outline:0!important}
+html body:not(.app-android) #sidebar{margin:6px 6px 12px 12px}
+html body #thumbHead button{padding:5px 7px;font-size:11.5px}
+html body .thumb .num{font-size:10.5px;padding:1px 7px}
+html body.app-android #topbar{background:#eceef3!important;border:0!important}
