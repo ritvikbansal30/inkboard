@@ -670,7 +670,7 @@ function panView() {
   const now = performance.now();
   // long scroll: refresh only the page layer (cheap: pages are cached pictures, and pages coming into view show with their
   // writing); the costly writing layer of the current page is redrawn once, when the movement stops
-  if (now - panLast > 300) { panLast = now; growInf(); invalidate('bg'); }
+  growInf(); invalidate('bg');   // the page layer is only cached pictures: redraw it every frame so pages coming into view never show empty
   clearTimeout(panT); panT = setTimeout(() => { panLast = performance.now(); viewChanged(); }, 110);
 }
 function pageBg(p) { return p.bg || S.defaultBg; }
