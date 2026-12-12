@@ -20,7 +20,11 @@ jobs:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > app/release.jks; echo "KEYSTORE_PASS=$KEYSTORE_PASS" >> $GITHUB_ENV
+          if [ -n "$KEYSTORE_B64" ]; then
+            # tolerate spaces / line breaks picked up while pasting the secrets
+            printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n\t' | base64 -d > app/release.jks
+            P=$(printf '%s' "$KEYSTORE_PASS" | tr -d ' \r\n\t'); echo "::add-mask::$P"; echo "KEYSTORE_PASS=$P" >> $GITHUB_ENV
+            keytool -list -keystore app/release.jks -storepass "$P" >/dev/null 2>&1 && echo "Permanent signing key OK" || echo "::error::The KEYSTORE_PASS secret does not open the KEYSTORE_B64 key: paste both again"
           else
             echo "::warning::No KEYSTORE_B64 secret: using a temporary key (you'll need to uninstall before installing the next build)"
             keytool -genkeypair -keystore app/release.jks -alias inkboard -keyalg RSA -keysize 2048 -validity 10000 -storepass temp-pass -keypass temp-pass -dname "CN=Inkboard"
