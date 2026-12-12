@@ -223,7 +223,7 @@ const S = {
   recent: LS.get('recent', []),
   defaultBg: LS.get('defaultBg', { color: '#ffffff', pattern: 'none', gap: 40, image: null }),
   pageSize: LS.get('pageSize', 'wide'),
-  tablet: Object.assign({ curve: 'normal', min: 0.12, btn2: 'eraser', btn1: 'pan', snap: true, sizeRing: false, fingerDraw: false, scribble: true, steady: 1 }, LS.get('tablet', {})),
+  tablet: Object.assign({ curve: 'normal', min: 0.12, btn2: 'eraser', btn1: 'pan', snap: true, sizeRing: false, fingerDraw: false, scribble: true, steady: window.InkboardNative ? 0 : 1 }, LS.get('tablet', {})),
   laserCfg: Object.assign({ mode: 'trail', color: '#ff2d2d', size: 1, fade: 3 }, LS.get('laser', {})),
   penBar: LS.get('penBar', 'pens'),
   dockLocked: LS.get('dockLocked', true), qsOpen: LS.get('qsOpen', true), tlOpen: LS.get('tlOpen', false), tlLast: LS.get('tlLast', 'text'), qsLast: LS.get('qsLast', 'line'),
@@ -254,6 +254,8 @@ function svgFromOutline(pts) {
   d.push('Z'); return d.join(' ');
 }
 const STEADY_L = ['Off', 'Light', 'Medium', 'Strong'];
+const STEADY_DEF = window.InkboardNative ? 0 : 1;   // the Android app already gets every pen point unbuffered: no smoothing unless you ask
+if (window.InkboardNative && !LS.get('steadyMig1')) { S.tablet.steady = 0; LS.set('steadyMig1', 1); LS.set('tablet', S.tablet); }   // once: the app's old default smoothing distorted fast letters
 // steady hand = a "one euro" filter: it works by time, not by how many points the pen sends, so it behaves the same on a
 // 240 Hz tablet pen as on a mouse. Slow movement (where shake shows) is smoothed; fast strokes pass through untouched.
 const STEADY_CUT = [0, 6, 3, 1.6];   // Hz: lower = steadier
@@ -1173,7 +1175,7 @@ const onStageMove = e => {
       for (const ev of evs.length ? evs : [e]) {
         const q = evPt(ev); let [qx, qy] = drag.snap ? guideSnap(q.x, q.y, drag.item.size) : [q.x, q.y];
         // board / finger input is jittery and coarse: smooth it a little so lines come out clean instead of choppy
-        const L = drag.item.pts[drag.item.pts.length - 1], lvl = S.tablet.steady ?? 1;
+        const L = drag.item.pts[drag.item.pts.length - 1], lvl = S.tablet.steady ?? STEADY_DEF;
         if (L && Math.abs(q.x - (drag.lq?.[0] ?? NaN)) < 1e-3 && Math.abs(q.y - drag.lq[1]) < 1e-3) continue;   // the same point reported twice
         drag.lq = [q.x, q.y];
         if (L && drag.touch) { qx = L[0] + (qx - L[0]) * 0.6; qy = L[1] + (qy - L[1]) * 0.6; }
@@ -2558,7 +2560,7 @@ function openPenPopover(anchor) {
     ${styles}
     ${slider('size', 'Thickness', isHl ? 6 : 0.5, isHl ? 90 : 40, 0.5, p.size, p.size)}
     ${slider('opacity', 'Opacity', 0.1, 1, 0.05, p.opacity, Math.round(p.opacity * 100) + '%')}
-    ${isHl ? '' : `<div class="pp-slider" data-wrap="steady"><div class="pp-sl-top"><span>Steady hand <small style="opacity:.6">(this device)</small></span><b data-v="steady">${STEADY_L[S.tablet.steady ?? 1]}</b></div><input type="range" data-k="steady" min="0" max="3" step="1" value="${S.tablet.steady ?? 1}"></div>`}
+    ${isHl ? '' : `<div class="pp-slider" data-wrap="steady"><div class="pp-sl-top"><span>Steady hand <small style="opacity:.6">(this device)</small></span><b data-v="steady">${STEADY_L[S.tablet.steady ?? STEADY_DEF]}</b></div><input type="range" data-k="steady" min="0" max="3" step="1" value="${S.tablet.steady ?? STEADY_DEF}"></div>`}
     ${isHl ? sw('straight', 'Straight lines', 'Keeps highlights level', p.straight) : sw('pressure', 'Pen pressure', 'Lines get thicker as you press', p.pressure)}
     <div class="pp-sec">Colour</div>
     ${paletteHTML(p.color)}
