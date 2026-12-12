@@ -5006,7 +5006,7 @@ function checkForUpdate(manual) {
 let CLOUD = null;
 const CS = { user: null, t: 0, busy: false, metaSig: '', blobsUp: new Set(), unsubs: [], threads: [], seenT: null, tUnsub: null, tFor: null,
   mineSaved: new Map(), order: [], role: null, writeClass: false, sUnsub: null, sFor: null, panel: false, panelAll: false, showResolved: false, focus: null };
-if (location.search.includes('mockcloud')) { window.__CS = CS; window.__S = S; }   // test hook
+if (location.search.includes('mockcloud')) { window.__CS = CS; window.__S = S; window.__T = { pdfCache, RQ, pdfKey, gotoPage, maxScale, DPR }; }   // test hook
 const $pins = document.createElement('div'); $pins.id = 'pins'; $('#stage').appendChild($pins);
 const $cpanel = document.createElement('aside'); $cpanel.id = 'cpanel'; $cpanel.hidden = true; $('#main').appendChild($cpanel);
 const $chip = document.createElement('div'); $chip.id = 'classChip'; $chip.hidden = true; $('#stage').appendChild($chip);
