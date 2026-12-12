@@ -571,6 +571,27 @@ function pageToStore(p, cv, scale) {
   if (!window.caches) return;
   setTimeout(() => cv.width && cv.toBlob(b => { if (b) caches.open(PGC).then(c => c.put(pgcUrl(p), new Response(b, { headers: { 'x-scale': String(scale), 'content-type': b.type } }))).catch(() => {}); }, 'image/webp', 0.92), 400);
 }
+/* One PDF page is drawn at a time, most important first: the page on screen, then the ones next to it, then thumbnails.
+   Before, the current page, its neighbours and every thumbnail were drawn at once and all waited on each other. */
+const RQ = []; let rqBusy = false;
+function queueRender(p, scale, kind = 'page') {
+  return new Promise((res, rej) => { RQ.push({ p, scale, kind, res, rej, t: performance.now() }); pumpRender(); });
+}
+function rqPrio(j) {
+  const d = Math.abs(S.nb?.pages.indexOf(j.p) - S.pageIdx); if (!(d >= 0)) return 1e9;
+  return (j.kind === 'thumb' ? 100 : j.kind === 'quick' ? -0.5 : 0) + d;
+}
+async function pumpRender() {
+  if (rqBusy) return; rqBusy = true;
+  try {
+    while (RQ.length) {
+      RQ.sort((x, y) => rqPrio(x) - rqPrio(y)); const j = RQ.shift();
+      if (j.kind !== 'thumb' && rqPrio(j) > 8) { j.rej(Object.assign(new Error('skipped'), { skip: true })); continue; }   // you've moved on: don't draw it now
+      try { j.res(await renderPdfToCanvas(j.p, j.scale)); } catch (e) { j.rej(e); }
+      await new Promise(r => setTimeout(r, 0));   // let the screen update between pages
+    }
+  } finally { rqBusy = false; }
+}
 function ensurePdf(p, scale) {
   const k = pdfKey(p), c = pdfCache.get(k);
   scale = Math.min(scale, maxScale(p));
@@ -586,9 +607,9 @@ function ensurePdf(p, scale) {
     const stored = !c && await pageFromStore(p, scale);
     if (stored) return keep(stored.canvas, stored.scale);
     const quick = !c && scale > 0.9 ? Math.max(0.5, scale * 0.35) : 0;   // nothing on screen yet: show a soft copy at once, then sharpen
-    if (quick) await renderPdfToCanvas(p, quick).then(cv => { if (!pdfCache.has(k)) { pdfCache.set(k, { canvas: cv, scale: quick }); if (curPage() === p || Math.abs(S.nb.pages.indexOf(p) - S.pageIdx) <= 2) invalidate('bg'); } }).catch(() => {});
-    const canvas = await renderPdfToCanvas(p, scale); keep(canvas, scale); pageToStore(p, canvas, scale);
-  })().catch(err => { pdfFailed('page ' + (p.idx + 1), err); if (scale > 0.6) setTimeout(() => ensurePdf(p, scale / 2), 300); }).finally(() => pdfPending.delete(k));
+    if (quick) await queueRender(p, quick, 'quick').then(cv => { if (!pdfCache.has(k)) { pdfCache.set(k, { canvas: cv, scale: quick }); if (curPage() === p || Math.abs(S.nb.pages.indexOf(p) - S.pageIdx) <= 2) invalidate('bg'); } }).catch(() => {});
+    const canvas = await queueRender(p, scale); keep(canvas, scale); pageToStore(p, canvas, scale);
+  })().catch(err => { if (err?.skip) return; pdfFailed('page ' + (p.idx + 1), err); if (scale > 0.6) setTimeout(() => ensurePdf(p, scale / 2), 300); }).finally(() => pdfPending.delete(k));
 }
 const ensurePdfDebounced = debounce((p, s) => ensurePdf(p, s), 160);
 
@@ -1949,7 +1970,7 @@ function selectPage(i) {
   const cur = document.querySelector('.thumb.cur'); cur?.classList.remove('cur');
   const th = document.querySelector(`.thumb[data-i="${i}"]`); if (th) { th.classList.add('cur'); th.scrollIntoView({ block: 'nearest' }); }
   // prefetch neighbours
-  [i + 1, i - 1, i + 2].forEach((j, n) => { const p = S.nb.pages[j]; if (p?.kind === 'pdf') setTimeout(() => ensurePdf(p, S.view.scale * DPR()), 200 + n * 350); });
+  [i + 1, i - 1, i + 2].forEach((j, n) => { const p = S.nb.pages[j]; if (p?.kind === 'pdf') setTimeout(() => ensurePdf(p, S.view.scale * DPR()), 60 + n * 60); });
   LS.set('lp:' + S.nb.id, i);   // remember the page cheaply (saving the whole notebook on every page turn made flipping stutter)
 }
 function updatePageUI() {
@@ -2135,7 +2156,7 @@ async function renderThumb(i, into) {
   if (p.kind === 'pdf') {
     let t = thumbPdf.get(pdfKey(p));
     if (!t) t = pdfCache.get(pdfKey(p))?.canvas || (await pageFromStore(p, 0))?.canvas;   // already drawn: just shrink it
-    if (!t) { try { t = await renderPdfToCanvas(p, Math.min(s * (el.dataset.retry ? 0.8 : 1.5), 1)); } catch (err) { console.warn('thumbnail', i + 1, err); if (!el.dataset.retry) { el.dataset.retry = 1; setTimeout(() => into ? renderThumb(i, into) : queueThumb(i), 4000); } return; } thumbPdf.set(pdfKey(p), t); if (thumbPdf.size > (fastMode() ? 60 : 400)) thumbPdf.delete(thumbPdf.keys().next().value); }
+    if (!t) { try { t = await queueRender(p, Math.min(s * (el.dataset.retry ? 0.8 : 1.5), 1), 'thumb'); } catch (err) { console.warn('thumbnail', i + 1, err); if (!el.dataset.retry) { el.dataset.retry = 1; setTimeout(() => into ? renderThumb(i, into) : queueThumb(i), 4000); } return; } thumbPdf.set(pdfKey(p), t); if (thumbPdf.size > (fastMode() ? 60 : 400)) thumbPdf.delete(thumbPdf.keys().next().value); }
     ctx.drawImage(t, 0, 0, p.w, p.h);
   } else drawBoardBg(ctx, p, 1 / s);
   DARK = isDarkPage(p); ctx.save(); ctx.beginPath(); ctx.rect(0, 0, p.w, p.h); ctx.clip();
