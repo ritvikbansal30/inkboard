@@ -1135,3 +1135,8 @@ body.app-android.side-right #sidebar.hidden{margin-left:0!important;margin-right
 #dock.vert .dock-grip i{width:2.5px;height:14px}
 #dock.vert [data-preset]{flex:none}
 #dock.vert .sizes{flex-direction:column}
+/* Android app: the pages panel slides over the page (no re-layout of the page while it moves) */
+body.app-android #sidebar{position:absolute;top:0;bottom:0;left:0;z-index:6;margin:0!important;transition:transform .18s ease;box-shadow:6px 0 24px rgba(40,35,70,.12)!important}
+body.app-android #sidebar.hidden{margin:0!important;transform:translateX(-104%);box-shadow:none!important}
+body.app-android.side-right #sidebar{left:auto;right:0;box-shadow:-6px 0 24px rgba(40,35,70,.12)!important}
+body.app-android.side-right #sidebar.hidden{margin:0!important;transform:translateX(104%)}

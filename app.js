@@ -612,7 +612,9 @@ function resizeCanvases() {
   sizeTip(TIP_CSS);
   invalidate('bg', 'ink', 'live');
 }
-new ResizeObserver(() => { resizeCanvases(); if (S.nb) { if (S.autoFit) fitPage(); updateSelBar(); } }).observe(stage);
+// resize the drawing layers once the size has settled, not on every frame of a panel sliding in / out (that froze tablets)
+{ let rzT = 0, first = true; const rz = () => { resizeCanvases(); if (S.nb) { if (S.autoFit) fitPage(); updateSelBar(); } };
+  new ResizeObserver(() => { if (first) { first = false; return rz(); } clearTimeout(rzT); rzT = setTimeout(rz, 140); }).observe(stage); }
 const setView = ctx => { const d = DPR(), v = S.view; ctx.setTransform(d * v.scale, 0, 0, d * v.scale, d * v.x, d * v.y); };
 const clearCtx = ctx => { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height); };
 
@@ -3595,7 +3597,7 @@ function renderHome(focusSearch) {
 /* ================= top bar wiring ================= */
 $('#btnLibrary').onclick = openHome;
 $('#btnHelp').onclick = openHelp;
-$('#btnSidebar').onclick = () => { $('#sidebar').classList.toggle('hidden'); LS.set('sidebar', !$('#sidebar').classList.contains('hidden')); setTimeout(fitPage, 220); };
+$('#btnSidebar').onclick = () => { $('#sidebar').classList.toggle('hidden'); LS.set('sidebar', !$('#sidebar').classList.contains('hidden')); if (!window.InkboardNative) setTimeout(fitPage, 220); };   // in the app the panel floats over the page: nothing to re-fit
 if (LS.get('sidebar', !window.InkboardNative) === false) $('#sidebar').classList.add('hidden');   // the Android app starts with the pages panel hidden
 $('#prevPage').onclick = () => gotoPage(S.pageIdx - 1);
 $('#nextPage').onclick = () => gotoPage(S.pageIdx + 1);
