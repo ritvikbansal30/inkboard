@@ -2356,6 +2356,7 @@ function placeDock() {
 function resetDock() { LS.set('dockPos', null); dock.classList.remove('vert', 'placed'); Object.assign(dock.style, { left: '', top: '', bottom: '', right: '', transform: '', maxWidth: '', maxHeight: '', zoom: LS.get('dockZoom', 1) }); fitDock(); toast('Toolbar back at the bottom', 1200); }
 function setDockZoom(z) { LS.set('dockZoom', z); dock.style.zoom = z; dockPlaced() ? placeDock() : fitDock(); }
 if (window.InkboardNative) dock.style.zoom = LS.get('dockZoom', 1);
+if (LS.get('newLook', false)) document.body.classList.add('newlook');   // New look (beta): styling only, see styles.css 'New look'
 dock.addEventListener('pointerdown', e => {
   const g = e.target.closest('.dock-grip'); if (!g) return;
   e.preventDefault(); e.stopPropagation(); dock.setPointerCapture(e.pointerId);
@@ -2522,7 +2523,9 @@ function openSettings(anchor) {
   openPopover(anchor, `<h4>Settings <small data-ver style="float:right;font-weight:500;opacity:.55;font-size:11px"></small></h4>
     <div class="menu" style="margin:0 -6px 4px"><button data-side>${icon('sidebar')}Pages panel: ${LS.get('sideRight', false) ? 'right · move to left' : 'left · move to right'}</button><button data-tab>${icon('pen')}Pen & tablet settings…</button>
       <button data-dtap>${icon('eraser')}Pen double tap → eraser: ${DTAP.sig ? 'set · learn again' : 'learn…'}</button>${DTAP.sig ? `<button data-dtapx>${icon('x')}Forget pen double tap</button>` : ''}</div>
+    <div class="lbl">Look</div><div class="seg" data-look><button data-v="0" class="${LS.get('newLook', false) ? '' : 'on'}">Classic</button><button data-v="1" class="${LS.get('newLook', false) ? 'on' : ''}">New look (beta)</button></div>
     ${dz}${acct}${hp}`, el => {
+    el.querySelectorAll('[data-look] button').forEach(b => b.onclick = () => { el.querySelectorAll('[data-look] button').forEach(x => x.classList.toggle('on', x === b)); LS.set('newLook', b.dataset.v === '1'); document.body.classList.toggle('newlook', b.dataset.v === '1'); });
     el.querySelectorAll('[data-dz] button').forEach(b => b.onclick = () => { el.querySelectorAll('[data-dz] button').forEach(x => x.classList.toggle('on', x === b)); setDockZoom(+b.dataset.v); });
     el.querySelector('[data-in]')?.addEventListener('click', () => { closePopover(); openAccount(); });
     el.querySelector('[data-out]')?.addEventListener('click', async () => { closePopover(); await CLOUD.signOut(); toast('Signed out', 1200); });
