@@ -2149,6 +2149,19 @@ function dupPages() {
   out.splice(last + 1, 0, ...copies); S.nb.pages = out; commitPages(before);
   PSEL = new Set(copies.map(c => c.id)); buildThumbs(); gotoPage(last + 1); paintPageSel(); toast(`Duplicated ${copies.length} page${copies.length > 1 ? 's' : ''} (placed after the last one)`, 2000);
 }
+// New look, with a mouse or pen hovering: quick actions on the page under the pointer (one shared bar, moved between thumbnails)
+const thumbHov = document.createElement('div'); thumbHov.className = 'th-hov';
+thumbHov.innerHTML = `<button data-hm title="Bookmark this page (M)">${icon('bookmark')}</button><button data-hp title="Page options">${icon('dots')}</button>`;
+thumbsEl.addEventListener('pointerover', e => {
+  if (e.pointerType === 'touch' || !document.body.classList.contains('newlook')) return;
+  const t = e.target.closest('.thumb'); if (!t || thumbHov.parentElement === t) return;
+  const p = S.nb?.pages[+t.dataset.i]; thumbHov.classList.toggle('on', !!p?.mark); t.appendChild(thumbHov);
+});
+thumbHov.addEventListener('click', e => {
+  e.stopPropagation(); const t = thumbHov.parentElement, i = +t?.dataset.i; if (!t || !S.nb?.pages[i]) return;
+  if (e.target.closest('[data-hm]')) { const p = S.nb.pages[i]; p.mark = !p.mark; markSave(); t.classList.toggle('marked', !!p.mark); thumbHov.classList.toggle('on', !!p.mark); toast(p.mark ? 'Page ' + (i + 1) + ' bookmarked' : 'Bookmark removed', 1200); }
+  else if (e.target.closest('[data-hp]')) { gotoPage(i); openPageMenu(e.target.closest('button')); }
+});
 thumbsEl.addEventListener('contextmenu', e => { const t = e.target.closest('.thumb'); if (!t) return; e.preventDefault(); gotoPage(+t.dataset.i); openPageMenu(t); });
 const thumbQ = []; let thumbBusy = false;
 function queueThumb(i) { if (!thumbQ.includes(i)) thumbQ.push(i); pumpThumbs(); }
@@ -2825,7 +2838,13 @@ function openToolPopover(tool, anchor) {
     });
   }
 }
-function menu(anchor, items, place) {
+function menu(anchor, items, place, tiles) {
+  if (tiles && document.body.classList.contains('newlook')) {   // New look: a sheet of tiles (Insert, Export)
+    const groups = []; let g = []; for (const it of items) { if (it === '-') { if (g.length) groups.push(g); g = []; } else g.push(it); } if (g.length) groups.push(g);
+    let i0 = 0; const idx = new Map(items.map((it, i) => [it, i]));
+    return openPopover(anchor, `<div class="tiles-sheet"><h4>${esc(tiles)}</h4>${groups.map(gr => `<div class="tiles">${gr.map(it => `<button data-i="${idx.get(it)}" class="tile t-${it.tone || 'a'}${it.danger ? ' danger' : ''}"><i>${icon(it.icon || 'plus')}</i><b>${esc(it.label.replace(/…$/, ''))}</b>${it.sub ? `<small>${esc(it.sub)}</small>` : ''}${it.k ? `<span class="k">${it.k}</span>` : ''}</button>`).join('')}</div>`).join('')}</div>`,
+      el => el.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { closePopover(); items[+b.dataset.i].run(); }), place);
+  }
   openPopover(anchor, `<div class="menu">${items.map((it, i) => it === '-' ? '<hr>' : `<button data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon) : ''}${esc(it.label)}${it.k ? `<span class="k">${it.k}</span>` : ''}</button>`).join('')}</div>`,
     el => el.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { closePopover(); items[+b.dataset.i].run(); }), place);
 }
@@ -2850,24 +2869,24 @@ function openPageMenu(anchor) {
 }
 $('#pageMenu').onclick = e => openPageMenu(e.currentTarget);
 $('#btnInsert').onclick = e => menu(e.currentTarget, [
-  { label: 'Blank page after this one…', icon: 'page', k: 'B', run: () => openAddPagePopover($('#addPage')) },
-  { label: 'Table…', icon: 'table', run: () => openTablePicker($('#btnInsert')) },
-  { label: 'Shapes & physics library', icon: 'atom', k: 'K', run: () => toggleLib(true) },
-  { label: 'Image…', icon: 'image', k: 'Cmd V pastes', run: () => pickFile('#fileImg', f => insertImage(f)) },
-  { label: 'PDF pages after this one…', icon: 'file', run: () => pickFile('#filePdf', f => importPdf(f, true)) },
+  { label: 'Blank page after this one…', icon: 'page', k: 'B', sub: 'Plain, lined or grid', tone: 'a', run: () => openAddPagePopover($('#addPage')) },
+  { label: 'Table…', icon: 'table', sub: 'Rows and columns', tone: 'b', run: () => openTablePicker($('#btnInsert')) },
+  { label: 'Shapes & physics library', icon: 'atom', k: 'K', sub: 'Circuits, optics, mechanics', tone: 'c', run: () => toggleLib(true) },
+  { label: 'Image…', icon: 'image', k: '⌘V', sub: 'Photo or screenshot', tone: 'd', run: () => pickFile('#fileImg', f => insertImage(f)) },
+  { label: 'PDF pages after this one…', icon: 'file', sub: 'Add slides into this notebook', tone: 'e', run: () => pickFile('#filePdf', f => importPdf(f, true)) },
   '-',
-  { label: 'Open PDF as new notebook…', icon: 'file', run: () => pickFile('#filePdf', f => importPdf(f, false)) },
-], 'below');
+  { label: 'Open PDF as new notebook…', icon: 'file', sub: 'Starts a separate notebook', tone: 'f', run: () => pickFile('#filePdf', f => importPdf(f, false)) },
+], 'below', 'Insert');
 $('#btnExport').onclick = e => menu(e.currentTarget, [
-  { label: 'Annotated PDF (all pages)', icon: 'file', run: () => exportPdf(false) },
-  { label: 'Annotated PDF (only annotated pages)', icon: 'file', run: () => exportPdf(true) },
-  { label: 'Pages as PDF (choose range)…', icon: 'file', run: exportRange },
-  { label: 'This page as PNG', icon: 'image', run: exportPng },
+  { label: 'Annotated PDF (all pages)', icon: 'file', sub: 'Every page with your ink', tone: 'e', run: () => exportPdf(false) },
+  { label: 'Annotated PDF (only annotated pages)', icon: 'file', sub: 'Just the pages you wrote on', tone: 'a', run: () => exportPdf(true) },
+  { label: 'Pages as PDF (choose range)…', icon: 'file', sub: 'Pick from and to', tone: 'b', run: exportRange },
+  { label: 'This page as PNG', icon: 'image', sub: 'A picture of this page', tone: 'd', run: exportPng },
   '-',
-  ...(S.nb && !S.nb.shared && SH.isOwner(CLOUD?.user) ? [{ label: 'Study Hub sync…', icon: 'upload', run: openShModal }, '-'] : []),
-  { label: 'Backup notebook (.inkboard)', icon: 'save', run: exportBackup },
-  { label: 'Restore from backup…', icon: 'upload', run: () => pickFile('#fileBackup', importBackup) },
-], 'below');
+  ...(S.nb && !S.nb.shared && SH.isOwner(CLOUD?.user) ? [{ label: 'Study Hub sync…', icon: 'upload', sub: 'Send to your Study Hub', tone: 'c', run: openShModal }, '-'] : []),
+  { label: 'Backup notebook (.inkboard)', icon: 'save', sub: 'Everything, to restore later', tone: 'f', run: exportBackup },
+  { label: 'Restore from backup…', icon: 'upload', sub: 'Open a .inkboard file', tone: 'f', run: () => pickFile('#fileBackup', importBackup) },
+], 'below', 'Export');
 $('#btnBg').onclick = e => openBgPopover(e.currentTarget);
 function bgEditorHTML(bg) {
   const preset = BG_COLORS.some(([c]) => c === bg.color);
