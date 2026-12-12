@@ -2226,7 +2226,7 @@ function renderDock() {
   queueMicrotask(updateCursor);   // the dot follows the pen colour
   const t = S.tool, cc = currentColor(), sz = sizeChoices();
   const b = (id, ic, title, extra = '') => `<button class="tool${t === id ? ' on' : ''}" data-tool="${id}" title="${title}">${icon(ic)}${extra}</button>`;
-  dock.innerHTML =
+  dock.innerHTML = (window.InkboardNative ? '<div class="dock-grip" title="Drag to move the toolbar anywhere · double-tap to put it back"><i></i><i></i></div>' : '') +
     b('select', S.selMode === 'snip' ? 'crop' : S.selMode === 'rect' ? 'selrect' : S.selMode === 'tap' ? 'select' : 'lasso', 'Select (V) — click again for lasso / rectangle / tap') + b('textsel', 'textsel', 'Select text in PDFs: copy, highlight, underline (X)') + b('hand', 'hand', 'Pan (hold Space)') + (canCommentUI() ? b('comment', 'doubt', 'Comment / ask a doubt: tap a spot on the page') : '') +
     '<div class="sep"></div>' +
     penButtons(t) +
@@ -2265,6 +2265,7 @@ function renderDock() {
 /* macOS-style magnification: icons near the pointer grow and push their neighbours apart */
 // like the macOS dock: shrink the whole dock to fit the window instead of scrolling (touch screens keep scrolling)
 function fitDock() {
+  if (dockPlaced()) return placeDock();
   dock.style.transform = ''; dock.style.maxWidth = ''; dock.classList.remove('fit');
   if (matchMedia('(pointer: coarse)').matches) {   // tablets / boards: no shrinking, but magnify under a hovering pen when the dock fits
     dock.style.maxWidth = 'none'; const w = dock.offsetWidth, k = Math.min(1, (innerWidth - 60) / w);
@@ -2278,6 +2279,34 @@ function fitDock() {
   dock.classList.add('fit'); if (k < 1) dock.style.transform = `translateX(-50%) scale(${k})`;
 }
 window.addEventListener('resize', () => fitDock());
+/* Android app: drag the toolbar by its grip to anywhere on screen; near the left or right edge it stands upright.
+   The spot is kept per device (fractions of the screen, so rotating the tablet keeps it in the same place). */
+const dockPlaced = () => !!(window.InkboardNative && LS.get('dockPos', null));
+function placeDock() {
+  const pos = LS.get('dockPos', null); if (!pos) return;
+  dock.classList.toggle('vert', !!pos.vert); dock.classList.add('placed'); dock.classList.remove('fit', 'mag');
+  dock.style.transform = 'none'; dock.style.maxWidth = pos.vert ? 'none' : `calc(100vw - 16px)`; dock.style.bottom = 'auto';
+  const w = dock.offsetWidth, h = dock.offsetHeight;
+  dock.style.left = clamp(pos.fx * innerWidth - w / 2, 6, innerWidth - w - 6) + 'px';
+  dock.style.top = clamp(pos.fy * innerHeight - h / 2, 56, innerHeight - h - 6) + 'px';
+}
+function resetDock() { LS.set('dockPos', null); dock.classList.remove('vert', 'placed'); Object.assign(dock.style, { left: '', top: '', bottom: '', transform: '', maxWidth: '' }); fitDock(); toast('Toolbar back at the bottom', 1200); }
+dock.addEventListener('pointerdown', e => {
+  const g = e.target.closest('.dock-grip'); if (!g) return;
+  e.preventDefault(); e.stopPropagation(); dock.setPointerCapture(e.pointerId);
+  const now = performance.now(); if (now - (dock._gt || 0) < 350) { dock._gt = 0; return resetDock(); } dock._gt = now;
+  dockMagReset(); dock.classList.add('moving');
+  const mv = ev => {   // keep the grip under the finger, whichever way the toolbar is standing
+    const vert = ev.clientX < 90 || ev.clientX > innerWidth - 90;
+    dock.classList.toggle('vert', vert);
+    const dr = dock.getBoundingClientRect(), gr = dock.querySelector('.dock-grip').getBoundingClientRect();
+    const gx = gr.left + gr.width / 2 - dr.left, gy = gr.top + gr.height / 2 - dr.top;
+    const left = ev.clientX - gx, top = ev.clientY - gy;
+    LS.set('dockPos', { fx: (left + dr.width / 2) / innerWidth, fy: (top + dr.height / 2) / innerHeight, vert }); placeDock();
+  };
+  const up = () => { dock.removeEventListener('pointermove', mv); dock.removeEventListener('pointerup', up); dock.removeEventListener('pointercancel', up); dock.classList.remove('moving'); };
+  dock.addEventListener('pointermove', mv); dock.addEventListener('pointerup', up); dock.addEventListener('pointercancel', up);
+}, true);
 function dockMagItems() { return [...dock.querySelectorAll(':scope > button, .sizes > .size')]; }
 function dockMagReset() { if (!MAG.els) return; for (const el of MAG.els) { el.style.transform = ''; el.style.marginLeft = el.style.marginRight = ''; } MAG.els = null; MAG.centres = null; dock.classList.remove('mag'); }
 let magRAF = 0, magX = 0;
@@ -2286,6 +2315,7 @@ dock.addEventListener('pointermove', e => {
   magX = e.clientX; if (!magRAF) magRAF = requestAnimationFrame(() => { magRAF = 0; dockMagnify(magX); });
 });
 function dockMagnify(x) {
+  if (dock.classList.contains('vert')) return;
   if (!MAG.centres) {
     dockMagReset(); MAG.els = dockMagItems();
     if (!dock.classList.contains('fit')) { MAG.els = null; return; }     // dock is scrolling (touch / tiny screen): no zoom
@@ -3544,7 +3574,7 @@ function renderHome(focusSearch) {
 $('#btnLibrary').onclick = openHome;
 $('#btnHelp').onclick = openHelp;
 $('#btnSidebar').onclick = () => { $('#sidebar').classList.toggle('hidden'); LS.set('sidebar', !$('#sidebar').classList.contains('hidden')); setTimeout(fitPage, 220); };
-if (LS.get('sidebar', true) === false) $('#sidebar').classList.add('hidden');
+if (LS.get('sidebar', !window.InkboardNative) === false) $('#sidebar').classList.add('hidden');   // the Android app starts with the pages panel hidden
 $('#prevPage').onclick = () => gotoPage(S.pageIdx - 1);
 $('#nextPage').onclick = () => gotoPage(S.pageIdx + 1);
 $('#addPage').onclick = e => openAddPagePopover(e.currentTarget);

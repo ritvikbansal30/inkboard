@@ -1124,3 +1124,14 @@ body.app-android .card:active{transform:scale(.98)}
 body.app-android .folderbar,body.app-android .hm-nav[data-a="install"],body.app-android .hm-nav[data-a="import"]{display:none!important}
 body.app-android #sidebar.hidden{margin-left:-202px!important}
 body.app-android.side-right #sidebar.hidden{margin-left:0!important;margin-right:-202px!important}
+/* Android app: movable toolbar */
+#dock .dock-grip{display:flex;flex-direction:column;gap:3px;align-items:center;justify-content:center;width:18px;align-self:stretch;cursor:grab;touch-action:none;flex:none;margin-right:2px}
+#dock .dock-grip i{display:block;width:14px;height:2.5px;border-radius:2px;background:#c9c5dc}
+#dock.moving{opacity:.92;box-shadow:0 14px 40px rgba(40,35,70,.25)!important;transition:none}
+#dock.placed{transition:none}
+#dock.vert{flex-direction:column;padding:10px 4px!important;max-height:calc(100vh - 80px);overflow-y:auto;overflow-x:hidden}
+#dock.vert .sep{width:26px!important;height:1px!important;margin:4px 0!important}
+#dock.vert .dock-grip{flex-direction:row;width:auto;height:18px;margin:0 0 2px}
+#dock.vert .dock-grip i{width:2.5px;height:14px}
+#dock.vert [data-preset]{flex:none}
+#dock.vert .sizes{flex-direction:column}
