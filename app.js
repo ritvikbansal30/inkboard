@@ -666,13 +666,15 @@ function panView() {
   // quick to redraw (computer, light page): just redraw every frame, always sharp. Slow (tablet, busy page / big PDF): slide
   if (!S.nb || !RV.bg || !RV.ink || CROP || S.editingText || drag?.mode === 'ink' || (drawMs < 12 && !window.InkboardNative && !TOUCH_SCREEN())) return viewChanged();
   followScroll();   // the page in the middle of the screen becomes the current one while you scroll, so it (and its neighbours) load first
+  if (!SCROLLING) { SCROLLING = true; for (const k of ['obj', 'hl', 'ink']) C[k].style.visibility = 'hidden'; }
   slideLayers(); placePins(); updateSelBar(); $('#zoomPct').textContent = Math.round(S.view.scale * 100) + '%';
   const now = performance.now();
   // long scroll: refresh only the page layer (cheap: pages are cached pictures, and pages coming into view show with their
   // writing); the costly writing layer of the current page is redrawn once, when the movement stops
   growInf(); invalidate('bg');   // the page layer is only cached pictures: redraw it every frame so pages coming into view never show empty
-  clearTimeout(panT); panT = setTimeout(() => { panLast = performance.now(); viewChanged(); }, 110);
+  clearTimeout(panT); panT = setTimeout(() => { panLast = performance.now(); SCROLLING = false; viewChanged(); requestAnimationFrame(() => { for (const k of ['obj', 'hl', 'ink']) C[k].style.visibility = ''; }); }, 110);
 }
+let SCROLLING = false;
 function pageBg(p) { return p.bg || S.defaultBg; }
 function isDarkPage(p) { return p.kind !== 'pdf' && lum(pageBg(p).color) < 0.45; }
 function drawBoardBg(ctx, p, unit) {
@@ -718,6 +720,11 @@ function drawBg() {
   const ctx = X.bg, p = curPage();
   clearCtx(ctx); ctx.fillStyle = DESK.c || (DESK.c = getComputedStyle(document.documentElement).getPropertyValue('--desk') || '#1d2026'); ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   setView(ctx);
+  if (SCROLLING) {   // one layer, all pages as pictures: everything moves together, nothing appears late
+    drawNeighbour(ctx, { j: S.pageIdx, p, f: 1, ox: 0, oy: 0 });
+    for (const n of visibleNeighbours()) drawNeighbour(ctx, n);
+    return;
+  }
   ctx.save(); pageShadow(ctx, p);
   ctx.fillStyle = p.kind === 'pdf' ? '#fff' : pageBg(p).color; ctx.fillRect(0, 0, p.w, p.h); ctx.restore();
   if (p.kind === 'pdf') {
