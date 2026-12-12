@@ -20,6 +20,12 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.view.Display;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import java.io.File;
 import java.io.FileOutputStream;
 
@@ -33,9 +39,21 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        web = new WebView(this);
+        // ---- speed: keep the screen awake, run at the screen's fastest refresh rate (144 Hz on the OnePlus Pad 2), hide the bars
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        fastestRefreshRate();
+        web = new InkWebView(this);
         setContentView(web);
+        immersive();
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);   // no stretch / glow when a finger reaches the page edge
+        web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        if (Build.VERSION.SDK_INT >= 26) web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         WebSettings s = web.getSettings();
+        s.setTextZoom(100);   // ignore the system font-size setting: the app sizes its own text
+        s.setSupportZoom(false); s.setBuiltInZoomControls(false); s.setDisplayZoomControls(false);   // the app does its own pinch-zoom
+        s.setLoadWithOverviewMode(false);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        if (Build.VERSION.SDK_INT >= 33) s.setAlgorithmicDarkeningAllowed(false);   // never let Android recolour the pages
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
@@ -80,6 +98,38 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(penReceiver, f, RECEIVER_EXPORTED); else registerReceiver(penReceiver, f);
     }
 
+    /** Pen and touch go straight to the page as the screen reports them (up to 240+ times a second), instead of being
+     *  bunched once per frame. Fewer missing points on fast strokes and less lag between the pen tip and the ink. */
+    static class InkWebView extends WebView {
+        InkWebView(Context c) { super(c); }
+        @Override public boolean dispatchTouchEvent(MotionEvent e) {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(e);
+            return super.dispatchTouchEvent(e);
+        }
+        @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {   // pen hover (palm rejection, cursor dot)
+            if (e.getActionMasked() == MotionEvent.ACTION_HOVER_ENTER) requestUnbufferedDispatch(e);
+            return super.dispatchGenericMotionEvent(e);
+        }
+    }
+    void fastestRefreshRate() {
+        try {
+            Display d = getWindowManager().getDefaultDisplay(); Display.Mode cur = d.getMode(), best = cur;
+            for (Display.Mode m : d.getSupportedModes())
+                if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight() && m.getRefreshRate() > best.getRefreshRate()) best = m;
+            WindowManager.LayoutParams lp = getWindow().getAttributes(); lp.preferredDisplayModeId = best.getModeId(); getWindow().setAttributes(lp);
+        } catch (Exception ignored) {}
+    }
+    /** full screen: status bar and navigation bar hidden; swipe from an edge to show them for a moment */
+    void immersive() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) { c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars()); c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); }
+        } else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+    @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) immersive(); }
+    @Override protected void onResume() { super.onResume(); web.onResume(); web.resumeTimers(); }
+    @Override protected void onPause() { web.onPause(); super.onPause(); }
+
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (req == 7 && fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data)); fileCb = null; }
     }
@@ -97,7 +147,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public boolean hasVibrator() { Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE); return v != null && v.hasVibrator(); }
         /** Pen motor: works only after Oppo approval (to be wired to their SDK with the auth code). */
         @JavascriptInterface public boolean penVibrate(int type) { return false; }
-        @JavascriptInterface public String version() { return "android-1"; }
+        @JavascriptInterface public String version() { return "android-2"; }
         @JavascriptInterface public boolean saveFile(String name, String mime, String base64) {
             try {
                 byte[] data = Base64.decode(base64, Base64.DEFAULT);

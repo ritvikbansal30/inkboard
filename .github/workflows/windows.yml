@@ -1,0 +1,35 @@
+name: Windows app
+on:
+  push:
+    paths: ['windows/**', '.github/workflows/windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: Build Inkboard.exe
+        working-directory: windows
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+        run: |
+          npm install --no-audit --no-fund
+          npm run dist
+      - uses: actions/upload-artifact@v4
+        with: { name: Inkboard-windows, path: 'windows/dist/*.exe' }
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-latest
+          name: Inkboard for Windows
+          prerelease: true
+          files: |
+            windows/dist/Inkboard-Setup.exe
+            windows/dist/Inkboard-Portable.exe
+          body: |
+            Inkboard-Setup.exe installs Inkboard with a Start menu and desktop shortcut (recommended).
+            Inkboard-Portable.exe runs without installing (handy on a school smart board).
+            Windows may say "Windows protected your PC" the first time: click More info, then Run anyway.
+            The app always loads the latest Inkboard, so you only reinstall when this page says the app itself changed.

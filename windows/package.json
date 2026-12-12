@@ -1,0 +1,19 @@
+{
+  "name": "inkboard",
+  "productName": "Inkboard",
+  "version": "1.0.0",
+  "description": "Inkboard whiteboard and PDF annotator",
+  "author": "Ritvik Bansal",
+  "main": "main.js",
+  "scripts": { "dist": "electron-builder --win --x64 --publish never" },
+  "devDependencies": { "electron": "^33.2.0", "electron-builder": "^25.1.8" },
+  "build": {
+    "appId": "app.inkboard",
+    "productName": "Inkboard",
+    "artifactName": "Inkboard-${arch}.${ext}",
+    "files": ["main.js", "icon.png"],
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] }], "icon": "icon.png" },
+    "nsis": { "oneClick": true, "perMachine": false, "artifactName": "Inkboard-Setup.${ext}", "createDesktopShortcut": true, "shortcutName": "Inkboard" },
+    "portable": { "artifactName": "Inkboard-Portable.${ext}" }
+  }
+}
