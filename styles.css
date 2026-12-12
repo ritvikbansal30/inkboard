@@ -1339,47 +1339,48 @@ body.phone .hx-papers span{height:70px;top:calc(18px + var(--j) * 5px)}
 body.phone .hx-hello{font-size:30px}
 body.phone .hx-hero{padding:16px 0 12px}
 
-/* ================= New look (beta), Settings → Look: a dark "studio" frame around the pages, like the board in a recorded class.
-   Speed rules: solid colours only (no blur, no patterned desk), nothing animated or shadowed on page thumbnails,
-   no transitions on anything that moves while you scroll or write, the page counter keeps its size. ================= */
-body.newlook{--accent:#8b85ff;--accent2:#a6a1ff;--grad:linear-gradient(135deg,#6c66f0,#8b85ff);--desk:#1b1b22}
-html:has(body.newlook){--desk:#1b1b22}
-body.newlook,body.newlook #app{background:#15151b!important}
-body.newlook #topbar{background:#15151b!important;border-bottom:1px solid #26262f!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
-body.newlook #topbar .ibtn,body.newlook #topbar .tbtn{color:#c9c8d6!important;background:transparent!important;border-color:transparent!important}
-body.newlook #topbar .ibtn:hover,body.newlook #topbar .tbtn:hover{background:#26262f!important;color:#fff!important}
-body.newlook #topbar .ibtn.on{background:#2e2c4a!important;color:#b3aeff!important}
-body.newlook #btnLibrary{background:#6c66f0!important;color:#fff!important}
-body.newlook #nbName{color:#f2f2f7!important;font-weight:700;background:transparent!important}
-body.newlook #saveState{color:#8d8ca0!important}
-body.newlook #topbar .tb-center{background:#20202a!important;border:1px solid #2c2c37!important;box-shadow:none!important;backdrop-filter:none!important}
-body.newlook #topbar .pager{background:#15151b!important;border-color:#2c2c37!important;color:#c9c8d6}
-body.newlook #topbar .pager input,body.newlook #pageCount{color:#f2f2f7!important;background:transparent!important}
-body.newlook #topbar .tsep{background:#2c2c37!important}
-body.newlook #topbar .tbtn.save{background:#20202a!important}
-body.newlook #topbar .tbtn.save.dirty{background:#6c66f0!important;color:#fff!important}
-body.newlook #sidebar{background:#15151b!important;border:0!important;border-right:1px solid #26262f!important;border-radius:0!important;margin:0!important;box-shadow:none!important;backdrop-filter:none!important}
-body.newlook #thumbHead{background:#15151b!important;border-color:#26262f!important}
-body.newlook #thumbHead button{color:#8d8ca0!important}
-body.newlook #thumbHead button.on,body.newlook #thumbHead button:hover{color:#fff!important}
-body.newlook .thumb canvas{box-shadow:none!important;outline-color:transparent}
-body.newlook .thumb:hover canvas{outline-color:#3a3a48}
-body.newlook .thumb.cur canvas{outline-color:#8b85ff!important}
-body.newlook .thumb .num{background:#26262f;color:#c9c8d6}
-body.newlook .thumb.cur .num{background:#6c66f0;color:#fff}
-body.newlook #stage{background:#1b1b22!important;border:0!important;border-radius:0!important;margin:0!important;box-shadow:none!important}
-body.newlook #main{background:#1b1b22}
-body.newlook #dock{background:#20202a!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border:1px solid #2e2e3a!important;box-shadow:0 10px 30px rgba(0,0,0,.45)!important}
-body.newlook #dock .tool,body.newlook #dock .qs-tog{color:#c9c8d6!important}
-body.newlook #dock .tool:hover{background:#2c2c37!important}
-body.newlook #dock .tool.on{background:#34315a!important;color:#c3bfff!important}
-body.newlook #dock .sep{background:#34343f!important}
-body.newlook #dock .dock-grip i{background:#4a4a58}
-body.newlook #zoomCtl{background:#20202a!important;border:1px solid #2e2e3a!important;color:#c9c8d6;backdrop-filter:none!important}
-body.newlook #zoomCtl button{color:#c9c8d6!important}
-body.newlook #popover{background:#fff!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border:0!important;box-shadow:0 18px 50px rgba(0,0,0,.45)!important}
-body.newlook #selBar{background:#20202a!important;color:#e8e8f0;backdrop-filter:none!important}
-body.newlook #selBar button{color:#e8e8f0}
-body.newlook #topbar #btnLibrary{background:#6c66f0!important;color:#fff!important}
-body.newlook{--desk:#2a2a34}html:has(body.newlook){--desk:#2a2a34}
-body.newlook #stage,body.newlook #main{background:#2a2a34!important}
+/* ================= New look (beta), Settings → Look. Classic stays the base (same bars, same illustrated pens);
+   this polishes the pages panel and the menus, in the spirit of Goodnotes / StarNote / Drawboard.
+   Speed rules: solid colours only (no blur anywhere, the sticky panel header included), nothing animated on page thumbnails,
+   no transitions on anything that moves while you scroll or write. ================= */
+body.newlook{--accent:#5b5bd6;--accent2:#4a4ac4}
+#thumbHead .tf-ic{display:none}
+#thumbHead .tf-seg{display:contents}
+/* pages panel: a clean white sheet */
+body.newlook #sidebar{background:#fff!important;border:1px solid rgba(20,20,45,.07)!important;box-shadow:0 1px 3px rgba(20,20,45,.05)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+body.newlook #thumbHead{background:#fff!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border-bottom:1px solid rgba(20,20,45,.06)!important;padding:10px!important;gap:6px!important;align-items:center}
+body.newlook #thumbHead .tf-seg{display:flex;flex:1;min-width:0;padding:3px;gap:2px;border-radius:10px;background:#f1f1f6}
+body.newlook #thumbHead .tf-seg button{flex:0 0 auto;display:flex;align-items:center;justify-content:center;gap:5px;height:28px;padding:0 8px!important;border-radius:8px!important;color:#7a7790!important;font-size:12px!important;font-weight:500}
+body.newlook #thumbHead .tf-seg button::after{display:none!important}
+body.newlook #thumbHead .tf-seg button .tf-l{display:none}
+body.newlook #thumbHead .tf-seg button.on{flex:1;background:#fff!important;color:#1f1d2b!important;box-shadow:0 1px 2px rgba(20,20,45,.12)}
+body.newlook #thumbHead .tf-seg button.on .tf-l{display:inline}
+body.newlook #thumbHead .tf-ic{display:block;width:15px;height:15px}
+body.newlook #thumbHead>#btnPgSel,body.newlook #thumbHead>#btnSideSwap{flex:none;width:30px;height:30px;padding:0!important;border-radius:8px!important;color:#6c6880!important;display:grid;place-items:center}
+body.newlook #thumbHead>#btnPgSel:hover,body.newlook #thumbHead>#btnSideSwap:hover{background:#f1f1f6!important}
+body.newlook #thumbs{padding:14px 16px 30px}
+body.newlook .thumb{margin-bottom:30px}
+body.newlook .thumb canvas{border-radius:6px;box-shadow:0 0 0 1px rgba(20,20,45,.08),0 2px 6px rgba(20,20,45,.07);outline:2.5px solid transparent;outline-offset:3px}
+body.newlook .thumb:hover canvas{outline-color:rgba(91,91,214,.25)}
+body.newlook .thumb.cur canvas{outline-color:#5b5bd6}
+body.newlook .thumb .num{left:50%;bottom:-22px;transform:translateX(-50%);background:none;color:#8a87a0;font-size:11px;font-weight:500;padding:1px 8px;border-radius:999px}
+body.newlook .thumb.cur .num{background:#5b5bd6;color:#fff}
+/* menus and popups: crisp white sheets */
+body.newlook #popover{background:#fff!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border:1px solid rgba(20,20,45,.08)!important;border-radius:14px!important;box-shadow:0 12px 32px rgba(20,20,45,.14),0 2px 6px rgba(20,20,45,.06)!important}
+body.newlook #popover h4{color:#8a87a0;letter-spacing:.06em}
+body.newlook .menu button{min-height:36px;padding:8px 12px;border-radius:9px;color:#1f1d2b;font-size:13.5px}
+body.newlook .menu button:hover{background:#f3f3f8}
+body.newlook .menu button>svg,body.newlook .menu button>.i{color:#5b5bd6}
+body.newlook .menu button.danger,body.newlook .menu button.danger>svg{color:#d6455d}
+body.newlook .menu button .k{font-size:11px;color:#6c6880;background:#f1f1f6;border-radius:6px;padding:2px 7px;margin-left:auto}
+body.newlook .menu hr{border-top-color:rgba(20,20,45,.07);margin:6px 8px}
+body.newlook #popover .seg{background:#f1f1f6}
+body.newlook #popover input[type=range]::-webkit-slider-thumb{background:#fff;box-shadow:0 0 0 2px #5b5bd6,0 1px 4px rgba(20,20,45,.2)}
+body.newlook #modal{background:rgba(20,20,45,.28);backdrop-filter:none;-webkit-backdrop-filter:none}
+body.newlook .modal-card{background:#fff;border:1px solid rgba(20,20,45,.08);box-shadow:0 24px 60px rgba(20,20,45,.22)}
+body.newlook #thumbHead .tf-seg button{overflow:visible!important;text-overflow:clip!important;min-width:32px!important;flex:0 0 auto!important}
+body.newlook #thumbHead .tf-seg button.on{flex:1 0 auto!important;padding:0 10px!important}
+body.newlook #thumbHead>#btnSideSwap{display:none!important}
+body.newlook #thumbHead .tf-seg{flex:1 1 auto;min-width:auto}
+body.newlook #thumbHead .tf-seg button{min-width:28px!important;padding:0 6px!important}
+body.newlook #thumbHead .tf-seg button.on{padding:0 9px!important}

@@ -4171,6 +4171,10 @@ function toggleMark() {
   document.querySelector(`.thumb[data-i="${S.pageIdx}"]`)?.classList.toggle('marked', !!p.mark);
   toast(p.mark ? 'Page bookmarked' : 'Bookmark removed');
 }
+// pages panel tabs: an icon and a label each, grouped as one control (the New look shows icons, with the label on the open tab)
+(() => { const h = $('#thumbHead'), seg = document.createElement('div'); seg.className = 'tf-seg';
+  for (const [sel, ic] of [['[data-tf="all"]', 'page'], ['[data-tf="marked"]', 'bookmark'], ['#btnToc', 'toc']]) { const b = h.querySelector(sel); if (!b) continue; const t = b.textContent; b.title ||= t; b.innerHTML = icon(ic, 'i tf-ic') + `<span class="tf-l">${t}</span>`; seg.appendChild(b); }
+  h.prepend(seg); })();
 $('#thumbHead').onclick = e => {
   if (e.target.closest('#btnPgSel')) return openPageGrid();
   const b = e.target.closest('[data-tf]'); if (!b) return;
