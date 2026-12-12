@@ -1339,29 +1339,47 @@ body.phone .hx-papers span{height:70px;top:calc(18px + var(--j) * 5px)}
 body.phone .hx-hello{font-size:30px}
 body.phone .hx-hero{padding:16px 0 12px}
 
-/* ================= New look (beta), Settings → Look. Styling only.
-   Speed rules: no blur, no patterned desk, nothing animated or shadowed on page thumbnails,
-   no transitions on anything that moves while you scroll or write, sizes of the page counter untouched. ================= */
-body.newlook{--accent:#5b5bd6;--accent2:#4646c0;--grad:linear-gradient(135deg,#5352d0 0%,#7468ee 60%,#9a8cf5 100%)}
-body.newlook #topbar{background:#f3f3f7!important;border-bottom:1px solid rgba(20,20,45,.07)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
-body.newlook #topbar .ibtn,body.newlook #topbar .tbtn{color:#3a3850}
-body.newlook #topbar .ibtn:hover,body.newlook #topbar .tbtn:hover{background:#e8e8f0}
-body.newlook #topbar .ibtn.on{background:#e6e6fa;color:#4646c0}
-body.newlook #btnLibrary{background:#5b5bd6!important;color:#fff!important;border-color:transparent!important}
-body.newlook #btnLibrary:hover{background:#4f4fcc!important}
-body.newlook #nbName{font-weight:700;color:#1f1d2b}
-body.newlook #topbar .tb-center{background:#fff!important;border:1px solid rgba(20,20,45,.08)!important;box-shadow:none!important;backdrop-filter:none!important}
-body.newlook #topbar .pager{background:#f3f3f7!important;border-color:rgba(20,20,45,.08)!important}
-body.newlook #topbar .tbtn.save.dirty{background:#5b5bd6!important;color:#fff!important}
-body.newlook #sidebar{background:#f7f7fa!important;border-right:1px solid rgba(20,20,45,.07)!important;backdrop-filter:none!important;box-shadow:none!important}
-body.newlook #thumbHead button.on{color:#4646c0}
-body.newlook .thumb.cur canvas{outline-color:#5b5bd6}
-body.newlook .thumb .num{background:rgba(255,255,255,.92);color:#3a3850}
-body.newlook .thumb.cur .num{background:#5b5bd6;color:#fff}
-body.newlook #stage{background:#ebecf1}
-body.newlook #dock{background:#fff!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border:1px solid rgba(20,20,45,.08)!important;box-shadow:0 8px 28px rgba(20,20,45,.12)!important}
-body.newlook #dock .tool.on{background:#e6e6fa!important;color:#4646c0!important}
-body.newlook #dock .sep{background:rgba(20,20,45,.1)!important}
-body.newlook #zoomCtl{background:#fff!important;backdrop-filter:none!important;border:1px solid rgba(20,20,45,.08)!important}
-body.newlook #popover{background:#fff!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border:1px solid rgba(20,20,45,.08)!important;box-shadow:0 18px 50px rgba(20,20,45,.16)!important}
-body.newlook #selBar{background:#fff!important;backdrop-filter:none!important}
+/* ================= New look (beta), Settings → Look: a dark "studio" frame around the pages, like the board in a recorded class.
+   Speed rules: solid colours only (no blur, no patterned desk), nothing animated or shadowed on page thumbnails,
+   no transitions on anything that moves while you scroll or write, the page counter keeps its size. ================= */
+body.newlook{--accent:#8b85ff;--accent2:#a6a1ff;--grad:linear-gradient(135deg,#6c66f0,#8b85ff);--desk:#1b1b22}
+html:has(body.newlook){--desk:#1b1b22}
+body.newlook,body.newlook #app{background:#15151b!important}
+body.newlook #topbar{background:#15151b!important;border-bottom:1px solid #26262f!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+body.newlook #topbar .ibtn,body.newlook #topbar .tbtn{color:#c9c8d6!important;background:transparent!important;border-color:transparent!important}
+body.newlook #topbar .ibtn:hover,body.newlook #topbar .tbtn:hover{background:#26262f!important;color:#fff!important}
+body.newlook #topbar .ibtn.on{background:#2e2c4a!important;color:#b3aeff!important}
+body.newlook #btnLibrary{background:#6c66f0!important;color:#fff!important}
+body.newlook #nbName{color:#f2f2f7!important;font-weight:700;background:transparent!important}
+body.newlook #saveState{color:#8d8ca0!important}
+body.newlook #topbar .tb-center{background:#20202a!important;border:1px solid #2c2c37!important;box-shadow:none!important;backdrop-filter:none!important}
+body.newlook #topbar .pager{background:#15151b!important;border-color:#2c2c37!important;color:#c9c8d6}
+body.newlook #topbar .pager input,body.newlook #pageCount{color:#f2f2f7!important;background:transparent!important}
+body.newlook #topbar .tsep{background:#2c2c37!important}
+body.newlook #topbar .tbtn.save{background:#20202a!important}
+body.newlook #topbar .tbtn.save.dirty{background:#6c66f0!important;color:#fff!important}
+body.newlook #sidebar{background:#15151b!important;border:0!important;border-right:1px solid #26262f!important;border-radius:0!important;margin:0!important;box-shadow:none!important;backdrop-filter:none!important}
+body.newlook #thumbHead{background:#15151b!important;border-color:#26262f!important}
+body.newlook #thumbHead button{color:#8d8ca0!important}
+body.newlook #thumbHead button.on,body.newlook #thumbHead button:hover{color:#fff!important}
+body.newlook .thumb canvas{box-shadow:none!important;outline-color:transparent}
+body.newlook .thumb:hover canvas{outline-color:#3a3a48}
+body.newlook .thumb.cur canvas{outline-color:#8b85ff!important}
+body.newlook .thumb .num{background:#26262f;color:#c9c8d6}
+body.newlook .thumb.cur .num{background:#6c66f0;color:#fff}
+body.newlook #stage{background:#1b1b22!important;border:0!important;border-radius:0!important;margin:0!important;box-shadow:none!important}
+body.newlook #main{background:#1b1b22}
+body.newlook #dock{background:#20202a!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border:1px solid #2e2e3a!important;box-shadow:0 10px 30px rgba(0,0,0,.45)!important}
+body.newlook #dock .tool,body.newlook #dock .qs-tog{color:#c9c8d6!important}
+body.newlook #dock .tool:hover{background:#2c2c37!important}
+body.newlook #dock .tool.on{background:#34315a!important;color:#c3bfff!important}
+body.newlook #dock .sep{background:#34343f!important}
+body.newlook #dock .dock-grip i{background:#4a4a58}
+body.newlook #zoomCtl{background:#20202a!important;border:1px solid #2e2e3a!important;color:#c9c8d6;backdrop-filter:none!important}
+body.newlook #zoomCtl button{color:#c9c8d6!important}
+body.newlook #popover{background:#fff!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border:0!important;box-shadow:0 18px 50px rgba(0,0,0,.45)!important}
+body.newlook #selBar{background:#20202a!important;color:#e8e8f0;backdrop-filter:none!important}
+body.newlook #selBar button{color:#e8e8f0}
+body.newlook #topbar #btnLibrary{background:#6c66f0!important;color:#fff!important}
+body.newlook{--desk:#2a2a34}html:has(body.newlook){--desk:#2a2a34}
+body.newlook #stage,body.newlook #main{background:#2a2a34!important}
