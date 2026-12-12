@@ -1202,6 +1202,7 @@ const onStageMove = e => {
       drag.pred = null;
       if (drag.snap) drag.pred = [];
       if (drag.straight) { const a = drag.item.pts[0], y = Math.abs(P.y - a[1]) < Math.abs(P.x - a[0]) * 0.3 ? a[1] : P.y; drag.item.pts = [a, [r2(P.x), r2(y), a[2]]]; drag.pred = []; }
+      if (Math.hypot(P.sx - drag.anchor.sx, P.sy - drag.anchor.sy) > 5) drag.lastMoveT = performance.now();
       if (S.tablet.snap && !drag.snap && !drag.straight && Math.hypot(P.sx - drag.anchor.sx, P.sy - drag.anchor.sy) > 5) { drag.anchor = { sx: P.sx, sy: P.sy }; clearTimeout(drag.holdT); drag.holdT = setTimeout(holdSnap, HOLD_MS); }
       break;
     }
@@ -1367,6 +1368,10 @@ function arrowHeadFor(pts) {
 }
 function holdSnap() {
   if (!drag || drag.mode !== 'ink' || drag.item.pts.length < 4) return;
+  // handwriting is never turned into a shape: the stroke must be bigger than a letter on screen, and the pen really still
+  { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of drag.item.pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    if (Math.max(x1 - x0, y1 - y0) * S.view.scale < 40) return;
+    if (performance.now() - (drag.lastMoveT || 0) < HOLD_MS * 0.8) { clearTimeout(drag.holdT); drag.holdT = setTimeout(holdSnap, HOLD_MS); return; } }
   const head = arrowHeadFor(drag.item.pts);
   if (head) {   // arrowhead drawn as its own stroke: finish the arrow and drop the V
     const page = curPage(), before = page.items, p = head.prev;
