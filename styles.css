@@ -1106,7 +1106,7 @@ body.app-android #saveState,body.app-android #btnSave{display:none!important}   
 body.app-android #nbName{font-weight:600;color:#232032;background:transparent;border:0}
 /* page area: edge to edge, plain light grey desk, soft page shadow */
 body.app-android #stage{margin:0!important;border:0!important;border-radius:0!important;background:#ececf1!important}
-body.app-android #sidebar{margin:0!important;border:0!important;border-right:1px solid #e7e6ee!important;border-radius:0!important;background:#fafafc!important;box-shadow:none!important}
+body.app-android #sidebar{margin:0;border:0!important;border-right:1px solid #e7e6ee!important;border-radius:0!important;background:#fafafc!important;box-shadow:none!important}
 body.app-android .thumb canvas{box-shadow:0 1px 3px rgba(0,0,0,.12)!important}
 body.app-android #zoomCtl{background:#fff!important;border:1px solid #e7e6ee!important;box-shadow:0 2px 8px rgba(0,0,0,.06)!important;transform:scale(.9);transform-origin:100% 0}
 /* dock: a slim white bar */
@@ -1114,7 +1114,6 @@ body.app-android #dock{background:#fff!important;border:1px solid #e7e6ee!import
 body.app-android #dock .sep{background:#ecebf2!important}
 body.app-android #dock .tool{color:#3d3a4d}
 body.app-android #dock .tool.on{background:#efedfb!important;color:#5b4fc4}
-body.app-android #dock [data-preset]{transform:scale(.88);transform-origin:50% 100%}
 /* panels and menus: white cards with a hairline */
 body.app-android #popover,body.app-android .modal-card,body.app-android .menu{background:#fff!important;border:1px solid #e7e6ee!important;box-shadow:0 10px 32px rgba(40,35,70,.14)!important}
 /* home: flat */
@@ -1123,3 +1122,5 @@ body.app-android .hm-side{background:#fff!important;border:0!important;border-ri
 body.app-android .card{background:#fff!important;border:1px solid #e7e6ee!important;box-shadow:0 1px 3px rgba(0,0,0,.04)!important}
 body.app-android .card:active{transform:scale(.98)}
 body.app-android .folderbar,body.app-android .hm-nav[data-a="install"],body.app-android .hm-nav[data-a="import"]{display:none!important}
+body.app-android #sidebar.hidden{margin-left:-202px!important}
+body.app-android.side-right #sidebar.hidden{margin-left:0!important;margin-right:-202px!important}

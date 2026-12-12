@@ -2247,7 +2247,12 @@ function renderDock() {
 // like the macOS dock: shrink the whole dock to fit the window instead of scrolling (touch screens keep scrolling)
 function fitDock() {
   dock.style.transform = ''; dock.style.maxWidth = ''; dock.classList.remove('fit');
-  if (matchMedia('(pointer: coarse)').matches) return;
+  if (matchMedia('(pointer: coarse)').matches) {   // tablets / boards: no shrinking, but magnify under a hovering pen when the dock fits
+    dock.style.maxWidth = 'none'; const w = dock.offsetWidth, k = Math.min(1, (innerWidth - 60) / w);
+    if (k < 0.85) { dock.style.maxWidth = ''; return; }   // too narrow: keep the scrolling dock
+    dock.classList.add('fit'); if (k < 1) dock.style.transform = `translateX(-50%) scale(${k})`;
+    return;
+  }
   dock.style.maxWidth = 'none';
   const avail = innerWidth - (document.body.classList.contains('cpanel-open') ? 330 : 0), w = dock.offsetWidth, k = Math.min(1, (avail - 120) / w);   // leave room for the zoom to spread icons
   if (k < 0.5) { dock.style.maxWidth = ''; return; }
