@@ -3341,7 +3341,9 @@ async function helperTok(H) {
   const j = await r.json().catch(() => ({})); if (!j.tok) throw new Error('Google helper: ' + (j.error || 'no answer (check its address and key)'));
   HT.tok = j.tok; HT.exp = Date.now() + 40 * 60e3; return HT.tok;
 }
-setInterval(() => shSync('timer'), 60e3);   // checks every minute, but only sends when idle and the gap has passed
+setInterval(() => shSync('timer'), 60e3);
+// Warm up the Study Hub connection a few seconds after start (its library loads from the web), so the Study Hub box opens at once
+setTimeout(() => { if (SH.isOwner(CLOUD?.user) || LS.get('shSignedIn', false)) SH.session().then(x => { LS.set('shSignedIn', !!x); if (x) SH.subjects().then(v => v?.length && LS.set('shSubs', v)).catch(() => {}); shHelper(true).catch(() => {}); }).catch(() => {}); }, 4000);   // checks every minute, but only sends when idle and the gap has passed
 document.addEventListener('visibilitychange', () => { if (document.hidden) shSync('hidden'); });
 $('#btnStudyHub').onclick = () => openShModal();
 $('#btnBrain')?.remove();   // Brain Dump moved out of Inkboard (an older saved page may still carry the button)
