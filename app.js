@@ -3256,11 +3256,14 @@ const blobToDataURL = b => new Promise(r => { const f = new FileReader(); f.onlo
    Each notebook maps to ONE Study Hub note through its permanent notebook id, so renaming never makes a duplicate.
    Sends the annotated PDF when the notebook changed AND it has been 2 hours since the last send (checked every 10 min while open),
    when the tab is hidden after 15+ minutes, or when you press "Sync now". */
-let shBusy = false; const SH_GAP = 20 * 60e3, SH_HIDE = 2 * 60e3;
+let shBusy = false; const SH_GAP = 45 * 60e3, SH_HIDE = 2 * 60e3, SH_IDLE = 2 * 60e3;
+// Building the PDF of a big notebook keeps the computer busy, so background uploads wait until nobody has touched the board for 2 minutes.
+let lastTouch = Date.now(); for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, () => { lastTouch = Date.now(); }, { capture: true, passive: true });
 // why: 'manual' (button), 'leave' (switching notebook), 'open' / 'token' (catch up), 'hidden', 'timer'
 async function shSync(why, nb = S.nb) { if (!nb || nb.shared || !nb.shub || !nb.shub.on || shBusy || !SH.isOwner(CLOUD?.user)) return;
   const key = pdfKeyOf(nb), manual = why === 'manual';
-  if (!manual) { if (key === nb.shub.key) return; const gap = why === 'timer' ? SH_GAP : why === 'hidden' ? SH_HIDE : 0; if (Date.now() - (nb.shub.at || 0) < gap) return; }
+  if (!manual) { if (key === nb.shub.key) return; const gap = why === 'timer' ? SH_GAP : why === 'hidden' ? SH_HIDE : 0; if (Date.now() - (nb.shub.at || 0) < gap) return;
+    if ((why === 'timer' || why === 'open' || why === 'token') && Date.now() - lastTouch < SH_IDLE) return; }   // busy writing: try again later
   // The PDF itself goes to Ritvik's own Google Drive (no Study Hub storage used, no size limit); Study Hub keeps only the note entry.
   // Google gives a Drive key for about an hour; outside that hour a background sync waits and the Study Hub button lights up: one tap renews it.
   // With the always-on helper (a Google Apps Script in Ritvik's account) a fresh Drive key is fetched every time: no hourly expiry, no taps.
@@ -3316,7 +3319,7 @@ async function helperTok(H) {
   const j = await r.json().catch(() => ({})); if (!j.tok) throw new Error('Google helper: ' + (j.error || 'no answer (check its address and key)'));
   HT.tok = j.tok; HT.exp = Date.now() + 40 * 60e3; return HT.tok;
 }
-setInterval(() => shSync('timer'), 5 * 60e3);
+setInterval(() => shSync('timer'), 60e3);   // checks every minute, but only sends when idle and the gap has passed
 document.addEventListener('visibilitychange', () => { if (document.hidden) shSync('hidden'); });
 $('#btnStudyHub').onclick = () => openShModal();
 async function openShModal() {
@@ -3392,7 +3395,7 @@ async function importBackup(file) {
 
 /* ================= library ================= */
 async function openNotebook(nb) {
-  if (S.nb && S.nb.id !== nb.id) { if (S.editingText) finishText(); await saveNow(); await Promise.race([shSync('leave'), new Promise(r => setTimeout(r, 15000))]).catch(() => {}); await saveNow(); }
+  if (S.nb && S.nb.id !== nb.id) { if (S.editingText) finishText(); await saveNow(); }   // (Study Hub catches up later, when the board is idle; switching never waits for an upload)
   S.nb = nb; S.undo = []; S.redo = []; S.sel.clear();
   nb.sources ||= {};
   pdfCache.clear(); thumbPdf.clear(); pdfDocs.clear();
@@ -3400,7 +3403,7 @@ async function openNotebook(nb) {
   if (!nb.shared) LS.set('last', nb.id); updateSaveUI(); cloudOnOpen(nb);
   buildThumbs(); gotoPage(LS.get('lp:' + nb.id, nb.lastPage || 0));
   if (PHONE) setTimeout(() => { if (S.nb === nb) makePdf(true).catch(() => {}); }, 1500);   // have the PDF ready before it's asked for
-  setTimeout(() => { if (S.nb === nb) shSync('open'); }, 4000);   // changes that never reached Study Hub last time go now
+  setTimeout(() => { if (S.nb === nb) shSync('open'); }, 150e3);   // catch-up upload only once the board has been left alone   // changes that never reached Study Hub last time go now
 }
 const modal = $('#modal'), card = modal.querySelector('.modal-card');
 function closeModal() { modal.hidden = true; }

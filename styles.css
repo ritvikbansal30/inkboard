@@ -1434,3 +1434,6 @@ body.newlook.app-android #dock .sep{margin:0 4px!important;height:26px!important
 body.newlook.app-android #dock .tool{width:36px;height:40px}
 body.newlook.app-android #dock .nib{width:26px}
 @media (max-width:1000px){body.newlook.app-android #dock{padding:3px 4px!important}body.newlook.app-android #dock .sep{margin:0 2px!important}}
+/* home: keep it still and blur-free (smart boards and big screens) */
+.hx-bg i{animation:none!important}
+.hx-top{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(246,244,251,.97)!important}
