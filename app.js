@@ -2033,7 +2033,17 @@ function buildThumbs() {
   thumbsEl.querySelectorAll('.thumb').forEach(d => io.observe(d));
   decorateThumbs(); if (PSEL) paintPageSel();
 }
-thumbsEl.addEventListener('click', e => { const t = e.target.closest('.thumb'); if (!t) return; if (PSEL) return togglePageSel(+t.dataset.i, e.shiftKey); gotoPage(+t.dataset.i); });
+// Finger: scrolling the panel must never jump to a page, so a finger opens a page with a long press (pen and mouse: a tap).
+let thumbPtr = 'mouse', thumbHold = null, thumbHeld = false;
+thumbsEl.addEventListener('pointerdown', e => {
+  thumbPtr = e.pointerType; thumbHeld = false; clearTimeout(thumbHold?.t); thumbHold = null;
+  const t = e.target.closest('.thumb'); if (!t || e.pointerType !== 'touch' || PSEL) return;
+  thumbHold = { x: e.clientX, y: e.clientY, t: setTimeout(() => { thumbHeld = true; t.classList.add('held'); navigator.vibrate?.(12); gotoPage(+t.dataset.i); setTimeout(() => t.classList.remove('held'), 250); }, 380) };
+});
+thumbsEl.addEventListener('pointermove', e => { if (thumbHold && Math.hypot(e.clientX - thumbHold.x, e.clientY - thumbHold.y) > 9) { clearTimeout(thumbHold.t); thumbHold = null; } });
+for (const ev of ['pointerup', 'pointercancel']) thumbsEl.addEventListener(ev, () => { clearTimeout(thumbHold?.t); thumbHold = null; });
+thumbsEl.addEventListener('scroll', () => { clearTimeout(thumbHold?.t); thumbHold = null; }, { passive: true });
+thumbsEl.addEventListener('click', e => { const t = e.target.closest('.thumb'); if (!t) return; if (PSEL) return togglePageSel(+t.dataset.i, e.shiftKey); if (thumbPtr === 'touch') return; gotoPage(+t.dataset.i); });
 /* ---- full-screen page grid: see every page, pick many, delete / duplicate / bookmark / move to them ---- */
 let GRID = null;
 function openPageGrid() {
@@ -2167,7 +2177,7 @@ thumbHov.addEventListener('click', e => {
   if (e.target.closest('[data-hm]')) { const p = S.nb.pages[i]; p.mark = !p.mark; markSave(); t.classList.toggle('marked', !!p.mark); thumbHov.classList.toggle('on', !!p.mark); toast(p.mark ? 'Page ' + (i + 1) + ' bookmarked' : 'Bookmark removed', 1200); }
   else if (e.target.closest('[data-hp]')) { gotoPage(i); openPageMenu(e.target.closest('button')); }
 });
-thumbsEl.addEventListener('contextmenu', e => { const t = e.target.closest('.thumb'); if (!t) return; e.preventDefault(); gotoPage(+t.dataset.i); openPageMenu(t); });
+thumbsEl.addEventListener('contextmenu', e => { const t = e.target.closest('.thumb'); if (!t) return; e.preventDefault(); if (thumbPtr === 'touch') return; gotoPage(+t.dataset.i); openPageMenu(t); });   // a finger's long press opens the page instead
 const thumbQ = []; let thumbBusy = false;
 function queueThumb(i) { if (!thumbQ.includes(i)) thumbQ.push(i); pumpThumbs(); }
 async function pumpThumbs() {
