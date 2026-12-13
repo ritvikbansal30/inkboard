@@ -23,6 +23,10 @@ const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = se
 function hexToRgb(h) { h = h.replace('#', ''); if (h.length === 3) h = [...h].map(c => c + c).join(''); const n = parseInt(h, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
 const lum = hex => { const [r, g, b] = hexToRgb(hex); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; };
 let toastT;
+// Show startup / loading errors on screen (tablets have no console): one line, tap to dismiss
+let errShown = 0; const showErr = m => { if (errShown++ > 2) return; const d = document.createElement('div'); d.className = 'errbar'; d.textContent = 'Inkboard error: ' + String(m).slice(0, 220) + ' (tap to close)'; d.onclick = () => d.remove(); document.body.appendChild(d); };
+addEventListener('error', e => showErr(e.message + (e.filename ? ' @' + e.filename.split('/').pop() + ':' + e.lineno : '')));
+addEventListener('unhandledrejection', e => showErr(e.reason?.message || e.reason));
 function toast(msg, ms = 1800) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
 const FONT = '-apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif';
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
