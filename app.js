@@ -4,6 +4,7 @@ import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { SYMS, CHAPTERS, symOps } from './physics.js';
 import { initCloud } from './cloud.js';
 import * as SH from './studyhub.js';
+import { openBrainDump } from './brain.js';
 import { FIREBASE_CONFIG } from './cloud-config.js';
 const CLOUD_KEY = FIREBASE_CONFIG?.apiKey || '';
 import { evaluate as calcEval, pretty as calcPretty, plain as calcPlain, CONSTS } from './calc.js';
@@ -91,6 +92,7 @@ const IC = {
   share: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9" r="2.4"/><path d="M16 14.2a5 5 0 0 1 6 4.8"/>',
   doubt: '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><path d="M10.2 8.4a1.9 1.9 0 1 1 2.6 1.8c-.6.3-.8.6-.8 1.3"/><path d="M12 14h.01"/>',
   live: '<circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 16.2a6 6 0 0 0 0-8.4M5 5a10 10 0 0 0 0 14M19 19a10 10 0 0 0 0-14"/>',
+  brain: '<path d="M9.5 4A2.5 2.5 0 0 0 7 6.5v.2A3 3 0 0 0 4.5 10a3 3 0 0 0 .8 2A3 3 0 0 0 7 17.3 2.7 2.7 0 0 0 9.7 20 2.3 2.3 0 0 0 12 17.7V6.5A2.5 2.5 0 0 0 9.5 4zM14.5 4A2.5 2.5 0 0 1 17 6.5v.2a3 3 0 0 1 2.5 3.3 3 3 0 0 1-.8 2 3 3 0 0 1-1.7 5.3 2.7 2.7 0 0 1-2.7 2.7A2.3 2.3 0 0 1 12 17.7"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   textsel: '<path d="M9 4h6M9 20h6M12 4v16"/><path d="M4 9l-2 3 2 3M20 9l2 3-2 3" opacity=".5"/>',
   rotate: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
@@ -3339,11 +3341,18 @@ async function helperTok(H) {
 setInterval(() => shSync('timer'), 60e3);   // checks every minute, but only sends when idle and the gap has passed
 document.addEventListener('visibilitychange', () => { if (document.hidden) shSync('hidden'); });
 $('#btnStudyHub').onclick = () => openShModal();
+const brainDump = srcPick => openBrainDump({ icon, esc, toast, LS, S, renderPageImage, gotoPage }, srcPick);
+$('#btnBrain').onclick = () => brainDump();
 async function openShModal() {
   const nb = S.nb; if (!nb) return;
   const esc2 = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // Show the box straight away; the Study Hub connection and subject list fill in behind it (subjects are remembered from last time).
+  card.innerHTML = `<h2>Study Hub sync</h2><div class="sub">${esc2(nb.name)}</div><div class="note" style="margin:16px 0;display:flex;gap:8px;align-items:center"><span class="spin"></span>Connecting to Study Hub…</div><div class="btnrow"><button class="pbtn" data-x>Close</button></div>`;
+  modal.hidden = false; card.querySelector('[data-x]').onclick = closeModal;
   const draw = async () => {
-    const ses = await SH.session().catch(() => null);
+    const ses = LS.get('shSignedIn', false) && LS.get('shSubs', null) ? true : await SH.session().catch(() => null);
+    if (ses === true) SH.session().then(x => { if (!x) { LS.set('shSignedIn', false); if (!modal.hidden && card.querySelector('#shS')) draw(); } else LS.set('shSignedIn', true); }).catch(() => {});
+    else if (ses) LS.set('shSignedIn', true);
     if (!ses) {
       card.innerHTML = `<h2>Study Hub sync</h2><div class="sub">Sign in once with your Study Hub login. Only the Study Hub owner can sync.</div>
         <div style="display:grid;gap:8px;margin:10px 0"><input id="shE" type="email" value="${SH.OWNER_EMAIL}" autocomplete="username"><input id="shP" type="password" placeholder="Study Hub password" autocomplete="current-password"></div>
@@ -3352,7 +3361,9 @@ async function openShModal() {
       card.querySelector('[data-go]').onclick = async () => { try { await SH.login(card.querySelector('#shE').value, card.querySelector('#shP').value); draw(); } catch (e) { card.querySelector('#shErr').textContent = e.message || 'Sign-in failed'; } };
       return;
     }
-    let subs = []; try { subs = await SH.subjects(); } catch {}
+    let subs = LS.get('shSubs', null) || [];
+    if (!subs.length) { try { subs = await SH.subjects(); LS.set('shSubs', subs); } catch {} }
+    else SH.subjects().then(x => { if (x?.length && JSON.stringify(x) !== JSON.stringify(subs)) LS.set('shSubs', x); }).catch(() => {});
     const sh = nb.shub || {}, at = sh.at ? new Date(sh.at).toLocaleString() : 'never';
     card.innerHTML = `<h2>Study Hub sync</h2><div class="sub">${esc2(nb.name)}</div>
       <label class="note" style="display:block;margin:10px 0 4px">Subject in Study Hub</label>
@@ -3375,7 +3386,7 @@ async function openShModal() {
       sel.innerHTML = '<option value="">No, create a new note</option>' + list.map(n => `<option value="${esc2(n.id)}" ${n.id === sh.link ? 'selected' : ''}>${esc2(n.name)}</option>`).join('');
     };
     card.querySelector('#shS').onchange = () => { sh.link = ''; fillLinks(); }; fillLinks();
-    card.querySelector('[data-out]').onclick = async () => { await SH.logout(); draw(); };
+    card.querySelector('[data-out]').onclick = async () => { await SH.logout(); LS.set('shSignedIn', false); draw(); };
     const hmsg = t => { card.querySelector('#shHMsg').textContent = t; };
     card.querySelector('[data-hsave]').onclick = async () => {
       const H = { url: card.querySelector('#shHU').value.trim(), key: card.querySelector('#shHK').value.trim() };
@@ -3695,6 +3706,7 @@ function renderHome(focusSearch) {
       <label class="hx-search">${icon('search')}<input id="hSearch" placeholder="Search notebooks" value="${esc(HS.q)}" spellcheck="false"></label>
       <span class="grow"></span>
       ${CLOUD ? `<button class="hx-pill" data-a="acct" title="${CS.user ? 'Signed in as ' + esc(CS.user.email) : 'Sign in to sync'}">${icon(CS.user ? 'live' : 'share')}<span>${CS.user ? esc(syncLabel()) : 'Sign in'}</span></button>` : ''}
+      <button class="hx-pill" data-a="brain" title="Brain Dump: recall practice">${icon('brain')}<span>Brain Dump</span></button>
       <button class="hx-ib" data-a="settings" title="Settings">${icon('gear')}</button>
       <div class="hx-pop"><button class="hx-ib" data-pop="more" title="More">${icon('dots')}</button>
         <div class="hx-menu hx-dd" data-dd="more">
@@ -3763,6 +3775,7 @@ function renderHome(focusSearch) {
     pal.querySelectorAll('[data-c]').forEach(x => x.onclick = ev => { ev.stopPropagation(); const cols = LS.get('foldCol', {}); cols[inF] = x.dataset.c; LS.set('foldCol', cols); renderHome(); });
   });
   on('help', openHelp);
+  on('brain', () => brainDump('bank'));
   on('settings', () => openSettings(home.querySelector('[data-a=settings]')));
   on('acct', () => !CS.user ? openAccount() : CS.syncStat?.failed.length && SYNC ? syncAll(true) : openSettings(home.querySelector('[data-a=acct]')));
   on('restore', () => pickFile('#fileBackup', f => { closeHome(); importBackup(f); }));
