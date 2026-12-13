@@ -1437,3 +1437,11 @@ body.newlook.app-android #dock .nib{width:26px}
 /* home: keep it still and blur-free (smart boards and big screens) */
 .hx-bg i{animation:none!important}
 .hx-top{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(246,244,251,.97)!important}
+#pgGrid:not(.picking) .pg-act>button:not([data-a=sel]):not([data-a=x]),#pgGrid:not(.picking) .pg-rng,#pgGrid:not(.picking) .chk{display:none}
+#pgGrid .pg-seltog.on{background:#5b4fc4;color:#fff}
+#pgGrid:not(.picking) .pg-cell{cursor:pointer}
+/* no blue tap boxes or focus outlines from pen / finger / mouse; keyboard users still get a ring */
+*{-webkit-tap-highlight-color:transparent}
+button:focus:not(:focus-visible),[tabindex]:focus:not(:focus-visible),input[type=range]:focus:not(:focus-visible),.card:focus:not(:focus-visible){outline:none!important;box-shadow:none}
+button:focus-visible{outline:2px solid #8b85ff;outline-offset:2px}
+#topbar,#dock,#sidebar,#thumbs,#popover .menu,.tiles,#pgGrid .pg-cells,#zoomCtl,#home .hx-folders,#home .hx-grid,#home .hx-recent{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}

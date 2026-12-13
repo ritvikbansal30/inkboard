@@ -2040,8 +2040,8 @@ function openPageGrid() {
   if (!S.nb) return;
   if (GRID) return closePageGrid();
   const ov = document.createElement('div'); ov.id = 'pgGrid';
-  ov.innerHTML = `<div class="pg-head"><b data-n></b><span class="pg-hint">Tap pages to pick · drag across with the pen or mouse · double-tap opens a page</span>
-      <div class="pg-act"><button data-a="all">All</button><button data-a="none">None</button>
+  ov.innerHTML = `<div class="pg-head"><b data-n></b><span class="pg-hint" data-h></span>
+      <div class="pg-act"><button data-a="sel" class="pg-seltog">${icon('check')}Select</button><button data-a="all">All</button><button data-a="none">None</button>
       <span class="pg-rng">Pages <input data-f type="number" min="1"> to <input data-t type="number" min="1"><button data-a="rng">Pick</button></span>
       <button data-a="mark">${icon('bookmark')}Bookmark</button><button data-a="dup">${icon('copy')}Duplicate</button><button data-a="del" class="danger">${icon('trash')}Delete</button><button data-a="x" class="primary">Done</button></div></div>
     <div class="pg-cells"></div>`;
@@ -2051,6 +2051,8 @@ function openPageGrid() {
   ov.querySelector('.pg-head').onclick = e => {
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return; const P = S.nb.pages;
     if (a === 'x') return closePageGrid();
+    if (a === 'sel') { GRID.pick = !GRID.pick; if (!GRID.pick) GRID.sel.clear(); }
+    if (a === 'all' || a === 'rng') GRID.pick = true;
     if (a === 'all') P.forEach(p => GRID.sel.add(p.id));
     if (a === 'none') GRID.sel.clear();
     if (a === 'rng') { const f = +ov.querySelector('[data-f]').value, t = +ov.querySelector('[data-t]').value || f; if (!f) return toast('Type the first page number', 1400);
@@ -2063,8 +2065,9 @@ function openPageGrid() {
   const cells = ov.querySelector('.pg-cells'); let dragSel = null, lastTap = { i: -1, t: 0 };
   cells.addEventListener('pointerdown', e => {
     const c = e.target.closest('.pg-cell'); if (!c) return; const i = +c.dataset.i, id = S.nb.pages[i].id;
-    if (lastTap.i === i && Date.now() - lastTap.t < 380) { closePageGrid(); return gotoPage(i); }   // double-tap: open it
-    lastTap = { i, t: Date.now() };
+    // A tap opens the page. Picking pages happens in Select mode (or Shift / Ctrl / Cmd-click).
+    if (!GRID.pick && !e.shiftKey && !e.ctrlKey && !e.metaKey) { closePageGrid(); return gotoPage(i); }
+    GRID.pick = true; lastTap = { i, t: Date.now() };
     if (e.shiftKey && GRID.last >= 0) { for (let k = Math.min(i, GRID.last); k <= Math.max(i, GRID.last); k++) GRID.sel.add(S.nb.pages[k].id); }
     else { const on = !GRID.sel.has(id); on ? GRID.sel.add(id) : GRID.sel.delete(id); if (e.pointerType !== 'touch') { dragSel = on; cells.setPointerCapture(e.pointerId); } }
     GRID.last = i; paintGrid();
@@ -2093,6 +2096,8 @@ function paintGrid() {
   if (!GRID) return; const P = S.nb.pages, n = GRID.sel.size;
   GRID.ov.querySelectorAll('.pg-cell').forEach(c => c.classList.toggle('picked', GRID.sel.has(P[+c.dataset.i]?.id)));
   GRID.ov.querySelector('[data-n]').textContent = n ? `${n} of ${P.length} pages selected` : `${P.length} pages`;
+  GRID.ov.classList.toggle('picking', !!GRID.pick); GRID.ov.querySelector('.pg-seltog')?.classList.toggle('on', !!GRID.pick);
+  GRID.ov.querySelector('[data-h]').textContent = GRID.pick ? 'Tap pages to pick them · drag across with the pen or mouse' : 'Tap a page to open it · Select picks several';
   GRID.ov.querySelectorAll('[data-a=del],[data-a=dup],[data-a=mark],[data-a=none]').forEach(b => b.disabled = !n);
 }
 function closePageGrid() { if (!GRID) return; GRID.io.disconnect(); GRID.ov.remove(); GRID = null; gridQ.length = 0; }
@@ -3273,12 +3278,12 @@ async function shSync(why, nb = S.nb) { if (!nb || nb.shared || !nb.shub || !nb.
   try {
     if (H) tok = await helperTok(H);
     else if (!tok) tok = await driveTok();   // straight from the tap, so Google's window is allowed
-    if (!(await SH.session())) { if (manual) toast('Sign in to Study Hub first', 4000); return; }
+    if (!(await reach('Study Hub', () => SH.session()))) { if (manual) toast('Sign in to Study Hub first', 4000); return; }
     if (manual) toast('Building PDF for Study Hub…', 60000); else if (why === 'leave') toast('Sending the last changes to Study Hub…', 15000);
     const hit = await makePdf(true); if (!hit || S.nb !== nb) return;
     if (manual) toast('Uploading to Google Drive…', 120000);
-    const gd = await shDriveUpload(nb, hit.file, tok, H ? 'h' : '');
-    await SH.push(nb, hit.file, nb.shub.subject, nb.shub.share, nb.shub.link, gd);
+    const gd = await reach('Google Drive', () => shDriveUpload(nb, hit.file, tok, H ? 'h' : ''));
+    await reach('Study Hub', () => SH.push(nb, hit.file, nb.shub.subject, nb.shub.share, nb.shub.link, gd));
     nb.shub.key = key; nb.shub.at = Date.now(); shPending(false); saveSoon(); if (manual || why === 'leave') toast('Sent to Study Hub', 2000);
   } catch (e) {
     console.warn('Study Hub sync', e); if (/401|invalid credentials/i.test(e?.message || '')) driveTokForget();
@@ -3313,9 +3318,11 @@ async function shHelper(fresh) {
   SHH = LS.get('shHelper', null); try { const v = await SH.getCfg('inkboard-drive-helper'); if (v?.url) { SHH = v; LS.set('shHelper', v); } } catch {}
   return SHH;
 }
+// "Failed to fetch" says nothing: name the step that could not be reached, and try twice first
+async function reach(what, fn) { for (let t = 0; ; t++) { try { return await fn(); } catch (e) { if (!(e instanceof TypeError) || !/fetch|network|load failed/i.test(e.message)) throw e; if (t >= 1) throw new Error(`couldn't reach ${what} (check the internet connection)`); await new Promise(z => setTimeout(z, 2500)); } } }
 async function helperTok(H) {
   if (HT.tok && Date.now() < HT.exp) return HT.tok;
-  const r = await fetch(H.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ k: H.key }) });
+  const r = await reach('your Google helper script', () => fetch(H.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ k: H.key }) }));
   const j = await r.json().catch(() => ({})); if (!j.tok) throw new Error('Google helper: ' + (j.error || 'no answer (check its address and key)'));
   HT.tok = j.tok; HT.exp = Date.now() + 40 * 60e3; return HT.tok;
 }

@@ -62,7 +62,9 @@ public class MainActivity extends Activity {
         buildCover(root);
         setContentView(root);
         immersive();
-        web.setOverScrollMode(View.OVER_SCROLL_NEVER);   // no stretch / glow when a finger reaches the page edge
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        // Android 13+ "write in text boxes with the stylus": it outlines boxes in blue whenever the pen comes near them, and can steal a stroke. Off.
+        if (Build.VERSION.SDK_INT >= 33) web.setAutoHandwritingEnabled(false);   // no stretch / glow when a finger reaches the page edge
         if (Build.VERSION.SDK_INT >= 26) web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         WebSettings s = web.getSettings();
         s.setTextZoom(100);   // ignore the system font-size setting: the app sizes its own text
