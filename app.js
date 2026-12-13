@@ -2401,7 +2401,7 @@ dock.addEventListener('pointermove', e => {
   magX = e.clientX; if (!magRAF) magRAF = requestAnimationFrame(() => { magRAF = 0; dockMagnify(magX); });
 });
 function dockMagnify(x) {
-  if (dock.classList.contains('vert')) return;
+  if (dock.classList.contains('vert') || (window.InkboardNative && document.body.classList.contains('newlook'))) return;   // no growing pens in the app's top toolbar: they'd stick out of it
   if (!MAG.centres) {
     dockMagReset(); MAG.els = dockMagItems();
     if (!dock.classList.contains('fit')) { MAG.els = null; return; }     // dock is scrolling (touch / tiny screen): no zoom
