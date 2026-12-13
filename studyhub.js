@@ -5,7 +5,7 @@ const SUPA = { url: 'https://usftvywkxoapbxptuaea.supabase.co', key: 'sb_publish
 let client = null;
 async function sb() {
   if (client) return client;
-  const m = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+  const m = await import('./vendor/supabase.mjs');
   client = m.createClient(SUPA.url, SUPA.key, { auth: { storageKey: 'inkboard-studyhub-auth', persistSession: true, autoRefreshToken: true, lock: (name, wait, fn) => fn() } });
   return client;
 }
