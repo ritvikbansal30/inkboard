@@ -4,7 +4,6 @@ import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { SYMS, CHAPTERS, symOps } from './physics.js';
 import { initCloud } from './cloud.js';
 import * as SH from './studyhub.js';
-import { openBrainDump } from './brain.js';
 import { FIREBASE_CONFIG } from './cloud-config.js';
 const CLOUD_KEY = FIREBASE_CONFIG?.apiKey || '';
 import { evaluate as calcEval, pretty as calcPretty, plain as calcPlain, CONSTS } from './calc.js';
@@ -3345,11 +3344,7 @@ async function helperTok(H) {
 setInterval(() => shSync('timer'), 60e3);   // checks every minute, but only sends when idle and the gap has passed
 document.addEventListener('visibilitychange', () => { if (document.hidden) shSync('hidden'); });
 $('#btnStudyHub').onclick = () => openShModal();
-const brainDump = srcPick => openBrainDump({ icon, esc, toast, LS, S, renderPageImage, gotoPage }, srcPick);
-// (an older saved copy of the page may not have this button yet: add it, never stop the app over it)
-{ let bb = $('#btnBrain'); const shb = $('#btnStudyHub');
-  if (!bb && shb) { bb = document.createElement('button'); bb.className = 'tbtn'; bb.id = 'btnBrain'; bb.title = 'Brain Dump'; bb.innerHTML = icon('brain') + 'Brain Dump'; shb.before(bb); }
-  if (bb) bb.onclick = () => brainDump(); }
+$('#btnBrain')?.remove();   // Brain Dump moved out of Inkboard (an older saved page may still carry the button)
 async function openShModal() {
   const nb = S.nb; if (!nb) return;
   const esc2 = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -3537,8 +3532,39 @@ async function openHome() {
   if (S.nb) await saveNow();
   home.hidden = false; HS.anim = true; await loadHome(); renderHome();
   autoArrange().catch(e => console.warn('arrange', e));
+  setTimeout(() => makeCovers(), 600);
   setTimeout(async () => { if (!home.hidden && await saveAllQuiet()) { await loadHome(); renderHome(); } }, 1500);
   if (CLOUD?.user && SYNC && Date.now() - (CS.syncStat?.at || 0) > 60000) syncAll();
+}
+// Home covers: notebooks without a cover get one, drawn from their first page (slide + your ink), in the background,
+// one at a time while the home page is open. Uses the saved page picture when there is one, so it is quick.
+let coverRun = false;
+async function makeCovers() {
+  if (coverRun) return; coverRun = true;
+  try {
+    for (const m of HS.metas.filter(m => !m.cover && !m.cloudOnly && (m.pages || 0) > 0)) {
+      if (home.hidden) break;
+      await new Promise(r => (window.requestIdleCallback || setTimeout)(r, { timeout: 800 }));
+      const nb = m.id === S.nb?.id ? S.nb : await DB.get('notebooks', m.id).catch(() => null); const p = nb?.pages?.[0]; if (!p) continue;
+      try {
+        const W = 360, k = W / p.w, cv = document.createElement('canvas'); cv.width = W; cv.height = Math.round(p.h * k);
+        const ctx = cv.getContext('2d'); ctx.setTransform(k, 0, 0, k, 0, 0);
+        if (p.kind === 'pdf') {
+          let img = null;
+          try { const r = await (await caches.open(PGC)).match(pgcUrl(p)); if (r) img = await createImageBitmap(await r.blob()); } catch {}
+          if (!img) { const blob = await DB.get('blobs', nb.sources?.[p.src]?.blob); if (!blob) continue;
+            const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), ...PDF_OPTS }).promise;
+            const pg = await doc.getPage(p.idx + 1), vp = pg.getViewport({ scale: W / pg.getViewport({ scale: 1, rotation: p.rot || 0 }).width, rotation: p.rot || 0 });
+            const c2 = document.createElement('canvas'); c2.width = Math.round(vp.width); c2.height = Math.round(vp.height);
+            await pg.render({ canvasContext: c2.getContext('2d'), viewport: vp }).promise; img = c2; doc.destroy(); }
+          ctx.drawImage(img, 0, 0, p.w, p.h);
+        } else drawBoardBg(ctx, p, 1 / k);
+        paintItems(ctx, p.items || [], isDarkPage(p));
+        m.cover = cv.toDataURL('image/jpeg', 0.72); await DB.put('meta', m);
+        const el = home.querySelector(`.hx-card[data-id="${CSS.escape(m.id)}"] .cov`); if (el) { el.classList.remove('blank'); el.innerHTML = el.querySelector('.hx-kind')?.outerHTML || ''; el.style.backgroundImage = `url(${m.cover})`; }
+      } catch (e) { console.warn('cover', m.name, e); }
+    }
+  } finally { coverRun = false; }
 }
 async function loadHome() {
   HS.metas = await DB.all('meta');
@@ -3713,7 +3739,6 @@ function renderHome(focusSearch) {
       <label class="hx-search">${icon('search')}<input id="hSearch" placeholder="Search notebooks" value="${esc(HS.q)}" spellcheck="false"></label>
       <span class="grow"></span>
       ${CLOUD ? `<button class="hx-pill" data-a="acct" title="${CS.user ? 'Signed in as ' + esc(CS.user.email) : 'Sign in to sync'}">${icon(CS.user ? 'live' : 'share')}<span>${CS.user ? esc(syncLabel()) : 'Sign in'}</span></button>` : ''}
-      <button class="hx-pill" data-a="brain" title="Brain Dump: recall practice">${icon('brain')}<span>Brain Dump</span></button>
       <button class="hx-ib" data-a="settings" title="Settings">${icon('gear')}</button>
       <div class="hx-pop"><button class="hx-ib" data-pop="more" title="More">${icon('dots')}</button>
         <div class="hx-menu hx-dd" data-dd="more">
@@ -3782,7 +3807,6 @@ function renderHome(focusSearch) {
     pal.querySelectorAll('[data-c]').forEach(x => x.onclick = ev => { ev.stopPropagation(); const cols = LS.get('foldCol', {}); cols[inF] = x.dataset.c; LS.set('foldCol', cols); renderHome(); });
   });
   on('help', openHelp);
-  on('brain', () => brainDump('bank'));
   on('settings', () => openSettings(home.querySelector('[data-a=settings]')));
   on('acct', () => !CS.user ? openAccount() : CS.syncStat?.failed.length && SYNC ? syncAll(true) : openSettings(home.querySelector('[data-a=acct]')));
   on('restore', () => pickFile('#fileBackup', f => { closeHome(); importBackup(f); }));
