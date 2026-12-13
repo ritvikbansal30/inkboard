@@ -3362,7 +3362,7 @@ async function openShModal() {
         <div style="display:grid;gap:8px;margin:10px 0"><input id="shE" type="email" value="${SH.OWNER_EMAIL}" autocomplete="username"><input id="shP" type="password" placeholder="Study Hub password" autocomplete="current-password"></div>
         <div id="shErr" class="note" style="color:#e5484d"></div><div class="btnrow"><button class="pbtn primary" data-go>Sign in</button><button class="pbtn" data-x>Cancel</button></div>`;
       modal.hidden = false; card.querySelector('[data-x]').onclick = closeModal;
-      card.querySelector('[data-go]').onclick = async () => { try { await SH.login(card.querySelector('#shE').value, card.querySelector('#shP').value); draw(); } catch (e) { card.querySelector('#shErr').textContent = e.message || 'Sign-in failed'; } };
+      card.querySelector('[data-go]').onclick = async e => { const bt = e.currentTarget, er = card.querySelector('#shErr'); bt.disabled = true; bt.textContent = 'Signing in…'; er.textContent = ''; try { await SH.login(card.querySelector('#shE').value, card.querySelector('#shP').value); LS.set('shSignedIn', true); draw(); } catch (e) { er.textContent = e.message || 'Sign-in failed'; bt.disabled = false; bt.textContent = 'Sign in'; } };
       return;
     }
     let subs = LS.get('shSubs', null) || [];

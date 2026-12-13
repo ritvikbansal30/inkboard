@@ -6,7 +6,7 @@ let client = null;
 async function sb() {
   if (client) return client;
   const m = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
-  client = m.createClient(SUPA.url, SUPA.key, { auth: { storageKey: 'inkboard-studyhub-auth', persistSession: true, autoRefreshToken: true } });
+  client = m.createClient(SUPA.url, SUPA.key, { auth: { storageKey: 'inkboard-studyhub-auth', persistSession: true, autoRefreshToken: true, lock: (name, wait, fn) => fn() } });
   return client;
 }
 export const OWNER_EMAIL = OWNER;
@@ -14,7 +14,7 @@ export const isOwner = u => !!u && String(u.email || '').toLowerCase() === OWNER
 export async function session() { const c = await sb(); const { data } = await c.auth.getSession(); return data.session; }
 export async function login(email, pw) {
   const c = await sb(), em = String(email).trim().toLowerCase();
-  const r = await c.auth.signInWithPassword({ email: em, password: pw }); if (r.error) throw r.error;
+  const r = await Promise.race([c.auth.signInWithPassword({ email: em, password: pw }), new Promise((_, no) => setTimeout(() => no(new Error('Study Hub did not answer in 20 seconds. Check the internet and try again.')), 20000))]); if (r.error) throw r.error;
   const a = await c.from('access').select('role').eq('email', em).maybeSingle();
   if (!a.data || a.data.role !== 'owner') { await c.auth.signOut(); throw new Error('Only the Study Hub owner can sync notes.'); }
   return r.data.session;
