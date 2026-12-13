@@ -3280,20 +3280,7 @@ let shBusy = false; const SH_GAP = 45 * 60e3, SH_HIDE = 2 * 60e3, SH_IDLE = 2 * 
 // Building the PDF of a big notebook keeps the computer busy, so background uploads wait until nobody has touched the board for 2 minutes.
 let lastTouch = Date.now(); for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, () => { lastTouch = Date.now(); }, { capture: true, passive: true });
 // why: 'manual' (button), 'leave' (switching notebook), 'open' / 'token' (catch up), 'hidden', 'timer'
-// Every notebook syncs by itself (unless switched off for it, or "every notebook" is turned off): the subject is guessed
-// from the notebook's name and folder against your Study Hub subjects, else General.
-function shGuessSubject(nb) {
-  const subs = LS.get('shSubs', null) || [], t = ((nb.name || '') + ' ' + (nb.folder || '')).toLowerCase();
-  const words = s => String(s).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2 && !['and', 'the', 'for', 'with'].includes(w));
-  let best = null, bs = 0;
-  for (const s of subs) { const ws = [...words(s.name), ...words(s.code)]; const sc = ws.filter(w => t.includes(w)).length / Math.max(1, ws.length); if (sc > bs) { bs = sc; best = s; } }
-  return bs >= 0.5 ? best.code : (subs.find(s => /general|misc/i.test(s.name))?.code || 'general');
-}
-function shAutoOn(nb) {
-  if (!nb || nb.shared || nb.shub?.off || !LS.get('shAutoAll', true)) return;
-  if (!nb.shub?.on) { nb.shub = { ...(nb.shub || {}), on: true, subject: nb.shub?.subject || shGuessSubject(nb), auto: true }; }
-}
-async function shSync(why, nb = S.nb) { if (nb && SH.isOwner(CLOUD?.user)) shAutoOn(nb); if (!nb || nb.shared || !nb.shub || !nb.shub.on || shBusy || !SH.isOwner(CLOUD?.user)) return;
+async function shSync(why, nb = S.nb) { if (!nb || nb.shared || !nb.shub || !nb.shub.on || shBusy || !SH.isOwner(CLOUD?.user)) return;
   const key = pdfKeyOf(nb), manual = why === 'manual';
   if (!manual) { if (key === nb.shub.key) return; const gap = why === 'timer' ? SH_GAP : why === 'hidden' ? SH_HIDE : 0; if (Date.now() - (nb.shub.at || 0) < gap) return;
     if ((why === 'timer' || why === 'open' || why === 'token') && Date.now() - lastTouch < SH_IDLE) return; }   // busy writing: try again later
@@ -3390,8 +3377,7 @@ async function openShModal() {
       <div class="note">Pick the existing note to replace its file with this notebook. Its title and sharing stay as they are.</div>
       <label class="note" style="display:block;margin:10px 0 4px">Friends in Study Hub</label>
       <select id="shShare" style="width:100%"><option value="" ${!sh.share ? 'selected' : ''}>Leave as set in Study Hub</option><option value="yes" ${sh.share === 'yes' ? 'selected' : ''}>Share with friends (they get every update)</option><option value="no" ${sh.share === 'no' ? 'selected' : ''}>Keep private</option></select>
-      <label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input id="shOn" type="checkbox" ${sh.on && !sh.off ? 'checked' : ''}> Keep this notebook synced</label>
-      <label style="display:flex;gap:8px;align-items:center;margin:0 0 12px"><input id="shAll" type="checkbox" ${LS.get('shAutoAll', true) ? 'checked' : ''}> Sync every notebook automatically (subject picked from its name or folder)</label>
+      <label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input id="shOn" type="checkbox" ${sh.on ? 'checked' : ''}> Keep this notebook synced</label>
       <div class="note">Sends the annotated PDF to your Google Drive (folder “Inkboard notes (Study Hub)”) about every 2 hours while you work, and when you leave the tab; Study Hub opens it from there. If the Study Hub button turns red, tap it and press Save to renew Google access. Renaming the notebook updates the same Study Hub note. Last sent: ${esc2(at)}.</div>
       <div class="btnrow" style="margin-top:12px"><button class="pbtn primary" data-save>Save and sync now</button><button class="pbtn" data-out>Sign out of Study Hub</button><button class="pbtn" data-x>Close</button></div>
       <details style="margin-top:12px"><summary class="note">Always-on upload (no hourly Google tap): ${SHH?.url ? 'on' : 'off'}</summary>
@@ -3416,7 +3402,7 @@ async function openShModal() {
     card.querySelector('[data-hoff]').onclick = async () => { SHH = null; HT.tok = null; LS.set('shHelper', null); await SH.setCfg('inkboard-drive-helper', null).catch(() => {}); hmsg('Off. Uploads use your Google sign-in again (renew with a tap each hour).'); };
     card.querySelector('[data-save]').onclick = async () => {
       if (card.querySelector('#shOn').checked) driveTok().catch(() => {});   // ask Google now, while this is still the tap
-      LS.set('shAutoAll', card.querySelector('#shAll').checked); nb.shub = { ...(nb.shub || {}), on: card.querySelector('#shOn').checked, off: !card.querySelector('#shOn').checked, auto: false, subject: card.querySelector('#shS').value, share: card.querySelector('#shShare').value, link: card.querySelector('#shLink').value }; saveSoon(); closeModal();
+      nb.shub = { ...(nb.shub || {}), on: card.querySelector('#shOn').checked, subject: card.querySelector('#shS').value, share: card.querySelector('#shShare').value, link: card.querySelector('#shLink').value }; saveSoon(); closeModal();
       if (nb.shub.on) shSync('manual');
     };
   };
