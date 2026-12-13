@@ -3346,7 +3346,10 @@ setInterval(() => shSync('timer'), 60e3);   // checks every minute, but only sen
 document.addEventListener('visibilitychange', () => { if (document.hidden) shSync('hidden'); });
 $('#btnStudyHub').onclick = () => openShModal();
 const brainDump = srcPick => openBrainDump({ icon, esc, toast, LS, S, renderPageImage, gotoPage }, srcPick);
-$('#btnBrain').onclick = () => brainDump();
+// (an older saved copy of the page may not have this button yet: add it, never stop the app over it)
+{ let bb = $('#btnBrain'); const shb = $('#btnStudyHub');
+  if (!bb && shb) { bb = document.createElement('button'); bb.className = 'tbtn'; bb.id = 'btnBrain'; bb.title = 'Brain Dump'; bb.innerHTML = icon('brain') + 'Brain Dump'; shb.before(bb); }
+  if (bb) bb.onclick = () => brainDump(); }
 async function openShModal() {
   const nb = S.nb; if (!nb) return;
   const esc2 = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
