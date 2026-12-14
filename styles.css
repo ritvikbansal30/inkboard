@@ -1522,3 +1522,15 @@ button:focus-visible{outline:2px solid #8b85ff;outline-offset:2px}
 #dictCap span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #dictCap b{font-weight:500;opacity:.6;font-size:12px;white-space:nowrap}
 @keyframes dictP{50%{transform:scale(1.5);opacity:.5}}
+/* sticky note card */
+.note-ed{position:fixed;z-index:85;background:var(--nc);border-radius:4px 4px 10px 10px;box-shadow:0 18px 40px rgba(40,30,10,.28),0 2px 6px rgba(0,0,0,.12);padding:6px 6px 4px}
+.note-ed canvas{display:block;width:100%;touch-action:none;cursor:crosshair;background:repeating-linear-gradient(to bottom,transparent 0,transparent 31px,rgba(110,90,30,.13) 31px,rgba(110,90,30,.13) 32px)}
+.ne-top{display:flex;align-items:center;gap:4px;padding:2px 2px 6px;position:relative}
+.ne-top .grow{flex:1}
+.ne-tape{position:absolute;left:50%;top:-16px;width:70px;height:18px;margin-left:-35px;background:rgba(232,160,160,.75);transform:rotate(-3deg)}
+.ne-top button{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:#5a4a16}
+.ne-top button svg{width:16px;height:16px}
+.ne-top button:hover{background:rgba(0,0,0,.07)}
+.ne-c,.ne-ink{width:22px!important;height:22px!important;border-radius:50%!important;background:var(--c)!important;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
+.ne-c.on,.ne-ink.on{box-shadow:0 0 0 2px #fff,0 0 0 4px #5a4a16!important}
+.ne-hint{font-size:11px;color:#6b5a1e;opacity:.7;padding:3px 4px 0}

@@ -340,6 +340,7 @@ function computeOps(it, live = false) {
   if (it.t === 'shape') return shapeOps(it);
   if (it.t === 'sym') return symOps(it);
   if (it.t === 'table') return tableOps(it);
+  if (it.t === 'note') return noteIconOps(it);
   return [];
 }
 function itemOps(it) { let o = opsCache.get(it); if (!o) { o = computeOps(it); opsCache.set(it, o); } return o; }
@@ -495,7 +496,7 @@ function itemHit(it, x, y, r) {
   if (usesRot(it)) { const [cx, cy] = rotCentre(it); [x, y] = rotPt(x, y, cx, cy, -it.rot * Math.PI / 180); const u = { ...it }; delete u.rot; return itemHit(u, x, y, r); }
   const b = itemBBox(it);
   if (x < b.x - r || x > b.x + b.w + r || y < b.y - r || y > b.y + b.h + r) return false;
-  if (it.t === 'text' || it.t === 'img' || (it.t === 'shape' && /tick|cross|star/.test(it.kind)) || it.t === 'table' || (it.t === 'sym' && inPoly(x, y, itemPolys(it)[0]))) return true;
+  if (it.t === 'text' || it.t === 'img' || it.t === 'note' || (it.t === 'shape' && /tick|cross|star/.test(it.kind)) || it.t === 'table' || (it.t === 'sym' && inPoly(x, y, itemPolys(it)[0]))) return true;
   if (it.t === 'sym') return false;
   const tol = r + it.size / 2;
   for (const poly of itemPolys(it)) {
@@ -1135,6 +1136,7 @@ function setViewLock(on) {
 stage.addEventListener('pointerdown', e => {
   stRect = null;
   if (e.target.closest?.('#selBar, #zoomCtl, .text-editor, .cell-editor, .crop-ui, .crop-bar')) return;
+  if (!S.editingText && S.tool !== 'select' && S.tool !== 'eraser' && e.button !== 2) { const q = evPt(e), n = noteAt(q.x, q.y); if (n) { e.preventDefault(); openNote(n); return; } }   // tap a sticky note: open it
   if (e.pointerType === 'pen') LS.set('seenPen', 1);
   // the pen touched down while a hand was dragging the page: that was the palm — put the page back where it was
   if (e.pointerType === 'pen' && (drag?.mode === 'tpan' || drag?.mode === 'tpinch') && performance.now() - drag.t0 < 900) {
@@ -2016,7 +2018,7 @@ async function imageToText(it) {
 function blankPage(bg = S.defaultBg, w = 1600, h = 900) { return { id: uid(), kind: 'blank', w, h, bg: { ...bg }, items: [] }; }
 function newInfBoard() { const p = blankPage(S.defaultBg, 3200, 2000); p.inf = true; return newNotebook('Untitled infinite board', [p]); }
 function newNotebook(name, pages) { return { id: uid(), name, created: Date.now(), updated: Date.now(), sources: {}, pages: pages || [blankPage()], lastPage: 0 }; }
-function gotoPage(i) {
+function gotoPage(i) { closeNote();
   if (S.editingText) finishText(); if (cellEd) finishCell();
   i = clamp(i, 0, S.nb.pages.length - 1); if (i !== S.pageIdx) haptic('page');
   selectPage(i); fitPage();
@@ -2935,6 +2937,7 @@ $('#pageMenu').onclick = e => openPageMenu(e.currentTarget);
 $('#btnInsert').onclick = e => menu(e.currentTarget, [
   { label: 'Blank page after this one…', icon: 'page', k: 'B', sub: 'Plain, lined or grid', tone: 'a', run: () => openAddPagePopover($('#addPage')) },
   { label: 'Table…', icon: 'table', sub: 'Rows and columns', tone: 'b', run: () => openTablePicker($('#btnInsert')) },
+  { label: 'Sticky note', icon: 'pen', sub: 'Tap it to write; prints open in the PDF', tone: 'c', run: insertNote },
   { label: 'Shapes & physics library', icon: 'atom', k: 'K', sub: 'Circuits, optics, mechanics', tone: 'c', run: () => toggleLib(true) },
   { label: 'Image…', icon: 'image', k: '⌘V', sub: 'Photo or screenshot', tone: 'd', run: () => pickFile('#fileImg', f => insertImage(f)) },
   { label: 'PDF pages after this one…', icon: 'file', sub: 'Add slides into this notebook', tone: 'e', run: () => pickFile('#filePdf', f => importPdf(f, true)) },
@@ -3286,7 +3289,7 @@ async function exportPdf(onlyAnnotated, range, sink, opt = {}) {
           }
           return;
         }
-        for (const op of itemOps(it)) {
+        for (const op of (it.t === 'note' ? noteCardOps(it, p.w, p.h) : itemOps(it))) {
           if (op.text != null) {
             const t = pdfSafe(op.text), fz = op.fs * s, fnt = op.bold ? fontB : font; let tw = 0; try { tw = fnt.widthOfTextAtSize(t, fz); } catch {}
             const ax = op.align === 'left' ? 0 : op.align === 'right' ? tw : tw / 2;
@@ -4473,6 +4476,69 @@ function insertTable(rows, cols) {
 const tFr = (a, n) => a && a.length === n ? a : Array(n).fill(1 / n);
 const tColX = (it, c) => { const f = tFr(it.cf, it.cols); let s = 0; for (let i = 0; i < c; i++) s += f[i]; return it.x + s * it.w; };
 const tRowY = (it, r) => { const f = tFr(it.rf, it.rows); let s = 0; for (let i = 0; i < r; i++) s += f[i]; return it.y + s * it.h; };
+/* ---------- Sticky notes: a small note icon on the page; tap it to open a card you write in.
+   In the exported PDF (Drive / Study Hub) the card is printed open, with the handwriting, where the note sits. ---------- */
+const NOTE_COLS = ['#fde68a', '#fbcfe8', '#bfdbfe', '#bbf7d0', '#fed7aa'];
+function noteIconOps(it) {
+  const { x, y, w, h } = it, f = w * 0.3, c = it.color || NOTE_COLS[0], ink = (it.strokes || []).length;
+  return [
+    { d: `M${r2(x)} ${r2(y)}H${r2(x + w)}V${r2(y + h - f)}L${r2(x + w - f)} ${r2(y + h)}H${r2(x)}Z`, fill: c, fillAlpha: 1, raw: 1, stroke: '#8a7a3a', width: w * 0.04, alpha: 0.55 },
+    { d: `M${r2(x + w)} ${r2(y + h - f)}H${r2(x + w - f)}V${r2(y + h)}Z`, fill: '#000000', fillAlpha: 0.16, raw: 1 },
+    ...(ink ? [{ d: `M${r2(x + w * 0.22)} ${r2(y + h * 0.32)}H${r2(x + w * 0.78)}M${r2(x + w * 0.22)} ${r2(y + h * 0.52)}H${r2(x + w * 0.62)}`, stroke: '#6b5a1e', width: w * 0.07, alpha: 0.75 }] : []),
+  ];
+}
+function noteCardPos(it, pw, ph) { const cw = it.cw, ch = it.ch; return { X: clamp(it.x, 0, Math.max(0, pw - cw)), Y: clamp(it.y, 0, Math.max(0, ph - ch)), cw, ch }; }
+function noteCardOps(it, pw = 1e9, ph = 1e9) {
+  const { X, Y, cw, ch } = noteCardPos(it, pw, ph), c = it.color || NOTE_COLS[0], ops = [];
+  ops.push({ d: `M${r2(X)} ${r2(Y)}H${r2(X + cw)}V${r2(Y + ch)}H${r2(X)}Z`, fill: c, fillAlpha: 0.97, raw: 1, stroke: '#8a7a3a', width: cw * 0.004, alpha: 0.5 });
+  ops.push({ d: `M${r2(X + cw * 0.38)} ${r2(Y - ch * 0.03)}H${r2(X + cw * 0.62)}V${r2(Y + ch * 0.05)}H${r2(X + cw * 0.38)}Z`, fill: '#e8a0a0', fillAlpha: 0.8, raw: 1 });   // tape
+  for (const st of it.strokes || []) ops.push({ d: svgFromOutline(getStroke(st.pts.map(([px, py, pr]) => [X + px * cw, Y + py * ch, pr]), { size: st.size * cw, thinning: 0.55, smoothing: 0.5, streamline: 0.4, simulatePressure: !st.pen, last: true })), fill: st.color, fillAlpha: 1, raw: 1 });
+  return ops;
+}
+function noteAt(x, y) { const its = S.nb ? curPage().items : [], pad = 6 / S.view.scale; for (let i = its.length - 1; i >= 0; i--) { const n = its[i]; if (n.t === 'note' && x >= n.x - pad && x <= n.x + n.w + pad && y >= n.y - pad && y <= n.y + n.h + pad) return n; } return null; }
+function insertNote() {
+  const p = curPage(), v = S.view, sz = 34 / Math.max(0.3, v.scale) * 1, cw = Math.min(p.w * 0.36, 560), ch = cw * 0.78;
+  const x = clamp((stage.clientWidth * 0.62 - v.x) / v.scale, 0, p.w - sz), y = clamp((stage.clientHeight * 0.3 - v.y) / v.scale, 0, p.h - sz);
+  const it = { id: uid(), t: 'note', x, y, w: sz, h: sz, cw, ch, color: NOTE_COLS[0], strokes: [] };
+  const before = p.items; p.items = [...before, it]; commit(p, before); invalidate('ink'); openNote(it);
+}
+let NOTE_ED = null;
+function closeNote() { NOTE_ED?.save(); NOTE_ED?.el.remove(); NOTE_ED = null; }
+function openNote(n) {
+  closeNote(); const p = curPage(), v = S.view, r = stage.getBoundingClientRect();
+  const el = document.createElement('div'); el.className = 'note-ed'; el.style.setProperty('--nc', n.color || NOTE_COLS[0]);
+  const W = Math.min(420, innerWidth - 24), H = Math.round(W * n.ch / n.cw);
+  el.style.width = W + 'px';
+  el.innerHTML = `<div class="ne-top"><span class="ne-tape"></span>${NOTE_COLS.map(c => `<button class="ne-c${c === (n.color || NOTE_COLS[0]) ? ' on' : ''}" data-c="${c}" style="--c:${c}"></button>`).join('')}<span class="grow"></span>
+    ${['#1f1d2b', '#2f6fde', '#d6455d'].map((c, i) => `<button class="ne-ink${i ? '' : ' on'}" data-ink="${c}" style="--c:${c}"></button>`).join('')}
+    <button data-undo title="Undo">${icon('undo')}</button><button data-del title="Delete note">${icon('trash')}</button><button data-x title="Close">${icon('x')}</button></div>
+    <canvas style="height:${H}px"></canvas><div class="ne-hint">Write with the pen · tap ✕ when done</div>`;
+  document.body.appendChild(el);
+  const sx = r.left + v.x + (n.x + n.w) * v.scale + 8, sy = r.top + v.y + n.y * v.scale;
+  el.style.left = clamp(sx, 8, innerWidth - W - 8) + 'px'; el.style.top = clamp(sy, 60, innerHeight - H - 70) + 'px';
+  const cv = el.querySelector('canvas'), dpr = Math.min(2, devicePixelRatio || 1); cv.width = W * dpr; cv.height = H * dpr; const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
+  let strokes = (n.strokes || []).map(s => ({ ...s })), cur = null, color = '#1f1d2b', penSeen = !!LS.get('seenPen', 0), dirty = false, nc = n.color || NOTE_COLS[0];
+  const draw = () => { ctx.clearRect(0, 0, W, H); for (const s of [...strokes, ...(cur ? [cur] : [])]) { ctx.fillStyle = s.color; ctx.fill(new Path2D(svgFromOutline(getStroke(s.pts.map(([x, y, pr]) => [x * W, y * H, pr]), { size: s.size * W, thinning: 0.55, smoothing: 0.5, streamline: 0.4, simulatePressure: !s.pen, last: s !== cur }))));} };
+  const pt = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height, e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5]; };
+  cv.onpointerdown = e => { if (e.pointerType === 'pen') penSeen = true; if (penSeen && e.pointerType === 'touch') return; e.preventDefault(); cv.setPointerCapture(e.pointerId); cur = { pts: [pt(e)], color, size: 0.0085, pen: e.pointerType === 'pen', id: e.pointerId }; };
+  cv.onpointermove = e => { if (!cur || e.pointerId !== cur.id) return; for (const x of (e.getCoalescedEvents?.() || [e])) cur.pts.push(pt(x)); draw(); };
+  cv.onpointerup = cv.onpointercancel = e => { if (!cur || e.pointerId !== cur.id) return; delete cur.id; strokes.push(cur); cur = null; dirty = true; draw(); };
+  el.addEventListener('pointerdown', e => e.stopPropagation()); el.addEventListener('keydown', e => e.stopPropagation());
+  el.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.c) { nc = b.dataset.c; el.style.setProperty('--nc', nc); el.querySelectorAll('.ne-c').forEach(x => x.classList.toggle('on', x === b)); dirty = true; }
+    if (b.dataset.ink) { color = b.dataset.ink; el.querySelectorAll('.ne-ink').forEach(x => x.classList.toggle('on', x === b)); }
+    if (b.hasAttribute('data-undo')) { strokes.pop(); dirty = true; draw(); }
+    if (b.hasAttribute('data-x')) closeNote();
+    if (b.hasAttribute('data-del')) { NOTE_ED = null; el.remove(); const pg = curPage(), before = pg.items; pg.items = before.filter(i => i.id !== n.id); commit(pg, before); invalidate('ink'); }
+  };
+  NOTE_ED = { el, id: n.id, save: () => {
+    if (!dirty) return; const pg = curPage(), before = pg.items, cur0 = before.find(i => i.id === n.id); if (!cur0) return;
+    pg.items = before.map(i => i.id === n.id ? { ...cur0, color: nc, strokes: strokes.map(s => ({ pts: s.pts.map(([x, y, pr]) => [Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4, Math.round(pr * 100) / 100]), color: s.color, size: s.size, pen: s.pen })) } : i);
+    commit(pg, before); invalidate('ink');
+  } };
+  draw();
+}
 function tableOps(it) {
   const { x, y, w, h, rows, cols, color } = it, lw = 1.6 * it.fs / 24, ops = [];
   if (it.header) ops.push({ d: `M${r2(x)} ${r2(y)}H${r2(x + w)}V${r2(tRowY(it, 1))}H${r2(x)}Z`, fill: color, fillAlpha: 0.09 });
