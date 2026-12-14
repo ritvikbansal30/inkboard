@@ -14,6 +14,9 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
+import android.speech.RecognizerIntent;
+import org.json.JSONObject;
+import java.util.ArrayList;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -191,6 +194,13 @@ public class MainActivity extends Activity {
     @Override protected void onPause() { web.onPause(); super.onPause(); }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req == 9) {   // speech to text: hand the words to the page
+            String txt = "";
+            if (res == RESULT_OK && data != null) { ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS); if (r != null && !r.isEmpty()) txt = r.get(0); }
+            final String js = "window.__speech&&window.__speech(" + JSONObject.quote(txt) + ")";
+            web.post(() -> web.evaluateJavascript(js, null));
+            return;
+        }
         if (req == 7 && fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data)); fileCb = null; }
     }
     /** inkboard://auth?t=… : the browser finished Google sign-in and hands the token back */
@@ -218,6 +228,14 @@ public class MainActivity extends Activity {
         /** Pen motor: works only after Oppo approval (to be wired to their SDK with the auth code). */
         @JavascriptInterface public boolean penVibrate(int type) { return false; }
         @JavascriptInterface public String version() { return "android-3"; }
+        // Speech to text with Android's own voice typing screen (no microphone permission needed by the app)
+        @JavascriptInterface public boolean listen(String lang) {
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang == null || lang.isEmpty() ? "en-IN" : lang);
+            i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak, and it becomes text");
+            try { runOnUiThread(() -> { try { startActivityForResult(i, 9); } catch (Exception e) { web.evaluateJavascript("window.__speech&&window.__speech(null)", null); } }); return true; } catch (Exception e) { return false; }
+        }
         @JavascriptInterface public void openExternal(String url) {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             runOnUiThread(() -> startActivity(i));
