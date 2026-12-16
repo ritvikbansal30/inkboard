@@ -3250,22 +3250,27 @@ async function exportPdf(onlyAnnotated, range, sink, opt = {}) {
     }
     const toImg = async cv => lite ? out.embedJpg(await (await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.8))).arrayBuffer()) : out.embedPng(await (await new Promise(r => cv.toBlob(r, 'image/png'))).arrayBuffer());
     let n = 0;
+    // Pages you added (blank / board pages, made at any size on any device) are scaled to the slides' width,
+    // so in a PDF viewer they show as big as the slides instead of shrunk.
+    let TW = 0; for (const p of pages) if (p.kind === 'pdf' && !p.rot) { const c0 = copied.get(p.src + '|' + p.idx); if (c0) { TW = c0.getCropBox().width; break; } }
     for (const p of pages) {
       let pg, ox = 0, oy = p.h, s = 1;
+      const k = TW && p.kind !== 'pdf' ? TW / p.w : TW && p.rot ? TW / p.w : 1, PW = p.w * k, PH = p.h * k;
+      if (k !== 1) { s = k; oy = PH; }
       if (p.kind === 'pdf' && p.rot) {          // a page you rotated: placed as a picture of the turned page
-        pg = out.addPage([p.w, p.h]); const cv = await renderPdfToCanvas(p, lite ? 1.5 : 2);
+        pg = out.addPage([PW, PH]); const cv = await renderPdfToCanvas(p, lite ? 1.5 : 2);
         const png = await toImg(cv);
-        pg.drawImage(png, { x: 0, y: 0, width: p.w, height: p.h });
+        pg.drawImage(png, { x: 0, y: 0, width: PW, height: PH });
       } else if (p.kind === 'pdf') {
         const k0 = p.src + '|' + p.idx; pg = copied.get(k0); if (!pg) [pg] = await out.copyPages(srcDocs[p.src], [p.idx]); else copied.delete(k0); out.addPage(pg);
         const cb = pg.getCropBox(); s = cb.width / p.w; ox = cb.x; oy = cb.y + cb.height;
       } else {
-        pg = out.addPage([p.w, p.h]); const bg = pageBg(p);
+        pg = out.addPage([PW, PH]); const bg = pageBg(p);
         if (bg.image) await loadImage(bg.image);
-        const k = lite ? 1.5 : 2, cv = document.createElement('canvas'); cv.width = Math.round(p.w * k); cv.height = Math.round(p.h * k);
-        const c2 = cv.getContext('2d'); c2.scale(k, k); drawBoardBg(c2, p, 1 / k);
+        const kr = lite ? 1.5 : 2, cv = document.createElement('canvas'); cv.width = Math.round(p.w * kr); cv.height = Math.round(p.h * kr);
+        const c2 = cv.getContext('2d'); c2.scale(kr, kr); drawBoardBg(c2, p, 1 / kr);
         const png = await toImg(cv);
-        pg.drawImage(png, { x: 0, y: 0, width: p.w, height: p.h });
+        pg.drawImage(png, { x: 0, y: 0, width: PW, height: PH });
       }
       DARK = isDarkPage(p);
       const AI = allItems(p), late = lateHighlights(AI), order = [...AI.filter(i => i.t === 'img' && !late.has(i)), ...AI.filter(i => i.t !== 'img' && !i.hl && UNDER(i) && !late.has(i)), ...AI.filter(i => i.hl && !late.has(i)), ...AI.filter(i => (!i.hl && !UNDER(i)) || late.has(i))];
@@ -5391,7 +5396,13 @@ function watchForNewVersion(reg) {
     b.querySelector('.x').onclick = () => b.remove();
     document.body.appendChild(b);
   };
-  reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'activated' || w.state === 'installed') show(); }); });
+  // Apply it by itself: right away on the home page, otherwise the next time you come back to the app (never mid-writing).
+  let pending = false;
+  const apply = () => { if (!pending || drag || S.editingText) return; saveNow(); setTimeout(() => location.reload(), 250); };
+  const got = () => { pending = true; show(); if (!home.hidden) apply(); };
+  reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'activated' || w.state === 'installed') got(); }); });
+  if (reg.waiting) got();
+  document.addEventListener('visibilitychange', () => { if (document.hidden && pending) saveNow(); else if (!document.hidden) apply(); });
   setInterval(() => reg.update().catch(() => {}), 5 * 60 * 1000);   // look for updates every 5 minutes
   document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
 }
