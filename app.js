@@ -3421,6 +3421,11 @@ function dictate() {
     window.__speech = t => { if (t == null) toast('Voice typing is not available on this tablet', 3000); else if (t) dictInsert(t); };
     if (!InkboardNative.listen('en-IN')) toast('Voice typing is not available here', 3000); return;
   }
+  if (window.InkboardNative && !InkboardNative.listen) {   // old Android app: no voice bridge yet
+    toast('Voice typing needs the newer Android app — downloading it now. Tap it to install; your notes stay.', 6000);
+    try { InkboardNative.openExternal('https://github.com/ritvikbansal30/inkboard/releases/download/android-latest/Inkboard.apk'); } catch {}
+    return;
+  }
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return toast(window.InkboardNative ? 'Update the Inkboard app to use voice typing' : 'Voice typing needs Chrome or Edge', 3500);
   const r = DICT.rec = new SR(); r.lang = LS.get('dictLang', 'en-IN'); r.continuous = true; r.interimResults = true;
