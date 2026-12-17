@@ -1383,6 +1383,7 @@ const endDrag = e => {
     case 'ink': {
       clearTimeout(d.holdT);
       if (d.raw && !d.straight) { const L = d.item.pts[d.item.pts.length - 1]; if (Math.hypot(L[0] - d.raw[0], L[1] - d.raw[1]) > 0.5 / S.view.scale) d.item.pts.push([r2(d.raw[0]), r2(d.raw[1]), L[2]]); }   // touch strokes are smoothed and trail the finger: finish exactly where it lifted
+      if (!d.touch && !d.straight) d.item.pts = trimHooks(d.item.pts, 1 / S.view.scale);
       const it = { ...d.item, id: uid() };
       if (S.tablet.scribble && !it.hl && !d.snap && !d.straight && scribbleErase(page, it, !!d.touch)) { invalidate('ink'); break; }
       const before = page.items; page.items = [...before, it]; commit(page, before);
@@ -1474,6 +1475,23 @@ function arrowHeadFor(pts) {
   const atEnd = near(line.x2, line.y2), atStart = near(line.x1, line.y1); if (!atEnd && !atStart) return null;
   const ar = atEnd ? { kind: 'arrow', x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2 } : { kind: 'arrow', x1: line.x2, y1: line.y2, x2: line.x1, y2: line.y1 };
   return { prev, ar };
+}
+// The pen wobbles as it lands and lifts: a few crowded points that double back. The ink outline folds over itself there,
+// so the start or end of a stroke (the top of a P, the end of a 1) looked smudged. Drop those tiny hooks; real strokes are untouched.
+function trimHooks(pts, px) {
+  if (pts.length < 6) return pts;
+  const D = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const trim = P => {
+    let k = P.length - 1;
+    while (k > 2 && D(P[k], P[k - 1]) < 1.2 * px) k--;                       // points piled on one spot
+    // a last little piece (under ~4 px) that turns back on the stroke is the lift hook
+    let j = k, len = 0; while (j > 2 && len + D(P[j], P[j - 1]) < 4 * px) { len += D(P[j], P[j - 1]); j--; }
+    if (j < k && j > 2) { const a = [P[j][0] - P[j - 2][0], P[j][1] - P[j - 2][1]], b = [P[k][0] - P[j][0], P[k][1] - P[j][1]];
+      if (a[0] * b[0] + a[1] * b[1] < 0) k = j; }
+    return P.slice(0, k + 1);
+  };
+  const out = trim(trim(pts).reverse()).reverse();
+  return out.length >= 2 ? out : pts;
 }
 function holdSnap() {
   if (!drag || drag.mode !== 'ink' || drag.item.pts.length < 4) return;
