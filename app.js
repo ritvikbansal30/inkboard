@@ -285,7 +285,7 @@ function ellipsePath(cx, cy, rx, ry) {
 }
 function arrowOps(ops, st, x1, y1, x2, y2, both) {
   const w = st.width, len = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / len, uy = (y2 - y1) / len;
-  const h = Math.min(len * (both ? 0.4 : 0.6), Math.max(12, w * 3.4 + 8)), hw = h * 0.52;
+  const h = Math.min(len * (both ? 0.4 : 0.6), w * 5 + 3), hw = h * 0.52;   // head sized by the line's thickness (a fixed minimum made it huge on thin arrows when zoomed in)
   const head = (tx, ty, dx, dy) => {
     const bx = tx - dx * h, by = ty - dy * h, px = -dy * hw, py = dx * hw, mx = tx - dx * h * 0.72, my = ty - dy * h * 0.72;
     return `M${r2(tx)} ${r2(ty)}L${r2(bx + px)} ${r2(by + py)}Q${r2(mx)} ${r2(my)} ${r2(bx - px)} ${r2(by - py)}Z`;
