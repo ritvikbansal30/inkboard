@@ -168,6 +168,10 @@ public class MainActivity extends Activity {
     static class InkWebView extends WebView {
         InkWebView(Context c) { super(c); }
         @Override public boolean dispatchTouchEvent(MotionEvent e) {
+            // (1.7) the pen's points go to the page as the screen reports them, like in Chrome. Without this the app's
+            // browser bunched them once per frame and the corners and tips of small letters were lost.
+            // Pen only, and only while touching (hover and fingers stay normal), so the page is not flooded.
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN && e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) requestUnbufferedDispatch(e);
             return super.dispatchTouchEvent(e);
         }
         @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {   // pen hover (palm rejection, cursor dot)
