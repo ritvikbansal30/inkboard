@@ -1265,6 +1265,9 @@ const onStageMove = e => {
   // while writing, only the pen that started the stroke adds to it: a resting palm or a second contact used to add its
   // positions to the line (stray marks and lines across earlier writing)
   if (drag?.pid != null && e.pointerId !== drag.pid) return;
+  // the pen is hovering again but its lift never arrived (happens on some Android tablets): end the stroke here,
+  // otherwise the hover path got drawn as ink, joining letters and dragging lines over earlier writing
+  if (drag?.mode === 'ink' && e.pointerType === 'pen' && e.buttons === 0 && !e.pressure) { endDrag(e); return; }
   const P = evPt(e); S.hover = P;
   if (!drag) { if (S.guide) { const gh = guideHit(P.x, P.y); stage.style.cursor = gh === 'rotate' ? 'alias' : gh === 'move' || (gh === 'edge' && S.tool !== 'ink') ? 'move' : baseCursor; invalidate('live'); } if (S.tool === 'eraser' || S.tool === 'laser' || S.tool === 'sym') invalidate('live'); return; }
   const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
