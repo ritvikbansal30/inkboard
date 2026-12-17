@@ -66,6 +66,8 @@ public class MainActivity extends Activity {
         setContentView(root);
         immersive();
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        // (1.8) back to how the app was set up before Dec 12 (the version that wrote cleanly): the page is drawn on its own GPU layer
+        web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         // Android 13+ "write in text boxes with the stylus": it outlines boxes in blue whenever the pen comes near them, and can steal a stroke. Off.
         // (1.6) stylus handwriting left at Android's default again: switching it off in 1.4/1.5 changed how the pen reached the page on the OnePlus Pad (letters lost their tips)
         if (Build.VERSION.SDK_INT >= 26) web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
@@ -171,10 +173,11 @@ public class MainActivity extends Activity {
             // (1.7) the pen's points go to the page as the screen reports them, like in Chrome. Without this the app's
             // browser bunched them once per frame and the corners and tips of small letters were lost.
             // Pen only, and only while touching (hover and fingers stay normal), so the page is not flooded.
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN && e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) requestUnbufferedDispatch(e);
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(e);
             return super.dispatchTouchEvent(e);
         }
         @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {   // pen hover (palm rejection, cursor dot)
+            if (e.getActionMasked() == MotionEvent.ACTION_HOVER_ENTER) requestUnbufferedDispatch(e);
             return super.dispatchGenericMotionEvent(e);
         }
     }

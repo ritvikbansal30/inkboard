@@ -6,8 +6,8 @@ android {
         applicationId 'app.inkboard'
         minSdk 29
         targetSdk 34
-        versionCode 8
-        versionName '1.7'
+        versionCode 9
+        versionName '1.8'
         // OnePlus/Oppo pen permission: paste the approval code Oppo gives you here (OCS IPE_PENCIL_CLIENT).
         manifestPlaceholders = [ocsAuthCode: (System.getenv('OCS_AUTH_CODE') ?: '')]
     }
