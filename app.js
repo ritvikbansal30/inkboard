@@ -252,6 +252,7 @@ const penK = () => S.tablet.screenPens === false ? 1 : 1 / S.view.scale;
 /* ================= geometry: items → drawable ops ================= */
 function svgFromOutline(pts) {
   if (!pts.length) return '';
+  const r2 = n => Math.round(n * 1000) / 1000;   // finer than elsewhere: on small PDF pages a letter is only a unit or two tall
   const d = ['M', r2(pts[0][0]), r2(pts[0][1]), 'Q'];
   for (let i = 0; i < pts.length; i++) {
     const [x0, y0] = pts[i], [x1, y1] = pts[(i + 1) % pts.length];
@@ -273,6 +274,15 @@ function oneEuro(st, x, y, t, level) {
   const speed = Math.hypot(st.dx, st.dy) * S.view.scale;            // screen px per second
   const k = a(STEADY_CUT[level] + 0.04 * speed);
   st.x += k * (x - st.x); st.y += k * (y - st.y); return [st.x, st.y];
+}
+// The stroke-outline library has fixed small distances built in, so it eats the corners and tips of writing whose
+// numbers are tiny: on a PDF with small pages (lots of zoom), a letter is only a unit or two tall. Work on a scaled-up
+// copy (pen size at least 8) and scale the outline back: every page and zoom now gets the same, full shape.
+function inkOutline(it, last = true) {
+  const k = Math.max(1, 8 / Math.max(it.size || 1, 1e-3));
+  if (k === 1) return getStroke(it.pts, inkOptions(it, last));
+  const o = getStroke(it.pts.map(([x, y, p]) => [x * k, y * k, p]), { ...inkOptions(it, last), size: it.size * k });
+  return o.map(([x, y]) => [x / k, y / k]);
 }
 function inkOptions(it, last = true) {
   const st = STYLES[it.style] || STYLES.ballpoint;
@@ -336,7 +346,7 @@ function fixC(c) {
 }
 const opsCache = new WeakMap();
 function computeOps(it, live = false) {
-  if (it.t === 'ink') return [{ d: svgFromOutline(getStroke(it.pts, inkOptions(it, !live))), fill: it.color, fillAlpha: it.opacity }];
+  if (it.t === 'ink') return [{ d: svgFromOutline(inkOutline(it, !live)), fill: it.color, fillAlpha: it.opacity }];
   if (it.t === 'shape') return shapeOps(it);
   if (it.t === 'sym') return symOps(it);
   if (it.t === 'table') return tableOps(it);
