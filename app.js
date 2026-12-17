@@ -839,8 +839,7 @@ function followScroll() {
 const allItems = p => (p.base || p.others) ? [...(p.base || []), ...(p.others || []), ...p.items] : p.items;
 // Layers: pictures, diagrams and tables sit under the writing. Shapes and writing stack in the order you drew them,
 // so a filled shape hides what was written before it, and what you write afterwards sits on top.
-// A filled box (not a cover/blank-out) is a background you write on: it always sits under the writing, even ink written before it or after moving it.
-const UNDER = it => it.t === 'img' || it.t === 'sym' || it.t === 'table' || (it.t === 'shape' && it.fill && !it.cover);
+const UNDER = it => it.t === 'img' || it.t === 'sym' || it.t === 'table';
 // highlights normally go on their own layer (blended into the page); one drawn over an earlier filled shape joins the stack so it shows on top of the shape
 function lateHighlights(items) {
   const late = new Set(), boxes = [];
@@ -854,8 +853,7 @@ function lateHighlights(items) {
 function paintItems(ctx, items, dark) {
   const late = lateHighlights(items);
   for (const it of items) if (it.t === 'img' && !late.has(it)) drawItem(ctx, it);
-  for (const it of items) if (it.t !== 'img' && UNDER(it) && !late.has(it)) drawItem(ctx, it);
-  for (const it of items) if ((it.t !== 'img' && !UNDER(it)) || late.has(it)) { if (it.hl) ctx.globalCompositeOperation = dark ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.globalCompositeOperation = 'source-over'; }
+  for (const it of items) if (it.t !== 'img' || late.has(it)) { if (it.hl) ctx.globalCompositeOperation = dark ? 'screen' : 'multiply'; drawItem(ctx, it); ctx.globalCompositeOperation = 'source-over'; }
 }
 function drawInk() {
   const p = curPage(), hl = X.hl, ink = X.ink, obj = X.obj; DARK = isDarkPage(p);
