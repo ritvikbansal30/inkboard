@@ -35,12 +35,14 @@ export async function notes(subject) {
 export async function push(nb, file, subject, share, link, gd) {
   const c = await sb(); const { data: { session } } = await c.auth.getSession(); if (!session) throw new Error('Sign in to Study Hub first');
   const path = 'gdrive:' + gd, old = session.user.id + '/ink-' + nb.id + '.pdf';
-  const nid = link || 'ink-' + nb.id, name = (nb.name || 'Inkboard').replace(/[\\/:*?"<>|]+/g, '-') + '.pdf';
+  const nid = link || 'ink-' + nb.id, name = (nb.shub?.title || nb.name || 'Inkboard').replace(/[\\/:*?"<>|]+/g, '-') + '.pdf';
   // Linked to an existing Study Hub note: keep its title, subject and type; only its file is replaced.
   const f = link ? { path, size: file.size, mtime: Math.floor(Date.now() / 1000) } : { subject, name, kind: 'file', cat: 'annotated', path, size: file.size, mtime: Math.floor(Date.now() / 1000) };
   if (share === 'yes') f.shared = true; else if (share === 'no') f.shared = false;   // anything else: leave the sharing choice as set in Study Hub
   const ex = await c.from('notes').select('id,path').eq('id', nid).maybeSingle();
   if (link && !ex.data) throw new Error('The linked Study Hub note no longer exists. Open Study Hub sync and choose again.');
+  // The name in Study Hub is yours: syncing never renames a note, only an explicit new name typed in the sync box does
+  if (ex.data) { if (nb.shub?.rename) { f.name = name; if (subject) f.subject = subject; } else { delete f.name; delete f.subject; } }
   const r = ex.data ? await c.from('notes').update(f).eq('id', nid) : await c.from('notes').insert({ id: nid, ...f });
   if (r.error) throw r.error;
   // free the Study Hub storage the old copy used (earlier syncs, or the file a linked note had)

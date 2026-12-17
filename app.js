@@ -2031,7 +2031,12 @@ function selectPage(i) {
   const cur = document.querySelector('.thumb.cur'); cur?.classList.remove('cur');
   const th = document.querySelector(`.thumb[data-i="${i}"]`); if (th) { th.classList.add('cur'); th.scrollIntoView({ block: 'nearest' }); }
   // prefetch neighbours
-  [i + 1, i - 1, i + 2].forEach((j, n) => { const p = S.nb.pages[j]; if (p?.kind === 'pdf') setTimeout(() => ensurePdf(p, S.view.scale * DPR()), 60 + n * 60); });
+  // prefetch neighbours, but only while the pen is resting: rendering PDF pages right as you start writing on a new page made the pen lag
+  const nb0 = S.nb, want = [i + 1, i - 1, i + 2].map(j => S.nb.pages[j]).filter(p => p?.kind === 'pdf');
+  const pre = () => { if (S.nb !== nb0 || S.pageIdx !== i || !want.length) return;
+    if (drag || Date.now() - lastTouch < 900) return setTimeout(pre, 700);
+    ensurePdf(want.shift(), S.view.scale * DPR()); if (want.length) setTimeout(pre, 400); };
+  setTimeout(pre, 1200);
   LS.set('lp:' + S.nb.id, i);   // remember the page cheaply (saving the whole notebook on every page turn made flipping stutter)
 }
 function updatePageUI() {
@@ -3332,7 +3337,8 @@ let shBusy = false; const SH_GAP = 45 * 60e3, SH_HIDE = 2 * 60e3, SH_IDLE = 2 * 
 // Building the PDF of a big notebook keeps the computer busy, so background uploads wait until nobody has touched the board for 2 minutes.
 let lastTouch = Date.now(); for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, () => { lastTouch = Date.now(); }, { capture: true, passive: true });
 // why: 'manual' (button), 'leave' (switching notebook), 'open' / 'token' (catch up), 'hidden', 'timer'
-async function shSync(why, nb = S.nb) { if (!nb || nb.shared || !nb.shub || !nb.shub.on || shBusy || !SH.isOwner(CLOUD?.user)) return;
+async function shSync(why, nb = S.nb) { if (why === 'manual' && shBusy) return toast('Already sending to Study Hub — one moment', 2500);
+  if (!nb || nb.shared || !nb.shub || !(nb.shub.on || why === 'manual') || shBusy || !SH.isOwner(CLOUD?.user)) return;
   const key = pdfKeyOf(nb), manual = why === 'manual';
   if (!manual) { if (key === nb.shub.key) return; const gap = why === 'timer' ? SH_GAP : why === 'hidden' ? SH_HIDE : 0; if (Date.now() - (nb.shub.at || 0) < gap) return;
     if ((why === 'timer' || why === 'open' || why === 'token') && Date.now() - lastTouch < SH_IDLE) return; }   // busy writing: try again later
@@ -3347,15 +3353,15 @@ async function shSync(why, nb = S.nb) { if (!nb || nb.shared || !nb.shub || !nb.
     else if (!tok) tok = await driveTok();   // straight from the tap, so Google's window is allowed
     if (!(await reach('Study Hub', () => SH.session()))) { if (manual) toast('Sign in to Study Hub first', 4000); return; }
     if (manual) toast('Building PDF for Study Hub…', 60000); else if (why === 'leave') toast('Sending the last changes to Study Hub…', 15000);
-    const hit = await makePdf(true); if (!hit || S.nb !== nb) return;
+    const hit = await makePdf(true); if (!hit || S.nb !== nb) { if (manual) toast('Study Hub sync stopped: the PDF could not be made (stay on this notebook and try again)', 6000); return; }
     if (manual) toast('Uploading to Google Drive…', 120000);
     const gd = await reach('Google Drive', () => shDriveUpload(nb, hit.file, tok, H ? 'h' : ''));
     await reach('Study Hub', () => SH.push(nb, hit.file, nb.shub.subject, nb.shub.share, nb.shub.link, gd));
-    nb.shub.key = key; nb.shub.at = Date.now(); shPending(false); saveSoon(); if (manual || why === 'leave') toast('Sent to Study Hub', 2000);
+    nb.shub.key = key; nb.shub.at = Date.now(); nb.shub.rename = false; nb.shub.err = ''; shPending(false); saveSoon(); if (manual || why === 'leave') toast('Sent to Study Hub', 2000);
   } catch (e) {
     console.warn('Study Hub sync', e); if (/401|invalid credentials/i.test(e?.message || '')) driveTokForget();
     const m = /popup|cancelled|closed/i.test(String(e?.code || e?.message)) ? 'Google sign-in was closed' : /has not been used|is disabled|accessNotConfigured/i.test(e?.message || '') ? 'Google Drive is not switched on for Inkboard yet (see setup)' : e?.message || String(e);
-    if (manual) toast('Study Hub sync failed: ' + m, 8000); else shPending(true);
+    nb.shub.err = m; saveSoon(); if (manual) toast('Study Hub sync failed: ' + m, 8000); else shPending(true);
   } finally { shBusy = false; }
 }
 const shPending = on => $('#btnStudyHub')?.classList.toggle('alert', !!on);
@@ -3368,7 +3374,7 @@ async function shDriveUpload(nb, file, tok, mode = '') {
   let fid = LS.get(fk, '');
   if (!id && fid) { try { const f = await gapi(`files/${fid}?fields=id,trashed`, {}, tok); if (f.trashed) fid = ''; } catch { fid = ''; } }
   if (!id && !fid) { fid = (await gapi('files?fields=id', { method: 'POST', body: JSON.stringify({ name: 'Inkboard notes (Study Hub)', mimeType: 'application/vnd.google-apps.folder' }) }, tok)).id; LS.set(fk, fid); }
-  const meta = id ? { name: file.name } : { name: file.name, parents: [fid], description: 'Inkboard notebook, shown in Study Hub' };
+  const meta = id ? {} : { name: file.name, parents: [fid], description: 'Inkboard notebook, shown in Study Hub' };
   const init = await fetch(`https://www.googleapis.com/upload/drive/v3/files${id ? '/' + id : ''}?uploadType=resumable&fields=id`, { method: id ? 'PATCH' : 'POST',
     headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': 'application/pdf', 'X-Upload-Content-Length': String(file.size) }, body: JSON.stringify(meta) });
   if (!init.ok) { let m = init.status + ''; try { m = (await init.json()).error?.message || m; } catch {} throw new Error(m); }
@@ -3460,12 +3466,15 @@ async function openShModal() {
     if (!subs.length) { try { subs = await SH.subjects(); LS.set('shSubs', subs); } catch {} }
     else SH.subjects().then(x => { if (x?.length && JSON.stringify(x) !== JSON.stringify(subs)) LS.set('shSubs', x); }).catch(() => {});
     const sh = nb.shub || {}, at = sh.at ? new Date(sh.at).toLocaleString() : 'never';
-    card.innerHTML = `<h2>Study Hub sync</h2><div class="sub">${esc2(nb.name)}</div>
+    card.innerHTML = `<h2>Study Hub sync</h2><div class="sub">${esc2(nb.name)} · last sent: ${esc2(at)}${sh.err ? ` · <span style="color:#e5484d">last try failed: ${esc2(sh.err)}</span>` : ''}</div>
+      <label class="note" style="display:block;margin:10px 0 4px">Name in Study Hub</label>
+      <input id="shT" style="width:100%" value="${esc2(sh.title || nb.name)}">
+      <div class="note">Syncing never renames it. Change it here to rename.</div>
       <label class="note" style="display:block;margin:10px 0 4px">Subject in Study Hub</label>
       <select id="shS" style="width:100%">${subs.map(s => `<option value="${esc2(s.code)}" ${s.code === sh.subject ? 'selected' : ''}>${esc2(s.name)}</option>`).join('') || '<option value="general">General</option>'}</select>
       <label class="note" style="display:block;margin:10px 0 4px">Already uploaded this to Study Hub?</label>
       <select id="shLink" style="width:100%"><option value="">No, create a new note</option></select>
-      <div class="note">Pick the existing note to replace its file with this notebook. Its title and sharing stay as they are.</div>
+      <div class="note">Pick an existing note to replace its file with this notebook. It takes the name above.</div>
       <label class="note" style="display:block;margin:10px 0 4px">Friends in Study Hub</label>
       <select id="shShare" style="width:100%"><option value="" ${!sh.share ? 'selected' : ''}>Leave as set in Study Hub</option><option value="yes" ${sh.share === 'yes' ? 'selected' : ''}>Share with friends (they get every update)</option><option value="no" ${sh.share === 'no' ? 'selected' : ''}>Keep private</option></select>
       <label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input id="shOn" type="checkbox" ${sh.on ? 'checked' : ''}> Keep this notebook synced</label>
@@ -3481,6 +3490,7 @@ async function openShModal() {
       sel.innerHTML = '<option value="">No, create a new note</option>' + list.map(n => `<option value="${esc2(n.id)}" ${n.id === sh.link ? 'selected' : ''}>${esc2(n.name)}</option>`).join('');
     };
     card.querySelector('#shS').onchange = () => { sh.link = ''; fillLinks(); }; fillLinks();
+    card.querySelector('#shLink').onchange = e => { const o = e.target.selectedOptions[0]; if (o?.value) card.querySelector('#shT').value = o.textContent.replace(/\.pdf$/i, ''); };
     card.querySelector('[data-out]').onclick = async () => { await SH.logout(); LS.set('shSignedIn', false); draw(); };
     const hmsg = t => { card.querySelector('#shHMsg').textContent = t; };
     card.querySelector('[data-hsave]').onclick = async () => {
@@ -3492,9 +3502,11 @@ async function openShModal() {
     };
     card.querySelector('[data-hoff]').onclick = async () => { SHH = null; HT.tok = null; LS.set('shHelper', null); await SH.setCfg('inkboard-drive-helper', null).catch(() => {}); hmsg('Off. Uploads use your Google sign-in again (renew with a tap each hour).'); };
     card.querySelector('[data-save]').onclick = async () => {
-      if (card.querySelector('#shOn').checked) driveTok().catch(() => {});   // ask Google now, while this is still the tap
-      nb.shub = { ...(nb.shub || {}), on: card.querySelector('#shOn').checked, subject: card.querySelector('#shS').value, share: card.querySelector('#shShare').value, link: card.querySelector('#shLink').value }; saveSoon(); closeModal();
-      if (nb.shub.on) shSync('manual');
+      if (!(await shHelper())) driveTok().catch(() => {});   // no always-on helper: ask Google now, while this is still the tap
+      const title = card.querySelector('#shT').value.trim() || nb.name, link = card.querySelector('#shLink').value, subject = card.querySelector('#shS').value;
+      const rename = !!sh.rename || title !== (sh.title || nb.name) || subject !== sh.subject || link !== (sh.link || '');
+      nb.shub = { ...(nb.shub || {}), title, rename, on: card.querySelector('#shOn').checked, subject, share: card.querySelector('#shShare').value, link }; saveSoon(); closeModal();
+      shSync('manual');
     };
   };
   draw();
