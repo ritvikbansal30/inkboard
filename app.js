@@ -647,7 +647,7 @@ function resizeCanvases() {
   const budget = fastLevel() === 2 ? 2.2e6 : 4.2e6;
   DPR_CAP = fastMode() && w * h * raw * raw > budget * 1.2 ? Math.max(fastLevel() === 2 ? 0.75 : 1, Math.sqrt(budget / (w * h))) : 0;
   const d = DPR(); stRect = null; tipBox = null;
-  for (const [k, c] of Object.entries(C)) if (k !== 'tip') { c.width = Math.round(w * d); c.height = Math.round(h * d); }
+  for (const [k, c] of Object.entries(C)) if (k !== 'tip') { c.width = Math.round(w * d); c.height = Math.round(h * d); c.__gen = (c.__gen || 0) + 1; }
   sizeTip(TIP_CSS);
   invalidate('bg', 'ink', 'live');
 }
@@ -881,7 +881,7 @@ function drawLive() {
   DARK = isDarkPage(curPage());
   if (drag?.mode === 'ink' && canDrawIncrementally(drag)) return drawInkIncrement(X.live, drag);
   clearTip();
-  const ctx = X.live; clearCtx(ctx); setView(ctx);
+  const ctx = X.live; clearCtx(ctx); ctx.canvas.__gen = (ctx.canvas.__gen || 0) + 1; setView(ctx);
   const sc = S.view.scale;
   drawGuide(ctx, sc);
   drawTextSel(ctx);
@@ -4673,7 +4673,7 @@ function canDrawIncrementally(d) {
   return !it.hl && (it.opacity ?? 1) >= 1 && !varies && !S.laser.length;
 }
 function drawInkIncrement(ctx, d) {
-  const it = d.item, pts = it.pts, v = S.view, key = v.scale + ',' + v.x + ',' + v.y;
+  const it = d.item, pts = it.pts, v = S.view, key = v.scale + ',' + v.x + ',' + v.y + ',' + ctx.canvas.width + 'x' + ctx.canvas.height + ',' + (ctx.canvas.__gen || 0);   // a resized/cleared layer must be redrawn whole, or only fresh pieces of the stroke show
   if (!d.inc || d.inc.key !== key) {
     clearCtx(ctx); setView(ctx); drawGuide(ctx, v.scale); drawLiveInk(ctx, it);
     d.inc = { key, i: Math.max(1, pts.length - 1) }; drawTip(d); return;
