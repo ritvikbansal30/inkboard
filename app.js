@@ -184,11 +184,10 @@ const DB = {
 
 /* ================= pens & palettes ================= */
 const STYLES = {
-  // low smoothing: the finished stroke must match what you saw while writing (higher values cut the tips off small letters)
-  ballpoint: { label: 'Ballpoint', thinning: 0.22, smoothing: 0.3, streamline: 0.1, taper: 0 },
-  fountain: { label: 'Fountain', thinning: 0.68, smoothing: 0.35, streamline: 0.15, taper: 0 },
+  ballpoint: { label: 'Ballpoint', thinning: 0.22, smoothing: 0.62, streamline: 0.45, taper: 0 },
+  fountain: { label: 'Fountain', thinning: 0.68, smoothing: 0.62, streamline: 0.5, taper: 0 },
   brush: { label: 'Brush', thinning: 0.82, smoothing: 0.72, streamline: 0.55, taper: 35 },
-  marker: { label: 'Marker', thinning: 0, smoothing: 0.3, streamline: 0.1, taper: 0 },
+  marker: { label: 'Marker', thinning: 0, smoothing: 0.6, streamline: 0.5, taper: 0 },
   highlighter: { label: 'Highlighter', thinning: 0, smoothing: 0.75, streamline: 0.62, taper: 0 },
 };
 const DEFAULT_PRESETS = [
@@ -648,7 +647,7 @@ function resizeCanvases() {
   const budget = fastLevel() === 2 ? 2.2e6 : 4.2e6;
   DPR_CAP = fastMode() && w * h * raw * raw > budget * 1.2 ? Math.max(fastLevel() === 2 ? 0.75 : 1, Math.sqrt(budget / (w * h))) : 0;
   const d = DPR(); stRect = null; tipBox = null;
-  for (const [k, c] of Object.entries(C)) if (k !== 'tip') { c.width = Math.round(w * d); c.height = Math.round(h * d); c.__gen = (c.__gen || 0) + 1; }
+  for (const [k, c] of Object.entries(C)) if (k !== 'tip') { c.width = Math.round(w * d); c.height = Math.round(h * d); }
   sizeTip(TIP_CSS);
   invalidate('bg', 'ink', 'live');
 }
@@ -882,7 +881,7 @@ function drawLive() {
   DARK = isDarkPage(curPage());
   if (drag?.mode === 'ink' && canDrawIncrementally(drag)) return drawInkIncrement(X.live, drag);
   clearTip();
-  const ctx = X.live; clearCtx(ctx); ctx.canvas.__gen = (ctx.canvas.__gen || 0) + 1; setView(ctx);
+  const ctx = X.live; clearCtx(ctx); setView(ctx);
   const sc = S.view.scale;
   drawGuide(ctx, sc);
   drawTextSel(ctx);
@@ -1141,7 +1140,6 @@ stage.addEventListener('pointerdown', e => {
   if (e.target.closest?.('#selBar, #zoomCtl, .text-editor, .cell-editor, .crop-ui, .crop-bar')) return;
   if (!S.editingText && S.tool !== 'select' && S.tool !== 'eraser' && e.button !== 2) { const q = evPt(e), n = noteAt(q.x, q.y); if (n) { e.preventDefault(); openNote(n); return; } }   // tap a sticky note: open it
   if (e.pointerType === 'pen') LS.set('seenPen', 1);
-  if (e.pointerType === 'pen' && drag?.mode === 'ink' && drag.pid !== e.pointerId) endDrag();   // the last stroke's lift was missed: finish it before starting the next
   // the pen touched down while a hand was dragging the page: that was the palm — put the page back where it was
   if (e.pointerType === 'pen' && (drag?.mode === 'tpan' || drag?.mode === 'tpinch') && performance.now() - drag.t0 < 900) {
     S.view.x = drag.vx; S.view.y = drag.vy; if (drag.s0) S.view.scale = drag.s0; clearTimeout(drag.holdT); drag = null; touches.clear(); viewChanged(); invalidate('ink');
@@ -1263,9 +1261,6 @@ const onStageMove = e => {
   // take every point once, newest first wins, whichever event brings it
   if (e.type === 'pointerrawupdate' && (drag?.mode !== 'ink' || e.pointerId !== drag.pid)) return;
   if (e.pointerType === 'touch' && touches.has(e.pointerId)) { touchMove(e); return; }
-  // while writing, only the pen that started the stroke adds to it: a resting palm or a second contact used to add its
-  // positions to the line (stray marks and lines across earlier writing)
-  if (drag?.pid != null && e.pointerId !== drag.pid) return;
   const P = evPt(e); S.hover = P;
   if (!drag) { if (S.guide) { const gh = guideHit(P.x, P.y); stage.style.cursor = gh === 'rotate' ? 'alias' : gh === 'move' || (gh === 'edge' && S.tool !== 'ink') ? 'move' : baseCursor; invalidate('live'); } if (S.tool === 'eraser' || S.tool === 'laser' || S.tool === 'sym') invalidate('live'); return; }
   const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
@@ -1372,7 +1367,6 @@ if (RAW_INPUT) stage.addEventListener('pointerrawupdate', onStageMove);
 const endDrag = e => {
   if (e?.pointerType === 'touch' && touches.has(e.pointerId)) { touchUp(e); return; }
   if (!drag) return;
-  if (e && drag.pid != null && e.pointerId != null && e.pointerId !== drag.pid) return;   // a palm lifting no longer ends (cuts) the pen's stroke
   const d = drag; drag = null; const page = curPage();
   stage.classList.remove('panning');
   switch (d.mode) {
@@ -1472,23 +1466,6 @@ function arrowHeadFor(pts) {
   const atEnd = near(line.x2, line.y2), atStart = near(line.x1, line.y1); if (!atEnd && !atStart) return null;
   const ar = atEnd ? { kind: 'arrow', x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2 } : { kind: 'arrow', x1: line.x2, y1: line.y2, x2: line.x1, y2: line.y1 };
   return { prev, ar };
-}
-// The pen wobbles as it lands and lifts: a few crowded points that double back. The ink outline folds over itself there,
-// so the start or end of a stroke (the top of a P, the end of a 1) looked smudged. Drop those tiny hooks; real strokes are untouched.
-function trimHooks(pts, px) {
-  if (pts.length < 6) return pts;
-  const D = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  const trim = P => {
-    let k = P.length - 1;
-    while (k > 2 && D(P[k], P[k - 1]) < 1.2 * px) k--;                       // points piled on one spot
-    // a last little piece (under ~4 px) that turns back on the stroke is the lift hook
-    let j = k, len = 0; while (j > 2 && len + D(P[j], P[j - 1]) < 4 * px) { len += D(P[j], P[j - 1]); j--; }
-    if (j < k && j > 2) { const a = [P[j][0] - P[j - 2][0], P[j][1] - P[j - 2][1]], b = [P[k][0] - P[j][0], P[k][1] - P[j][1]];
-      if (a[0] * b[0] + a[1] * b[1] < 0) k = j; }
-    return P.slice(0, k + 1);
-  };
-  const out = trim(trim(pts).reverse()).reverse();
-  return out.length >= 2 ? out : pts;
 }
 function holdSnap() {
   if (!drag || drag.mode !== 'ink' || drag.item.pts.length < 4) return;
@@ -2056,12 +2033,7 @@ function selectPage(i) {
   const cur = document.querySelector('.thumb.cur'); cur?.classList.remove('cur');
   const th = document.querySelector(`.thumb[data-i="${i}"]`); if (th) { th.classList.add('cur'); th.scrollIntoView({ block: 'nearest' }); }
   // prefetch neighbours
-  // prefetch neighbours, but only while the pen is resting: rendering PDF pages right as you start writing on a new page made the pen lag
-  const nb0 = S.nb, want = [i + 1, i - 1, i + 2].map(j => S.nb.pages[j]).filter(p => p?.kind === 'pdf');
-  const pre = () => { if (S.nb !== nb0 || S.pageIdx !== i || !want.length) return;
-    if (drag || Date.now() - lastTouch < 900) return setTimeout(pre, 700);
-    ensurePdf(want.shift(), S.view.scale * DPR()); if (want.length) setTimeout(pre, 400); };
-  setTimeout(pre, 1200);
+  [i + 1, i - 1, i + 2].forEach((j, n) => { const p = S.nb.pages[j]; if (p?.kind === 'pdf') setTimeout(() => ensurePdf(p, S.view.scale * DPR()), 60 + n * 60); });
   LS.set('lp:' + S.nb.id, i);   // remember the page cheaply (saving the whole notebook on every page turn made flipping stutter)
 }
 function updatePageUI() {
@@ -4688,7 +4660,7 @@ function canDrawIncrementally(d) {
   return !it.hl && (it.opacity ?? 1) >= 1 && !varies && !S.laser.length;
 }
 function drawInkIncrement(ctx, d) {
-  const it = d.item, pts = it.pts, v = S.view, key = v.scale + ',' + v.x + ',' + v.y + ',' + ctx.canvas.width + 'x' + ctx.canvas.height + ',' + (ctx.canvas.__gen || 0);   // a resized/cleared layer must be redrawn whole, or only fresh pieces of the stroke show
+  const it = d.item, pts = it.pts, v = S.view, key = v.scale + ',' + v.x + ',' + v.y;
   if (!d.inc || d.inc.key !== key) {
     clearCtx(ctx); setView(ctx); drawGuide(ctx, v.scale); drawLiveInk(ctx, it);
     d.inc = { key, i: Math.max(1, pts.length - 1) }; drawTip(d); return;
