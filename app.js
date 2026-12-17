@@ -1140,6 +1140,7 @@ stage.addEventListener('pointerdown', e => {
   if (e.target.closest?.('#selBar, #zoomCtl, .text-editor, .cell-editor, .crop-ui, .crop-bar')) return;
   if (!S.editingText && S.tool !== 'select' && S.tool !== 'eraser' && e.button !== 2) { const q = evPt(e), n = noteAt(q.x, q.y); if (n) { e.preventDefault(); openNote(n); return; } }   // tap a sticky note: open it
   if (e.pointerType === 'pen') LS.set('seenPen', 1);
+  if (e.pointerType === 'pen' && drag?.mode === 'ink' && drag.pid !== e.pointerId) endDrag();   // the last stroke's lift was missed: finish it before starting the next
   // the pen touched down while a hand was dragging the page: that was the palm — put the page back where it was
   if (e.pointerType === 'pen' && (drag?.mode === 'tpan' || drag?.mode === 'tpinch') && performance.now() - drag.t0 < 900) {
     S.view.x = drag.vx; S.view.y = drag.vy; if (drag.s0) S.view.scale = drag.s0; clearTimeout(drag.holdT); drag = null; touches.clear(); viewChanged(); invalidate('ink');
@@ -1261,6 +1262,9 @@ const onStageMove = e => {
   // take every point once, newest first wins, whichever event brings it
   if (e.type === 'pointerrawupdate' && (drag?.mode !== 'ink' || e.pointerId !== drag.pid)) return;
   if (e.pointerType === 'touch' && touches.has(e.pointerId)) { touchMove(e); return; }
+  // while writing, only the pen that started the stroke adds to it: a resting palm or a second contact used to add its
+  // positions to the line (stray marks and lines across earlier writing)
+  if (drag?.pid != null && e.pointerId !== drag.pid) return;
   const P = evPt(e); S.hover = P;
   if (!drag) { if (S.guide) { const gh = guideHit(P.x, P.y); stage.style.cursor = gh === 'rotate' ? 'alias' : gh === 'move' || (gh === 'edge' && S.tool !== 'ink') ? 'move' : baseCursor; invalidate('live'); } if (S.tool === 'eraser' || S.tool === 'laser' || S.tool === 'sym') invalidate('live'); return; }
   const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
@@ -1367,6 +1371,7 @@ if (RAW_INPUT) stage.addEventListener('pointerrawupdate', onStageMove);
 const endDrag = e => {
   if (e?.pointerType === 'touch' && touches.has(e.pointerId)) { touchUp(e); return; }
   if (!drag) return;
+  if (e && drag.pid != null && e.pointerId != null && e.pointerId !== drag.pid) return;   // a palm lifting no longer ends (cuts) the pen's stroke
   const d = drag; drag = null; const page = curPage();
   stage.classList.remove('panning');
   switch (d.mode) {
