@@ -1265,9 +1265,6 @@ const onStageMove = e => {
   // while writing, only the pen that started the stroke adds to it: a resting palm or a second contact used to add its
   // positions to the line (stray marks and lines across earlier writing)
   if (drag?.pid != null && e.pointerId !== drag.pid) return;
-  // the pen is hovering again but its lift never arrived (happens on some Android tablets): end the stroke here,
-  // otherwise the hover path got drawn as ink, joining letters and dragging lines over earlier writing
-  if (drag?.mode === 'ink' && e.pointerType === 'pen' && e.buttons === 0 && !e.pressure) { endDrag(e); return; }
   const P = evPt(e); S.hover = P;
   if (!drag) { if (S.guide) { const gh = guideHit(P.x, P.y); stage.style.cursor = gh === 'rotate' ? 'alias' : gh === 'move' || (gh === 'edge' && S.tool !== 'ink') ? 'move' : baseCursor; invalidate('live'); } if (S.tool === 'eraser' || S.tool === 'laser' || S.tool === 'sym') invalidate('live'); return; }
   const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
@@ -1383,7 +1380,6 @@ const endDrag = e => {
     case 'ink': {
       clearTimeout(d.holdT);
       if (d.raw && !d.straight) { const L = d.item.pts[d.item.pts.length - 1]; if (Math.hypot(L[0] - d.raw[0], L[1] - d.raw[1]) > 0.5 / S.view.scale) d.item.pts.push([r2(d.raw[0]), r2(d.raw[1]), L[2]]); }   // touch strokes are smoothed and trail the finger: finish exactly where it lifted
-      if (!d.touch && !d.straight) d.item.pts = trimHooks(d.item.pts, 1 / S.view.scale);
       const it = { ...d.item, id: uid() };
       if (S.tablet.scribble && !it.hl && !d.snap && !d.straight && scribbleErase(page, it, !!d.touch)) { invalidate('ink'); break; }
       const before = page.items; page.items = [...before, it]; commit(page, before);
