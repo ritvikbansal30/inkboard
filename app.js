@@ -184,10 +184,11 @@ const DB = {
 
 /* ================= pens & palettes ================= */
 const STYLES = {
-  ballpoint: { label: 'Ballpoint', thinning: 0.22, smoothing: 0.62, streamline: 0.45, taper: 0 },
-  fountain: { label: 'Fountain', thinning: 0.68, smoothing: 0.62, streamline: 0.5, taper: 0 },
+  // low smoothing: the finished stroke must match what you saw while writing (higher values cut the tips off small letters)
+  ballpoint: { label: 'Ballpoint', thinning: 0.22, smoothing: 0.3, streamline: 0.1, taper: 0 },
+  fountain: { label: 'Fountain', thinning: 0.68, smoothing: 0.35, streamline: 0.15, taper: 0 },
   brush: { label: 'Brush', thinning: 0.82, smoothing: 0.72, streamline: 0.55, taper: 35 },
-  marker: { label: 'Marker', thinning: 0, smoothing: 0.6, streamline: 0.5, taper: 0 },
+  marker: { label: 'Marker', thinning: 0, smoothing: 0.3, streamline: 0.1, taper: 0 },
   highlighter: { label: 'Highlighter', thinning: 0, smoothing: 0.75, streamline: 0.62, taper: 0 },
 };
 const DEFAULT_PRESETS = [
