@@ -2393,6 +2393,8 @@ function renderDock() {
       const more = `<button class="tool qs-more${t === 'shape' && !all.some(on) ? ' on' : ''}" data-tool="shape" title="More shapes, arrows and shape options (A/R/O/I)">${icon('dots')}</button>`;
       return (open ? all.map(btn).join('') : btn(last)) + fillBtn + more + `<button class="qs-tog" data-act="qstog" title="${open ? 'Fold the quick shapes' : 'Show all quick shapes'}">${icon(open ? 'left' : 'right')}</button>`;
     })() +
+    // 3D and drawing shapes from the library, one tap each (tap again for thickness)
+    `<div class="sep"></div>${SYM_QUICK.filter(k => SYMS[k]).map(k => `<button class="tool qsym${t === 'sym' && S.sym.kind === k ? ' on' : ''}" data-qsym="${k}" title="${esc(SYMS[k].name)} · tap again for thickness">${symIcon(k)}</button>`).join('')}` +
     '<div class="sep"></div>' +
     `<button class="tool er-btn${t === 'eraser' ? ' on' : ''}" data-er="any" title="Eraser (E) — click again for whole-stroke / precise (Shift+E)">${icon(S.eraser.mode === 'partial' ? 'eraserp' : 'eraser')}<span class="caret"></span></button>` +
     '<div class="sep"></div>' +
@@ -2537,6 +2539,10 @@ dock.addEventListener('click', e => {
     if (pp?.kind === 'laser' && S.tool === 'laser') return openToolPopover('laser', el);
     if (S.tool === 'ink' && S.activePreset === el.dataset.preset) return openPenPopover(el);
     selectPreset(el.dataset.preset);
+  } else if (el.dataset.qsym) { const k = el.dataset.qsym;
+    if (el.classList.contains('on')) return openSymPopover(el);
+    S.sym.kind = k; S.sym.color = penColor(); if (!S.sym.qsSized) S.sym.size = Math.max(2, (S.presets.find(p => p.id === S.lastPen)?.size || 2) * 1.15);
+    savePrefs(); setTool('sym');
   } else if (el.dataset.qs) { if (el.classList.contains('on') && !S.shape.fill) return openToolPopover('shape', el); quickShape(el.dataset.qs); }   // on a filled rectangle, tapping the rectangle gives a plain one
   else if (el.dataset.color) applyColor(el.dataset.color);
   else if (el.dataset.size) applySize(+el.dataset.size);
@@ -4443,6 +4449,26 @@ let libQ = '';
 // New shapes start at a comfortable on-screen size, whatever the page size or zoom.
 const placeScale = (dw = 300, dh = 200) => { const p = curPage(); return clamp(Math.min(0.85 / S.view.scale, (p ? p.w * 0.45 : 1e4) / dw, (p ? p.h * 0.45 : 1e4) / dh), 0.5, 8); };
 function newSym(kind, x, y) { const d = SYMS[kind], k = placeScale(d.w, d.h); return { t: 'sym', kind, x, y, w: d.w * k, h: d.h * k, color: S.sym.color, size: r2(S.sym.size * penK()), nat: S.sym.nat, rot: 0 }; }
+const SYM_QUICK = ['cube', 'cylinder', 'sphere', 'cone', 'axes3', 'axes2'];
+const symIconCache = new Map();
+function symIcon(k) {   // the shape's own drawing as a small picture for the toolbar
+  if (symIconCache.has(k)) return symIconCache.get(k);
+  const d = SYMS[k], ops = symOps({ t: 'sym', kind: k, x: 0, y: 0, w: d.w, h: d.h, color: '#000', size: Math.max(d.w, d.h) / 14 }), pad = Math.max(d.w, d.h) * 0.08;
+  const paths = ops.filter(o => o.d).map(o => `<path d="${o.d}" fill="${o.fill ? 'currentColor' : 'none'}" fill-opacity="${o.fill ? 0.25 : 0}" stroke="${o.stroke ? 'currentColor' : 'none'}" stroke-width="${o.width || 0}" stroke-linecap="round" stroke-linejoin="round"${o.dash ? ` stroke-dasharray="${o.dash.join(' ')}"` : ''}/>`).join('');
+  const svg = `<svg class="ic" viewBox="${-pad} ${-pad} ${d.w + pad * 2} ${d.h + pad * 2}" width="20" height="20">${paths}</svg>`;
+  symIconCache.set(k, svg); return svg;
+}
+function openSymPopover(anchor) {
+  const v = S.sym.size;
+  openPopover(anchor, `<div class="pp-slider"><div class="pp-sl-top"><span>Thickness</span><b data-v>${v}</b></div><input type="range" min="0.5" max="12" step="0.5" value="${v}" data-r></div>
+    <label class="toggle" style="margin-top:8px"><input type="checkbox" data-nat ${S.sym.nat ? 'checked' : ''}> Natural colours</label>
+    <button class="pbtn" data-lib style="margin-top:8px">${icon('atom')}All shapes…</button>`, p => {
+    const r = p.querySelector('[data-r]'), out = p.querySelector('[data-v]');
+    r.oninput = () => { S.sym.size = +r.value; S.sym.qsSized = true; out.textContent = r.value; savePrefs(); invalidate('live'); };
+    p.querySelector('[data-nat]').onchange = e => { S.sym.nat = e.target.checked; savePrefs(); invalidate('live'); };
+    p.querySelector('[data-lib]').onclick = () => { closePopover(); toggleLib(true); };
+  });
+}
 function toggleLib(force) {
   const show = force ?? lib.hidden;
   lib.hidden = !show;

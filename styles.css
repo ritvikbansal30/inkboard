@@ -1534,3 +1534,7 @@ button:focus-visible{outline:2px solid #8b85ff;outline-offset:2px}
 .ne-c,.ne-ink{width:22px!important;height:22px!important;border-radius:50%!important;background:var(--c)!important;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
 .ne-c.on,.ne-ink.on{box-shadow:0 0 0 2px #fff,0 0 0 4px #5a4a16!important}
 .ne-hint{font-size:11px;color:#6b5a1e;opacity:.7;padding:3px 4px 0}
+
+/* quick 3D/library shapes in the toolbar: desktop and smartboard; the tablet toolbar has no room, it keeps the library button */
+body.app-android .qsym { display: none; }
+.qsym .ic { width: 22px; height: 22px; }
