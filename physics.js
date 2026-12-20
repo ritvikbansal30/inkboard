@@ -8,7 +8,7 @@ const shade = hex => { const n = parseInt(hex.slice(1), 16), f = v => Math.round
 
 // Shapes are drawn in their design size (def.w × def.h) and mapped onto the placed box,
 // so lines, arrowheads and labels all grow together when a shape is enlarged.
-function builder(it, def) {
+export function builder(it, def) {
   const { x, y } = it, w = def.w, h = def.h, sx = it.w / w, sy = it.h / h, k = Math.max(0.2, Math.sqrt(sx * sy)), sw = (it.size || 2.5) * k;
   const a = (it.rot || 0) * PI / 180, cs = Math.cos(a), sn = Math.sin(a), fl = it.flip ? -1 : 1, cxw = x + it.w / 2, cyw = y + it.h / 2;
   const T = (lx, ly) => { const dx = (lx - w / 2) * sx * fl, dy = (ly - h / 2) * sy; return [r2(cxw + dx * cs - dy * sn), r2(cyw + dx * sn + dy * cs)]; };

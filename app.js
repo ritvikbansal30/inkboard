@@ -1,7 +1,8 @@
 // Inkboard — personal whiteboard + PDF annotator
 import { getStroke } from './vendor/perfect-freehand.mjs';
 import * as pdfjsLib from './vendor/pdf.min.mjs';
-import { SYMS, CHAPTERS, symOps } from './physics.js';
+import { SYMS, CHAPTERS, symOps, builder } from './physics.js';
+import { SOLID_KINDS, DIMS, defaultD3, solidOps, solidDrawing } from './solids.js';
 import { initCloud } from './cloud.js';
 import * as SH from './studyhub.js';
 import { FIREBASE_CONFIG } from './cloud-config.js';
@@ -348,7 +349,7 @@ const opsCache = new WeakMap();
 function computeOps(it, live = false) {
   if (it.t === 'ink') return [{ d: svgFromOutline(inkOutline(it, !live)), fill: it.color, fillAlpha: it.opacity }];
   if (it.t === 'shape') return shapeOps(it);
-  if (it.t === 'sym') return symOps(it);
+  if (it.t === 'sym') return it.d3 ? solidOps(it, builder) : symOps(it);
   if (it.t === 'table') return tableOps(it);
   if (it.t === 'note') return noteIconOps(it);
   return [];
@@ -1443,6 +1444,7 @@ stage.addEventListener('pointerleave', () => { if (!drag) { S.hover = null; inva
 stage.addEventListener('contextmenu', e => e.preventDefault());
 stage.addEventListener('dblclick', e => {
   const Pt = evPt(e), tb = tableAt(Pt.x, Pt.y);
+  if (S.tool !== 'ink') { const so = solidAt(Pt); if (so) { openSolid(so.id); return; } }
   if (tb && S.tool !== 'ink') { const [r, c] = cellAt(tb, Pt.x, Pt.y); S.sel.clear(); updateSelBar(); editCell(tb, r, c); return; }
   if (S.tool !== 'select') return;
   const P = evPt(e), hit = curPage().items.slice().reverse().find(it => it.t === 'text' && itemHit(it, P.x, P.y, 4 / S.view.scale));
@@ -1641,11 +1643,13 @@ function selBBox() {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 function updateSelBar() {
+  { const bar = $('#selBar'); if (bar && !bar.querySelector('[data-act=solid]')) { const b = document.createElement('button'); b.dataset.act = 'solid'; b.className = 'solb'; b.title = 'Open in 3D: turn, unfold, cut open, resize'; b.innerHTML = '<span style="font:600 12px/1 inherit;padding:0 4px">3D</span>'; bar.prepend(b); } }
   const bar = $('#selBar'); const b = S.sel.size && !drag && selBBox();
   renderTextBar();
   if (!b) { bar.hidden = true; invalidate('live'); return; }
   const v = S.view, its = selItems(); bar.hidden = false;
   bar.querySelectorAll('.symb').forEach(x => x.hidden = !its.some(i => i.t === 'sym'));
+  bar.querySelectorAll('.solb').forEach(x => x.hidden = !(its.length === 1 && its[0].d3));
   bar.querySelectorAll('.tbl').forEach(x => x.hidden = !(its.length === 1 && its[0].t === 'table'));
   bar.querySelectorAll('.imgb').forEach(x => x.hidden = !(its.length === 1 && its[0].t === 'img'));
   bar.querySelectorAll('.colb').forEach(x => x.hidden = its.every(i => i.t === 'img'));
@@ -4448,7 +4452,53 @@ const lib = $('#lib');
 let libQ = '';
 // New shapes start at a comfortable on-screen size, whatever the page size or zoom.
 const placeScale = (dw = 300, dh = 200) => { const p = curPage(); return clamp(Math.min(0.85 / S.view.scale, (p ? p.w * 0.45 : 1e4) / dw, (p ? p.h * 0.45 : 1e4) / dh), 0.5, 8); };
-function newSym(kind, x, y) { const d = SYMS[kind], k = placeScale(d.w, d.h); return { t: 'sym', kind, x, y, w: d.w * k, h: d.h * k, color: S.sym.color, size: r2(S.sym.size * penK()), nat: S.sym.nat, rot: 0 }; }
+function newSym(kind, x, y) { const d = SYMS[kind], k = placeScale(d.w, d.h), it = { t: 'sym', kind, x, y, w: d.w * k, h: d.h * k, color: S.sym.color, size: r2(S.sym.size * penK()), nat: S.sym.nat, rot: 0 };
+  if (SOLID_KINDS[kind]) { it.d3 = defaultD3(kind); const b = solidDrawing(kind, it.d3).box; it.h = it.w * b.h / b.w; }   // a real 3D solid: turn it, unfold it, cut it open (double-tap it)
+  return it; }
+// ---------- 3D solid editor: drag to turn, Solid / Cut open / Net, sizes, labels ----------
+function solidAt(P) { const p = curPage(); return p && p.items.slice().reverse().find(i => i.t === 'sym' && i.d3 && P.x >= i.x && P.x <= i.x + i.w && P.y >= i.y && P.y <= i.y + i.h); }
+function openSolid(id) {
+  const page = curPage(), it0 = page?.items.find(i => i.id === id); if (!it0?.d3) return;
+  document.querySelector('.solid-ed')?.remove();
+  const d3 = JSON.parse(JSON.stringify(it0.d3)), u = it0.w / (solidDrawing(it0.kind, it0.d3).box.w * 100);
+  const ed = document.createElement('div'); ed.className = 'solid-ed';
+  const name = { cube: 'Cube / cuboid', cylinder: 'Cylinder', cone: 'Cone', sphere: 'Sphere' }[it0.kind];
+  ed.innerHTML = `<div class="se-card"><div class="se-head"><b>${name}</b><span class="se-tip">Drag the shape to turn it</span><button class="ibtn" data-x title="Close">${icon('x')}</button></div>
+    <canvas width="760" height="520"></canvas>
+    <div class="se-modes">${[['solid', 'Solid'], ['cut', 'Cut open'], ['net', 'Unfold (net)']].map(([m, n]) => `<button data-m="${m}">${n}</button>`).join('')}</div>
+    <div class="se-dims">${DIMS[it0.kind].map(([k, n]) => `<label><span>${n}</span><input type="range" min="0.2" max="3" step="0.05" data-d="${k}" value="${d3.dims[k]}"><b data-o="${k}">${d3.dims[k]}</b></label>`).join('')}</div>
+    <div class="se-foot"><label class="toggle"><input type="checkbox" data-l ${d3.labels ? 'checked' : ''}> Labels</label>
+      <button class="pbtn" data-reset>Reset view</button><span style="flex:1"></span><button class="pbtn" data-cancel>Cancel</button><button class="pbtn primary" data-ok>Put on page</button></div></div>`;
+  document.body.appendChild(ed);
+  const cv = ed.querySelector('canvas'), ctx = cv.getContext('2d');
+  const draw = () => {
+    ed.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('on', b.dataset.m === d3.mode));
+    ed.querySelector('.se-tip').textContent = d3.mode === 'net' ? 'The flat net: dashed lines are the folds' : 'Drag the shape to turn it';
+    const b = solidDrawing(it0.kind, d3).box, s = Math.min((cv.width - 70) / (b.w * 100), (cv.height - 70) / (b.h * 100)), W = b.w * 100 * s, H = b.h * 100 * s;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height);
+    DARK = false; drawOps(ctx, solidOps({ ...it0, rot: 0, flip: false, x: (cv.width - W) / 2, y: (cv.height - H) / 2, w: W, h: H, color: lum(it0.color || '#111111') > 0.8 ? '#111111' : it0.color, size: 2.4 / s, d3 }, builder));
+  };
+  let rot = null;
+  cv.addEventListener('pointerdown', e => { if (d3.mode === 'net') return; rot = { x: e.clientX, y: e.clientY, yaw: d3.yaw, pitch: d3.pitch }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', e => { if (!rot) return; d3.yaw = rot.yaw + (e.clientX - rot.x) * 0.5; d3.pitch = clamp(rot.pitch + (e.clientY - rot.y) * 0.5, -89, 89); draw(); });
+  const endRot = () => { rot = null; }; cv.addEventListener('pointerup', endRot); cv.addEventListener('pointercancel', endRot);
+  ed.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { d3.mode = b.dataset.m; draw(); });
+  ed.querySelectorAll('[data-d]').forEach(r => r.oninput = () => { d3.dims[r.dataset.d] = +r.value; ed.querySelector(`[data-o="${r.dataset.d}"]`).textContent = r.value; draw(); });
+  ed.querySelector('[data-l]').onchange = e => { d3.labels = e.target.checked; draw(); };
+  ed.querySelector('[data-reset]').onclick = () => { const d = defaultD3(it0.kind); d3.yaw = d.yaw; d3.pitch = d.pitch; draw(); };
+  const close = () => ed.remove();
+  ed.querySelector('[data-x]').onclick = close; ed.querySelector('[data-cancel]').onclick = close;
+  ed.addEventListener('pointerdown', e => { if (e.target === ed) close(); });
+  ed.addEventListener('keydown', e => e.stopPropagation());
+  ed.querySelector('[data-ok]').onclick = () => {
+    const pg = curPage(), cur = pg.items.find(i => i.id === id); if (!cur) return close();
+    const b = solidDrawing(cur.kind, d3).box, w = b.w * 100 * u, h = b.h * 100 * u, cx = cur.x + cur.w / 2, cy = cur.y + cur.h / 2;
+    const before = pg.items; pg.items = pg.items.map(i => i.id === id ? { ...i, d3, w, h, x: cx - w / 2, y: cy - h / 2 } : i); commit(pg, before);
+    invalidate('ink'); if (S.sel.size) updateSelBar(); close();
+  };
+  draw();
+}
+
 const SYM_QUICK = ['cube', 'cylinder', 'sphere', 'cone', 'axes3', 'axes2'];
 const symIconCache = new Map();
 function symIcon(k) {   // the shape's own drawing as a small picture for the toolbar
@@ -4657,6 +4707,7 @@ function tableEdit(id, op) {
 $('#selBar').addEventListener('click', e => {
   const act = e.target.closest('button')?.dataset.act; if (!act) return;
   const its = selItems();
+  if (act === 'solid') { if (its[0]?.d3) openSolid(its[0].id); return; }
   if (act === 'rotl') rotSel(-15); else if (act === 'rotr') rotSel(15); else if (act === 'flip') flipSel();
   else if (act === 'fill') {   // fill on/off for the selected shapes
     const page = curPage(), ids = new Set(its.filter(i => i.t === 'shape' && !i.cover && !/line|arrow|axes/.test(i.kind)).map(i => i.id)); if (!ids.size) return;

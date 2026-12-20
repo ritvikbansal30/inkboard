@@ -1538,3 +1538,13 @@ button:focus-visible{outline:2px solid #8b85ff;outline-offset:2px}
 /* quick 3D/library shapes in the toolbar: desktop and smartboard; the tablet toolbar has no room, it keeps the library button */
 body.app-android .qsym { display: none; }
 .qsym .ic { width: 22px; height: 22px; }
+
+/* 3D solid editor */
+.solid-ed{position:fixed;inset:0;z-index:90;background:rgba(15,18,30,.45);display:flex;align-items:center;justify-content:center}
+.se-card{background:var(--panel,#fff);color:var(--fg,#1d1b2c);border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.3);padding:12px 14px;width:min(800px,96vw);max-height:96vh;overflow:auto}
+.se-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}.se-head b{font-size:15px}.se-tip{flex:1;opacity:.6;font-size:12px}
+.se-card canvas{display:block;width:100%;height:auto;border-radius:10px;border:1px solid rgba(0,0,0,.08);touch-action:none;cursor:grab;background:#fff}
+.se-modes{display:flex;gap:6px;margin:10px 0}.se-modes button{flex:1;padding:8px;border-radius:9px;border:1px solid rgba(0,0,0,.12);background:transparent;color:inherit;font:inherit;cursor:pointer}
+.se-modes button.on{background:#5b5bd6;color:#fff;border-color:#5b5bd6}
+.se-dims{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px 14px}.se-dims label{display:flex;align-items:center;gap:8px;font-size:13px}.se-dims span{width:58px}.se-dims input{flex:1}.se-dims b{width:34px;text-align:right;font-variant-numeric:tabular-nums}
+.se-foot{display:flex;align-items:center;gap:8px;margin-top:10px}
