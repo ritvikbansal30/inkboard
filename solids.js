@@ -12,7 +12,7 @@ export const DIMS = {
 };
 export function defaultD3(kind) {
   const dims = { cube: { l: 1, b: 1, h: 1 }, cylinder: { r: 0.5, h: 1.4 }, cone: { r: 0.55, h: 1.4 }, sphere: { r: 0.7 } }[kind];
-  return { yaw: -32, pitch: 22, mode: 'solid', dims: { ...dims }, labels: false };
+  return { yaw: -32, pitch: 22, mode: 'solid', dims: { ...dims }, labels: false, ...(kind === 'cube' ? { view: 'oblique' } : {}) };
 }
 
 // ---------- meshes (convex pieces). Each face: { v: [indices], g: smooth-group or null, cut: bool } ----------
@@ -96,6 +96,7 @@ function pieces(kind, D, mode) {
   return [orient(mark(sphereMesh(r, -r, 0), 0)), orient(shift(mark(sphereMesh(r, 0, r), 0), lift))];
 }
 
+export const isOblique = (kind, d3) => d3.view === 'oblique' || (!d3.view && kind === 'cube' && d3.yaw === -32 && d3.pitch === 22);
 const rotator = (yaw, pitch) => {
   const a = rad(yaw), b = rad(pitch), ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
   return ([x, y, z]) => { const x1 = x * ca + z * sa, z1 = -x * sa + z * ca; return [x1, y * cb - z1 * sb, y * sb + z1 * cb]; };   // camera looks along -z; screen y = -y
@@ -103,10 +104,14 @@ const rotator = (yaw, pitch) => {
 
 // ---------- line drawing of the solid: { vis: [[x,y,x,y]...], hid: [...], cut: [[poly]...], labels: [[x,y,text]] } in model units, y down
 function solidLines(kind, d3) {
-  const D = d3.dims, R = rotator(d3.yaw, d3.pitch), out = { vis: [], hid: [], cut: [], labels: [] };
+  const D = d3.dims, out = { vis: [], hid: [], cut: [], labels: [] };
+  // textbook view (cubes start like this): front face square and upright, depth going back up-right at 45°, half length.
+  // Turning the shape switches to a free 3D view.
+  const obl = isOblique(kind, d3), a = 0.5 * Math.SQRT1_2;
+  const R = obl ? (([x, y, z]) => [x - a * z, y - a * z, a * x + a * y + z]) : rotator(d3.yaw, d3.pitch);   // 3rd value: depth toward the viewer
   const P = p => { const q = R(p); return [q[0], -q[1]]; };
   for (const m of pieces(kind, D, d3.mode)) {
-    const Vr = m.V.map(R), front = m.F.map(f => normal(Vr, f.v)[2] > 1e-9), edges = new Map();
+    const Vr = m.V.map(R), front = obl ? m.F.map(f => { const n = normal(m.V, f.v); return a * n[0] + a * n[1] + n[2] > 1e-9; }) : m.F.map(f => normal(Vr, f.v)[2] > 1e-9), edges = new Map();
     m.F.forEach((f, fi) => f.v.forEach((a, i) => { const b = f.v[(i + 1) % f.v.length], k = a < b ? a + ',' + b : b + ',' + a; (edges.get(k) || edges.set(k, []).get(k)).push(fi); }));
     for (const [k, fs] of edges) {
       const [a, b] = k.split(',').map(Number), [f1, f2] = fs; if (f2 == null) continue;

@@ -4480,12 +4480,12 @@ function openSolid(id) {
   };
   let rot = null;
   cv.addEventListener('pointerdown', e => { if (d3.mode === 'net') return; rot = { x: e.clientX, y: e.clientY, yaw: d3.yaw, pitch: d3.pitch }; cv.setPointerCapture(e.pointerId); });
-  cv.addEventListener('pointermove', e => { if (!rot) return; d3.yaw = rot.yaw + (e.clientX - rot.x) * 0.5; d3.pitch = clamp(rot.pitch + (e.clientY - rot.y) * 0.5, -89, 89); draw(); });
+  cv.addEventListener('pointermove', e => { if (!rot) return; d3.view = 'ortho'; d3.yaw = rot.yaw + (e.clientX - rot.x) * 0.5; d3.pitch = clamp(rot.pitch + (e.clientY - rot.y) * 0.5, -89, 89); draw(); });
   const endRot = () => { rot = null; }; cv.addEventListener('pointerup', endRot); cv.addEventListener('pointercancel', endRot);
   ed.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { d3.mode = b.dataset.m; draw(); });
   ed.querySelectorAll('[data-d]').forEach(r => r.oninput = () => { d3.dims[r.dataset.d] = +r.value; ed.querySelector(`[data-o="${r.dataset.d}"]`).textContent = r.value; draw(); });
   ed.querySelector('[data-l]').onchange = e => { d3.labels = e.target.checked; draw(); };
-  ed.querySelector('[data-reset]').onclick = () => { const d = defaultD3(it0.kind); d3.yaw = d.yaw; d3.pitch = d.pitch; draw(); };
+  ed.querySelector('[data-reset]').onclick = () => { const d = defaultD3(it0.kind); d3.yaw = d.yaw; d3.pitch = d.pitch; d3.view = d.view; draw(); };
   const close = () => ed.remove();
   ed.querySelector('[data-x]').onclick = close; ed.querySelector('[data-cancel]').onclick = close;
   ed.addEventListener('pointerdown', e => { if (e.target === ed) close(); });
