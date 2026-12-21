@@ -5713,20 +5713,30 @@ async function mergeRemote(nb, m, list) {
     if (mine.length) { p.items = [...p.items, ...mine]; p.la = mine.map(it => it.id); keep.add(p.id); } else delete p.la;
   }
   const missing = m ? (m.order || []).some(id => !byId.has(id) && !nb.pages.some(p => p.id === id)) : false;   // new pages still on their way: wait for them
-  if (missing && m.dev !== DEV) c.partial = true;
+  if (missing && m.dev !== DEV) { if (!c.partial) c.partialSince = Date.now(); c.partial = true; }
+  // a page the other device listed that never arrives must not freeze this copy forever: after 3 minutes stop waiting
+  // (otherwise pages you add here, like a PDF inserted before a page, never reach your other devices)
+  if (c.partial && !missing) delete c.partialSince;
+  if (c.partial && missing && Date.now() - (c.partialSince || Date.now()) > 180000) { delete c.partial; delete c.partialSince; }
   // pages in the other device's list that this copy never got (an earlier download that stopped short), and this device hasn't changed its own page list since
   const lacking = m && m.dev !== DEV && metaSigOf(nb) === c.metaSig && (m.order || []).some(id => byId.has(id) && !nb.pages.some(p => p.id === id));
   if (m && !missing && m.dev !== DEV && ((m.at || 0) > (c.metaAt || 0) || c.partial || lacking)) {
-    const extra = c.partial ? nb.pages.filter(p => !(m.order || []).includes(p.id)) : [];   // pages added here while this copy was incomplete stay
+    // pages added here that the other device doesn't have yet stay: all of them while this copy was incomplete, otherwise the ones
+    // added since this device last sent its page list (pages it had sent and the other device then removed do go)
+    const sentOrder = new Set(c.order || []), extra = nb.pages.filter(p => !(m.order || []).includes(p.id) && (c.partial || !sentOrder.has(p.id)));
     delete c.partial;   // every page in the other device's list is here now
     for (const k of Object.values(m.sources || {}).map(x => x.blob)) await ensureBlob(k);
     const have = new Map(nb.pages.map(p => [p.id, p]));
     const pages = (m.order || []).map(id => have.get(id) || (byId.get(id) && remotePage(byId.get(id)))).filter(Boolean);
-    pages.push(...extra);
+    // pages added here while waiting go back where you put them (after the page that was before them), not at the end
+    for (const p of extra) { const at = nb.pages.indexOf(p); let j = -1; for (let k = at - 1; k >= 0 && j < 0; k--) j = pages.indexOf(nb.pages[k]) >= 0 ? pages.indexOf(nb.pages[k]) : (pages.findIndex(q => q.id === nb.pages[k].id)); pages.splice(j + 1, 0, p); }
     for (const p of pages) if (!have.has(p.id)) { if (p.bg?.image) await ensureBlob(p.bg.image); for (const it of p.items) if (it.t === 'img') await ensureBlob(it.key); }
     if (pages.length) { reorder = pages.length !== nb.pages.length || pages.some((p, i) => p !== nb.pages[i]); nb.pages = pages; }
-    nb.name = m.name; nb.sources = m.sources || {}; nb.recs = m.recs || [];
-    Object.assign(c, { students: m.students || [], roles: m.roles || {}, ...(m.share || {}), metaAt: m.at }); c.metaSig = metaSigOf(nb); c.order = nb.pages.map(p => p.id); changed = true;
+    // keep the PDFs this copy's own pages still use (a PDF inserted here that the other device doesn't know about yet):
+    // dropping them made those pages unopenable here
+    const used = new Set(nb.pages.filter(p => p.kind === 'pdf').map(p => p.src)), mine = Object.fromEntries(Object.entries(nb.sources || {}).filter(([k]) => used.has(k)));
+    nb.name = m.name; nb.sources = { ...mine, ...(m.sources || {}) }; nb.recs = m.recs || [];
+    Object.assign(c, { students: m.students || [], roles: m.roles || {}, ...(m.share || {}), metaAt: m.at }); c.metaSig = extra.length ? null : metaSigOf(nb); c.order = nb.pages.map(p => p.id); changed = true;   // with pages of our own added: send the new list
   }
   if (changed) { c.pv ||= {}; nb.pages.forEach((p, i) => { c.pv[p.id] = keep.has(p.id) ? '' : pageSig(nb, p, i); }); nb.updated = Math.max(nb.updated || 0, Date.now()); c.at = nb.updated; }   // what came in doesn't go back out (pages with writing kept from this device do)
   return { changed, reorder, kept: keep.size > 0 };
