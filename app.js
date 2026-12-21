@@ -5634,6 +5634,27 @@ function cloudSoon(now) {
   if (!syncable(S.nb)) return;
   clearTimeout(CS.t); CS.t = setTimeout(cloudPush, now ? 0 : S.nb.cloud?.students?.length ? 450 : 1500);
 }
+// Tap the save status ("Synced", "Autosaved"...) to see exactly what sync is doing on this device
+document.addEventListener('click', e => { if (e.target.closest('#saveState')) syncReport(); });
+async function syncReport() {
+  const nb = S.nb, c = nb?.cloud || {}, t = x => x ? new Date(x).toLocaleTimeString() : 'never';
+  let remote = null, rp = null; try { if (CLOUD && CS.user && nb) { remote = await CLOUD.getMeta?.(nb.id); rp = remote?.order?.length; } } catch (e) { remote = { err: e.message }; }
+  const lines = [
+    ['Signed in', CS.user ? (CS.user.email || CS.user.name || 'yes') : 'NO — sign in (Home → Sign in) on both devices with the same account'],
+    ['Sync to my devices', SYNC ? 'on' : 'OFF — turn on in Settings'],
+    ['This notebook syncs', syncable(nb) ? 'yes' : 'no'],
+    ['Pages here / in the cloud', `${nb?.pages.length ?? '-'} / ${rp ?? (remote?.err ? 'error: ' + remote.err : 'not uploaded yet')}`],
+    ['Last change sent from here', t(c.metaAt)], ['Last update received', t(c.pulledAt)],
+    ['Waiting for missing pages', c.partial ? 'yes, since ' + t(c.partialSince) : 'no'],
+    ['Device id', DEV],
+  ];
+  card.innerHTML = (`<h2>Sync on this device</h2><table class="sync-rep">${lines.map(([a, b]) => `<tr><td>${a}</td><td><b>${esc(String(b))}</b></td></tr>`).join('')}</table>
+    <div class="btnrow" style="margin-top:12px"><button class="pbtn primary" data-now>Send and fetch now</button><button class="pbtn" data-close>Close</button></div>`);
+  modal.hidden = false;
+  { card.querySelector('[data-close]').onclick = closeModal;
+    card.querySelector('[data-now]').onclick = async () => { closeModal(); if (nb?.cloud) { nb.cloud.metaSig = null; nb.cloud.pv = {}; nb.cloud.pulledAt = 0; delete nb.cloud.partial; } CS.ownFor = null; await cloudPush(); if (S.nb === nb) watchOwn(nb); toast('Sent everything and asked for the latest', 3000); };
+  }
+}
 async function cloudPush() {
   if (CS.busy) return cloudSoon();
   const nb = S.nb; if (!syncable(nb) || untouched(nb)) return;
