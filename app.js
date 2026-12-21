@@ -5652,7 +5652,10 @@ async function syncReport() {
     <div class="btnrow" style="margin-top:12px"><button class="pbtn primary" data-now>Send and fetch now</button><button class="pbtn" data-close>Close</button></div>`);
   modal.hidden = false;
   { card.querySelector('[data-close]').onclick = closeModal;
-    card.querySelector('[data-now]').onclick = async () => { closeModal(); if (nb?.cloud) { nb.cloud.metaSig = null; nb.cloud.pv = {}; nb.cloud.pulledAt = 0; delete nb.cloud.partial; } CS.ownFor = null; await cloudPush(); if (S.nb === nb) watchOwn(nb); toast('Sent everything and asked for the latest', 3000); };
+    card.querySelector('[data-now]').onclick = async () => { closeModal();
+      // fetch first (so this device's older page list can never overwrite a longer one), then send
+      try { const m = await CLOUD.getMeta(nb.id); if (m && nb.cloud) { nb.cloud.pulledAt = 0; const r = await mergeRemote(nb, m, await pagesOnce(nb.id)); if (r.changed && S.nb === nb) { const cur = curPage()?.id; buildThumbs(); selectPage(Math.max(0, nb.pages.findIndex(p => p.id === cur))); invalidate('bg', 'ink'); updatePageUI(); } } } catch (e) { console.error(e); }
+      if (nb?.cloud) { nb.cloud.pv = {}; } saveSoon(); CS.ownFor = null; await cloudPush(); if (S.nb === nb) watchOwn(nb); toast(`Synced: ${nb.pages.length} pages`, 3000); };
   }
 }
 async function cloudPush() {
@@ -5769,10 +5772,14 @@ async function mergeRemote(nb, m, list) {
 
   // pages in the other device's list that this copy never got (an earlier download that stopped short), and this device hasn't changed its own page list since
   const lacking = m && m.dev !== DEV && metaSigOf(nb) === c.metaSig && (m.order || []).some(id => byId.has(id) && !nb.pages.some(p => p.id === id));
-  if (m && !missing && m.dev !== DEV && ((m.at || 0) > (c.metaAt || 0) || c.partial || lacking)) {
+  // pages the other device has that this copy never had (whatever the clocks say): take them
+  const newer = m && (m.order || []).some(id => byId.has(id) && !nb.pages.some(p => p.id === id) && !(c.order || []).includes(id));
+  if (m && !missing && m.dev !== DEV && ((m.at || 0) > (c.metaAt || 0) || c.partial || lacking || newer)) {
     // pages added here that the other device doesn't have yet stay: all of them while this copy was incomplete, otherwise the ones
     // added since this device last sent its page list (pages it had sent and the other device then removed do go)
-    const sentOrder = new Set(c.order || []), extra = nb.pages.filter(p => !(m.order || []).includes(p.id) && (c.partial || !sentOrder.has(p.id)));
+    // a page is only gone if it was really deleted (its page in the cloud was removed); a page the other device simply
+    // never got (its list is older or incomplete) is kept, wherever it is
+    const sentOrder = new Set(c.order || []), extra = nb.pages.filter(p => !(m.order || []).includes(p.id) && (c.partial || !sentOrder.has(p.id) || byId.has(p.id)));
     delete c.partial;   // every page in the other device's list is here now
     for (const k of Object.values(m.sources || {}).map(x => x.blob)) await ensureBlob(k);
     const have = new Map(nb.pages.map(p => [p.id, p]));
