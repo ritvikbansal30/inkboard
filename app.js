@@ -550,10 +550,33 @@ function getImage(key) {
 }
 function loadImage(key) { const e = imgCache.get(key); if (e?.img) return Promise.resolve(e.img); return DB.get('blobs', key).then(blob => blob && new Promise(r => { const im = new Image(); im.onload = () => { imgCache.set(key, { img: im }); r(im); }; im.onerror = () => r(null); im.src = URL.createObjectURL(blob); })); }
 const pdfDocs = new Map();
+// Pages whose PDF record went missing (an old sync bug dropped it): look through the PDF files stored on this device for
+// one that isn't any notebook's and has the right number of pages, and link it back.
+async function recoverSource(nb, src) {
+  const need = nb.pages.filter(p => p.kind === 'pdf' && p.src === src), maxIdx = Math.max(0, ...need.map(p => p.idx));
+  const keys = await DB.req('blobs', 'readonly', o => o.getAllKeys()).catch(() => []);
+  const metas = await DB.req('notebooks', 'readonly', o => o.getAll()).catch(() => []);   // every notebook's PDFs
+  const taken = new Set(Object.values(nb.sources || {}).map(x => x.blob));
+  for (const m of metas) for (const x of Object.values(m.sources || {})) taken.add(x.blob);
+  let best = null;
+  for (const k of keys) {
+    if (taken.has(k)) continue;
+    const b = await DB.get('blobs', k).catch(() => null); if (!b || !/pdf/.test(b.type || '')) continue;
+    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await b.arrayBuffer()), ...PDF_OPTS }).promise.catch(() => null); if (!doc) continue;
+    if (doc.numPages === need.length) { best = k; break; }
+    if (!best && doc.numPages > maxIdx) best = k;
+  }
+  if (!best) return null;
+  nb.sources[src] = { name: 'PDF', blob: best }; saveSoon(); cloudSoon();
+  toast('Found the PDF for these pages on this device and linked it back — it will sync to your other devices now', 5000);
+  return nb.sources[src];
+}
 function getPdfDoc(src) {
   if (!pdfDocs.has(src)) {
-    const s = S.nb.sources[src];
+    const nb0 = S.nb;
     const pr = (async () => {
+      let s = nb0.sources[src];
+      if (!s) s = await recoverSource(nb0, src);   // the link to this PDF was lost by an old sync bug: find the file on this device
       let blob = await DB.get('blobs', s?.blob);
       if (!blob) blob = await fetchMissingBlob(s?.blob);
       if (!blob) throw new Error(`the PDF file "${s?.name || 'PDF'}" is not on this device yet — open this notebook on the device you added it from (signed in) so it can upload, or add the PDF again`);
@@ -5491,7 +5514,7 @@ $('#btnCalc').onclick = () => toggleCalc();
 function watchForNewVersion(reg) {
   if (!navigator.serviceWorker.controller) return;          // first visit: already the newest
   const show = () => {
-    if (document.getElementById('updBar')) return;
+    if (document.getElementById('updBar') || Date.now() - (LS.get('updReload', 0) || 0) < 180000) return;   // just updated: don't nag again
     const b = document.createElement('div'); b.id = 'updBar';
     b.innerHTML = `<span>A new version of Inkboard is ready.</span><button>Refresh now</button><button class="x" title="Later">✕</button>`;
     b.querySelector('button').onclick = () => { saveNow(); setTimeout(() => location.reload(), 300); };
@@ -5500,7 +5523,8 @@ function watchForNewVersion(reg) {
   };
   // Apply it by itself: right away on the home page, otherwise the next time you come back to the app (never mid-writing).
   let pending = false;
-  const apply = () => { if (!pending || drag || S.editingText) return; saveNow(); setTimeout(() => location.reload(), 250); };
+  // never reload over and over: at most once in 3 minutes (if the tablet keeps reporting an update, the bar just stays closable)
+  const apply = () => { if (!pending || drag || S.editingText) return; if (Date.now() - (LS.get('updReload', 0) || 0) < 180000) return; LS.set('updReload', Date.now()); saveNow(); setTimeout(() => location.reload(), 250); };
   const got = () => { pending = true; show(); if (!home.hidden) apply(); };
   reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'activated' || w.state === 'installed') got(); }); });
   if (reg.waiting) got();
