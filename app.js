@@ -1087,7 +1087,9 @@ function fitPage() {
   const availW = W - pad * 2, availH = H - pad - bottom;
   let s = Math.min(availW / p.w, availH / p.h);
   if (p.h / p.w > 1.25 && p.kind !== 'pdf') s = availW / p.w; // tall boards: fit width
-  S.view.scale = s; S.view.x = (W - p.w * s) / 2; S.view.y = pad + Math.max(0, (availH - p.h * s) / 2);
+  // a wide page on a tall screen (slides on a tablet held upright): start it at the top, not floating in the middle with an empty band above
+  const wide = availW / p.w <= availH / p.h && (S.nb?.pages.length || 0) > 1;
+  S.view.scale = s; S.view.x = (W - p.w * s) / 2; S.view.y = wide ? pad : pad + Math.max(0, (availH - p.h * s) / 2);
   S.autoFit = true; viewChanged();
 }
 function zoomAt(f, sx, sy) {
