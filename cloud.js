@@ -90,7 +90,7 @@ async function firebaseCloud(cfg) {
       return F.setDoc(d(...ref), { ...meta, d: '', n: parts.length, v: Date.now() });
     },
     async delPage(nbId, pid) { await F.deleteDoc(d('nbs', nbId, 'pages', pid)); },
-    async hasBlob(key) { try { return (await F.getDoc(d('blobs', key))).exists(); } catch { return false; } },
+    async hasBlob(key) { try { const s = await F.getDoc(d('blobs', key)); return s.exists() && (s.data().n || 0) > 0; } catch { return false; } },   // an upload that stopped half way (n: 0) is not there: send it again
     async putBlob(nbId, key, blob) {
       const u8 = new Uint8Array(await blob.arrayBuffer()), parts = [];
       for (let k = 0; k < u8.length; k += CHUNK) parts.push(F.Bytes.fromUint8Array(u8.slice(k, k + CHUNK)));

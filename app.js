@@ -5759,12 +5759,14 @@ async function mergeRemote(nb, m, list) {
     Object.assign(p, remotePage(r), { v: (p.v || 0) + 1 }); if (nb === S.nb) { pdfCache.delete(pdfKey(p)); thumbPdf.delete(pdfKey(p)); thumbDirty(p); } changed = true;
     if (mine.length) { p.items = [...p.items, ...mine]; p.la = mine.map(it => it.id); keep.add(p.id); } else delete p.la;
   }
-  const missing = m ? (m.order || []).some(id => !byId.has(id) && !nb.pages.some(p => p.id === id)) : false;   // new pages still on their way: wait for them
+  let missing = m ? (m.order || []).some(id => !byId.has(id) && !nb.pages.some(p => p.id === id)) : false;   // new pages still on their way: wait for them
+  // ...but not forever: after 3 minutes take the pages that did arrive (the rest join when they come)
+  if (missing && c.partialSince && Date.now() - c.partialSince > 180000) missing = false;
   if (missing && m.dev !== DEV) { if (!c.partial) c.partialSince = Date.now(); c.partial = true; }
   // a page the other device listed that never arrives must not freeze this copy forever: after 3 minutes stop waiting
   // (otherwise pages you add here, like a PDF inserted before a page, never reach your other devices)
   if (c.partial && !missing) delete c.partialSince;
-  if (c.partial && missing && Date.now() - (c.partialSince || Date.now()) > 180000) { delete c.partial; delete c.partialSince; }
+
   // pages in the other device's list that this copy never got (an earlier download that stopped short), and this device hasn't changed its own page list since
   const lacking = m && m.dev !== DEV && metaSigOf(nb) === c.metaSig && (m.order || []).some(id => byId.has(id) && !nb.pages.some(p => p.id === id));
   if (m && !missing && m.dev !== DEV && ((m.at || 0) > (c.metaAt || 0) || c.partial || lacking)) {
