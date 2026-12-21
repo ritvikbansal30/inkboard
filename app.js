@@ -2971,6 +2971,7 @@ function openPageMenu(anchor) {
     { label: 'Rotate page right', icon: 'rotate', run: () => rotatePage(1) },
     { label: 'Rotate page left', icon: 'rotate', run: () => rotatePage(-1) },
     ...(curPage().kind === 'pdf' ? [{ label: curPage().ocr ? 'Recognise text again (OCR)' : 'Recognise text (OCR)', icon: 'ocr', run: () => runOCR([curPage()]) }] : []),
+    { label: 'Sync now / sync details', icon: 'refresh', run: () => syncReport() },
     { label: 'Find in notebook', icon: 'search', k: '⌘F', run: () => openFind() },
     { label: 'Contents (PDF outline)', icon: 'toc', run: () => openContents($('#pageMenu')) },
     { label: 'Move page up', icon: 'left', run: () => movePage(-1) },
