@@ -5650,9 +5650,30 @@ async function syncReport() {
     ['Device id', DEV],
   ];
   card.innerHTML = (`<h2>Sync on this device</h2><table class="sync-rep">${lines.map(([a, b]) => `<tr><td>${a}</td><td><b>${esc(String(b))}</b></td></tr>`).join('')}</table>
-    <div class="btnrow" style="margin-top:12px"><button class="pbtn primary" data-now>Send and fetch now</button><button class="pbtn" data-close>Close</button></div>`);
+    <div class="btnrow" style="margin-top:12px"><button class="pbtn primary" data-now>Send and fetch now</button><button class="pbtn" data-close>Close</button></div>
+    ${rp != null && rp !== nb?.pages.length ? `<div class="sub" style="margin-top:14px">This device and the cloud disagree. Pick the copy that is right:</div>
+    <div class="btnrow"><button class="pbtn" data-take>Use the cloud copy here (${rp} pages)</button><button class="pbtn" data-give>Make the cloud match this device (${nb.pages.length} pages)</button></div>` : ''}`);
   modal.hidden = false;
   { card.querySelector('[data-close]').onclick = closeModal;
+    const take = card.querySelector('[data-take]'), give = card.querySelector('[data-give]');
+    if (take) take.onclick = async () => {   // this device takes exactly the cloud's pages, in the cloud's order
+      if (!confirm(`Replace this device's ${nb.pages.length} pages with the cloud's ${rp}? Pages only on this device will be removed here.`)) return;
+      closeModal();
+      const m = await CLOUD.getMeta(nb.id), list = await pagesOnce(nb.id), byId = new Map(list.map(r => [r.id, r])), have = new Map(nb.pages.map(p => [p.id, p]));
+      for (const k of Object.values(m.sources || {}).map(x => x.blob)) await ensureBlob(k);
+      const pages = (m.order || []).map(id => byId.get(id) ? Object.assign(have.get(id) || {}, remotePage(byId.get(id))) : have.get(id)).filter(Boolean);
+      for (const p of pages) { if (p.bg?.image) await ensureBlob(p.bg.image); for (const it of p.items || []) if (it.t === 'img') await ensureBlob(it.key); }
+      nb.pages = pages; nb.sources = { ...(nb.sources || {}), ...(m.sources || {}) };
+      Object.assign(nb.cloud, { order: pages.map(p => p.id), metaAt: m.at, pulledAt: m.touched || m.at, partial: undefined, partialSince: undefined }); nb.cloud.metaSig = metaSigOf(nb);
+      buildThumbs(); selectPage(0); invalidate('bg', 'ink'); updatePageUI(); saveSoon(); toast(`This device now has the cloud's ${pages.length} pages`, 4000);
+    };
+    if (give) give.onclick = async () => {   // the cloud takes exactly this device's pages; pages only in the cloud are removed there
+      if (!confirm(`Make the cloud (and your other devices) have this device's ${nb.pages.length} pages?`)) return;
+      closeModal();
+      const m = await CLOUD.getMeta(nb.id).catch(() => null);
+      nb.cloud.order = [...new Set([...(m?.order || []), ...(nb.cloud.order || [])])]; nb.cloud.metaSig = null; nb.cloud.pv = {}; nb.cloud.metaAt = Date.now();
+      await cloudPush(); toast(`Cloud now has this device's ${nb.pages.length} pages`, 4000);
+    };
     card.querySelector('[data-now]').onclick = async () => { closeModal();
       // fetch first (so this device's older page list can never overwrite a longer one), then send
       try { const m = await CLOUD.getMeta(nb.id); if (m && nb.cloud) { nb.cloud.pulledAt = 0; const r = await mergeRemote(nb, m, await pagesOnce(nb.id)); if (r.changed && S.nb === nb) { const cur = curPage()?.id; buildThumbs(); selectPage(Math.max(0, nb.pages.findIndex(p => p.id === cur))); invalidate('bg', 'ink'); updatePageUI(); } } } catch (e) { console.error(e); }
@@ -5778,9 +5799,7 @@ async function mergeRemote(nb, m, list) {
   if (m && !missing && m.dev !== DEV && ((m.at || 0) > (c.metaAt || 0) || c.partial || lacking || newer)) {
     // pages added here that the other device doesn't have yet stay: all of them while this copy was incomplete, otherwise the ones
     // added since this device last sent its page list (pages it had sent and the other device then removed do go)
-    // a page is only gone if it was really deleted (its page in the cloud was removed); a page the other device simply
-    // never got (its list is older or incomplete) is kept, wherever it is
-    const sentOrder = new Set(c.order || []), extra = nb.pages.filter(p => !(m.order || []).includes(p.id) && (c.partial || !sentOrder.has(p.id) || byId.has(p.id)));
+    const sentOrder = new Set(c.order || []), extra = nb.pages.filter(p => !(m.order || []).includes(p.id) && (c.partial || !sentOrder.has(p.id)));
     delete c.partial;   // every page in the other device's list is here now
     for (const k of Object.values(m.sources || {}).map(x => x.blob)) await ensureBlob(k);
     const have = new Map(nb.pages.map(p => [p.id, p]));
