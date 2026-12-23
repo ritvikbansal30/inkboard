@@ -3577,6 +3577,7 @@ async function openNotebook(nb) {
   if (S.nb && S.nb.id !== nb.id) { if (S.editingText) finishText(); await saveNow(); }   // (Study Hub catches up later, when the board is idle; switching never waits for an upload)
   S.nb = nb; S.undo = []; S.redo = []; S.sel.clear();
   nb.sources ||= {};
+  setTimeout(() => { if (S.nb === nb) syncNow(nb); }, 2500);   // catch up with your other devices on opening
   pdfCache.clear(); thumbPdf.clear(); pdfDocs.clear();
   $('#nbName').value = nb.name; document.title = nb.name + ' — Inkboard';
   if (!nb.shared) LS.set('last', nb.id); updateSaveUI(); cloudOnOpen(nb);
@@ -5637,6 +5638,22 @@ function cloudSoon(now) {
 }
 // Tap the save status ("Synced", "Autosaved"...) to see exactly what sync is doing on this device
 document.addEventListener('click', e => { if (e.target.closest('#saveState')) syncReport(); });
+// The same as pressing "Send and fetch now": fetch the latest first, then send. Runs by itself when you open a notebook,
+// when you come back to the app, and every 90 s while a notebook is open, so you never have to press it.
+let syncNowBusy = false;
+async function syncNow(nb = S.nb, full = false) {
+  if (!nb || !CLOUD || !CS.user || !SYNC || !syncable(nb) || syncNowBusy || drag) return;
+  syncNowBusy = true;
+  try {
+    const m = await CLOUD.getMeta(nb.id);
+    if (m && nb.cloud) { nb.cloud.pulledAt = 0; const r = await mergeRemote(nb, m, await pagesOnce(nb.id));
+      if (r.changed && S.nb === nb) { const cur = curPage()?.id; buildThumbs(); selectPage(Math.max(0, nb.pages.findIndex(p => p.id === cur))); invalidate('bg', 'ink'); updatePageUI(); saveSoon(); } }
+    if (full && nb.cloud) nb.cloud.pv = {};
+    CS.ownFor = null; await cloudPush(); if (S.nb === nb) watchOwn(nb);
+  } catch (e) { console.error('sync', e); } finally { syncNowBusy = false; }
+}
+setInterval(() => { if (!document.hidden && S.nb && Date.now() - (lastTouch || 0) > 4000) syncNow(S.nb); }, 90000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.nb) setTimeout(() => syncNow(S.nb), 1500); });
 async function syncReport() {
   const nb = S.nb, c = nb?.cloud || {}, t = x => x ? new Date(x).toLocaleTimeString() : 'never';
   let remote = null, rp = null; try { if (CLOUD && CS.user && nb) { remote = await CLOUD.getMeta?.(nb.id); rp = remote?.order?.length; } } catch (e) { remote = { err: e.message }; }
@@ -5674,10 +5691,7 @@ async function syncReport() {
       nb.cloud.order = [...new Set([...(m?.order || []), ...(nb.cloud.order || [])])]; nb.cloud.metaSig = null; nb.cloud.pv = {}; nb.cloud.metaAt = Date.now();
       await cloudPush(); toast(`Cloud now has this device's ${nb.pages.length} pages`, 4000);
     };
-    card.querySelector('[data-now]').onclick = async () => { closeModal();
-      // fetch first (so this device's older page list can never overwrite a longer one), then send
-      try { const m = await CLOUD.getMeta(nb.id); if (m && nb.cloud) { nb.cloud.pulledAt = 0; const r = await mergeRemote(nb, m, await pagesOnce(nb.id)); if (r.changed && S.nb === nb) { const cur = curPage()?.id; buildThumbs(); selectPage(Math.max(0, nb.pages.findIndex(p => p.id === cur))); invalidate('bg', 'ink'); updatePageUI(); } } } catch (e) { console.error(e); }
-      if (nb?.cloud) { nb.cloud.pv = {}; } saveSoon(); CS.ownFor = null; await cloudPush(); if (S.nb === nb) watchOwn(nb); toast(`Synced: ${nb.pages.length} pages`, 3000); };
+    card.querySelector('[data-now]').onclick = async () => { closeModal(); await syncNow(nb, true); toast(`Synced: ${nb.pages.length} pages`, 3000); };
   }
 }
 async function cloudPush() {
