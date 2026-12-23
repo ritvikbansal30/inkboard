@@ -5642,13 +5642,16 @@ document.addEventListener('click', e => { if (e.target.closest('#saveState')) sy
 // when you come back to the app, and every 90 s while a notebook is open, so you never have to press it.
 let syncNowBusy = false;
 async function syncNow(nb = S.nb, full = false) {
-  if (!nb || !CLOUD || !CS.user || !SYNC || !syncable(nb) || syncNowBusy || drag) return;
+  if (!nb || !CLOUD || !CS.user || nb.shared || syncNowBusy || drag) return;
   syncNowBusy = true;
   try {
     const m = await CLOUD.getMeta(nb.id);
     if (m && nb.cloud) { nb.cloud.pulledAt = 0; const r = await mergeRemote(nb, m, await pagesOnce(nb.id));
       if (r.changed && S.nb === nb) { const cur = curPage()?.id; buildThumbs(); selectPage(Math.max(0, nb.pages.findIndex(p => p.id === cur))); invalidate('bg', 'ink'); updatePageUI(); saveSoon(); } }
-    if (full && nb.cloud) nb.cloud.pv = {};
+    // the cloud is missing some of this copy's pages (an upload that failed and was marked as done): send them all again
+    if (m && nb.cloud && (m.order || []).length !== nb.pages.length) full = true;
+    if (!m) full = true;
+    if (full && nb.cloud) { nb.cloud.pv = {}; nb.cloud.metaSig = null; }
     CS.ownFor = null; await cloudPush(); if (S.nb === nb) watchOwn(nb);
   } catch (e) { console.error('sync', e); } finally { syncNowBusy = false; }
 }
