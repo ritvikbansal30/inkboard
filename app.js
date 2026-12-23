@@ -5647,15 +5647,17 @@ async function syncNow(nb = S.nb, full = false) {
   try {
     const m = await CLOUD.getMeta(nb.id);
     if (m && nb.cloud) { nb.cloud.pulledAt = 0; const r = await mergeRemote(nb, m, await pagesOnce(nb.id));
-      if (r.changed && S.nb === nb) { const cur = curPage()?.id; buildThumbs(); selectPage(Math.max(0, nb.pages.findIndex(p => p.id === cur))); invalidate('bg', 'ink'); updatePageUI(); saveSoon(); } }
-    // the cloud is missing some of this copy's pages (an upload that failed and was marked as done): send them all again
-    if (m && nb.cloud && (m.order || []).length !== nb.pages.length) full = true;
+      if (r.changed && S.nb === nb) {   // stay on the page you're on; only rebuild the page list if it changed
+        if (r.reorder) { const cur = curPage()?.id, i = nb.pages.findIndex(p => p.id === cur); buildThumbs(); if (i >= 0 && i !== S.pageIdx) selectPage(i); else if (i < 0) selectPage(Math.min(S.pageIdx, nb.pages.length - 1)); }
+        invalidate('bg', 'ink'); updatePageUI(); saveSoon(); } }
+    // (only the button re-sends everything: doing it automatically made a device push its older page list back over
+    // pages you had just deleted on another device)
     if (!m) full = true;
     if (full && nb.cloud) { nb.cloud.pv = {}; nb.cloud.metaSig = null; }
     CS.ownFor = null; await cloudPush(); if (S.nb === nb) watchOwn(nb);
   } catch (e) { console.error('sync', e); } finally { syncNowBusy = false; }
 }
-setInterval(() => { if (!document.hidden && S.nb && Date.now() - (lastTouch || 0) > 4000) syncNow(S.nb); }, 90000);
+setInterval(() => { if (!document.hidden && S.nb && Date.now() - (lastTouch || 0) > 20000) syncNow(S.nb); }, 90000);   // only after 20 s without writing
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.nb) setTimeout(() => syncNow(S.nb), 1500); });
 async function syncReport() {
   const nb = S.nb, c = nb?.cloud || {}, t = x => x ? new Date(x).toLocaleTimeString() : 'never';
