@@ -5673,7 +5673,7 @@ async function syncReport() {
   ];
   card.innerHTML = (`<h2>Sync on this device</h2><table class="sync-rep">${lines.map(([a, b]) => `<tr><td>${a}</td><td><b>${esc(String(b))}</b></td></tr>`).join('')}</table>
     <div class="btnrow" style="margin-top:12px"><button class="pbtn primary" data-now>Send and fetch now</button><button class="pbtn" data-close>Close</button></div>
-    ${rp != null && rp !== nb?.pages.length ? `<div class="sub" style="margin-top:14px">This device and the cloud disagree. Pick the copy that is right:</div>
+    ${rp != null ? `<div class="sub" style="margin-top:14px">${rp !== nb?.pages.length ? 'This device and the cloud disagree. Pick the copy that is right:' : 'If your devices still differ, pick the copy that is right:'}</div>
     <div class="btnrow"><button class="pbtn" data-take>Use the cloud copy here (${rp} pages)</button><button class="pbtn" data-give>Make the cloud match this device (${nb.pages.length} pages)</button></div>` : ''}`);
   modal.hidden = false;
   { card.querySelector('[data-close]').onclick = closeModal;
