@@ -2402,6 +2402,8 @@ function sizeChoices() {
   const p = activePreset(); return { vals: p.kind === 'highlighter' ? [14, 24, 40] : [2, 4, 8], cur: p.size };
 }
 const TOUCH_SCREEN = () => navigator.maxTouchPoints > 0 && (matchMedia('(any-pointer: coarse)').matches || !!S.tablet.fingerDraw);
+const fitDockGap = () => { const d = document.getElementById('dock'); if (d && document.body.classList.contains('app-android')) document.documentElement.style.setProperty('--dockH', d.offsetHeight + 'px'); };
+addEventListener('resize', () => setTimeout(fitDockGap, 50));
 function renderDock() {
   queueMicrotask(updateCursor);   // the dot follows the pen colour
   const t = S.tool, cc = currentColor(), sz = sizeChoices();
@@ -2442,7 +2444,7 @@ function renderDock() {
     `<button class="tool" data-act="undo" title="Undo (Cmd+Z)">${icon('undo')}</button><button class="tool" data-act="redo" title="Redo (Cmd+Shift+Z)">${icon('redo')}</button>` +
     `<button class="tool lockbtn${S.dockLocked ? ' on' : ''}" data-act="lock" title="${S.dockLocked ? 'Dock locked: always visible. Hold a pen or colour for a moment, then drag to rearrange. Click to unlock' : 'Dock unlocked: drag pens/colours straight away; hides in full screen. Click to lock'}">${icon(S.dockLocked ? 'lock' : 'unlock')}</button>`;
   MAG.centres = null; MAG.els = null; fitDock(); dock.classList.toggle('locked', S.dockLocked); document.body.classList.toggle('dock-free', !S.dockLocked && !TOUCH_SCREEN()); document.body.classList.toggle('touchy', TOUCH_SCREEN());   /* touch screens (smartboards) can't hover to reveal a hidden dock, so it stays visible */
-  stage.className = 't-' + t; updateCursor();
+  stage.className = 't-' + t; updateCursor(); requestAnimationFrame(fitDockGap);
 }
 /* macOS-style magnification: icons near the pointer grow and push their neighbours apart */
 // like the macOS dock: shrink the whole dock to fit the window instead of scrolling (touch screens keep scrolling)
@@ -2576,6 +2578,12 @@ dock.addEventListener('click', e => {
   else if (el.dataset.color) applyColor(el.dataset.color);
   else if (el.dataset.size) applySize(+el.dataset.size);
   else if (el.dataset.act === 'colors') openColorPopover(el);
+  else if (el.dataset.act === 'addpen' && !S.presets.some(p => p.kind === 'laser') && !el.dataset.menuDone) {   // laser pointer was removed: offer it back
+    return menu(el, [
+      { label: 'New pen (copy of this one)', icon: 'pen', run: () => { el.dataset.menuDone = 1; el.click(); delete el.dataset.menuDone; } },
+      { label: 'Laser pointer', icon: 'laser', run: () => { const p = { id: 'l' + uid().slice(0, 5), kind: 'laser', style: 'laser', color: '#ff2d2d', size: 1, opacity: 1, pressure: false }; S.presets.push(p); savePrefs(); renderDock(); toast('Laser pointer is back on the toolbar', 2500); } },
+    ]);
+  }
   else if (el.dataset.act === 'addpen') { const p = { ...activePreset(), id: uid() }; S.presets.push(p); S.activePreset = p.id; S.tool = 'ink'; savePrefs(); renderDock(); openPenPopover(dock.querySelector(`[data-preset="${p.id}"]`)); toast('New pen added'); }
   else if (el.dataset.act === 'guide') openGuideMenu(el);
   else if (el.dataset.act === 'phys') toggleLib();
