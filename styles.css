@@ -1560,3 +1560,7 @@ body.app-android .qsym { display: none; }
 /* if it still doesn't fit (very narrow), you can swipe the toolbar sideways */
 body.newlook.app-android #dock{scrollbar-width:none;-webkit-overflow-scrolling:touch}
 body.newlook.app-android #dock .nib,body.newlook.app-android #dock .pslot{touch-action:pan-x}
+
+/* timer: no see-through blur (repainting the blur over the page every tick was costly on the smart board) */
+#timer{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(246,245,251,.98)!important;contain:layout paint}
+#timer .tm-time{font-variant-numeric:tabular-nums}

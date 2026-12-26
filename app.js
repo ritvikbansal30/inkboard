@@ -5046,14 +5046,17 @@ function beep() {
 }
 function renderTimer() {
   const v = timerNow(), done = TM.mode === 'down' && v <= 0;
-  timerEl.classList.toggle('done', done && TM.rang); timerEl.classList.toggle('running', TM.running);
-  timerEl.querySelector('.tm-time').textContent = fmt(v);
-  timerEl.querySelector('[data-t=play]').innerHTML = icon(TM.running ? 'pause' : 'play');
+  // touch the page only when something visible changes (rewriting it 4× a second made the board stutter on the smart board)
+  const txt = fmt(v), st = (done && TM.rang ? 'd' : '') + (TM.running ? 'r' : '');
+  if (TM._st !== st) { TM._st = st; timerEl.classList.toggle('done', done && TM.rang); timerEl.classList.toggle('running', TM.running); timerEl.querySelector('[data-t=play]').innerHTML = icon(TM.running ? 'pause' : 'play'); }
+  if (TM._txt !== txt) { TM._txt = txt; timerEl.querySelector('.tm-time').textContent = txt; }
 }
 function timerLoop() {
   if (!TM.running) return;
   if (TM.mode === 'down' && timerNow() <= 0) { TM.running = false; TM.left = 0; TM.rang = true; beep(); toast("Time's up", 2500); }
-  renderTimer(); TM.tick = setTimeout(timerLoop, 250);
+  renderTimer();
+  const v = timerNow(), frac = ((v % 1) + 1) % 1;   // wake just after the next whole second, not 4 times a second
+  TM.tick = setTimeout(timerLoop, Math.max(40, (TM.mode === 'down' ? frac : 1 - frac) * 1000 + 15));
 }
 function timerPlay() {
   if (TM.running) { if (TM.mode === 'down') TM.left = timerNow(); else TM.acc += Date.now() - TM.t0; TM.running = false; clearTimeout(TM.tick); return renderTimer(); }
@@ -5654,7 +5657,9 @@ async function syncNow(nb = S.nb, full = false) {
   syncNowBusy = true;
   try {
     const m = await CLOUD.getMeta(nb.id);
-    if (m && nb.cloud) { nb.cloud.pulledAt = 0; const r = await mergeRemote(nb, m, await pagesOnce(nb.id));
+    // nothing new in the cloud and nothing new here: stop (downloading all 300 pages every 90 s made Windows stutter)
+    if (!full && m && nb.cloud && (m.touched || m.at || 0) <= (nb.cloud.pulledAt || 0) && (m.order || []).length === nb.pages.length && metaSigOf(nb) === nb.cloud.metaSig) return;
+    if (m && nb.cloud) { const r = await mergeRemote(nb, m, await pagesOnce(nb.id)); nb.cloud.pulledAt = Math.max(nb.cloud.pulledAt || 0, m.touched || m.at || 0);
       if (r.changed && S.nb === nb) {   // stay on the page you're on; only rebuild the page list if it changed
         if (r.reorder) { const cur = curPage()?.id, i = nb.pages.findIndex(p => p.id === cur); buildThumbs(); if (i >= 0 && i !== S.pageIdx) selectPage(i); else if (i < 0) selectPage(Math.min(S.pageIdx, nb.pages.length - 1)); }
         invalidate('bg', 'ink'); updatePageUI(); saveSoon(); } }
