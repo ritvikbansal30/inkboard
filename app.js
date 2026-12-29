@@ -2448,8 +2448,12 @@ function renderDock() {
 }
 /* macOS-style magnification: icons near the pointer grow and push their neighbours apart */
 // like the macOS dock: shrink the whole dock to fit the window instead of scrolling (touch screens keep scrolling)
+let fitDockKey = '';
 function fitDock() {
   if (dockPlaced()) return placeDock();
+  // same toolbar contents and window size as last time: the fit is already right (measuring forces a slow re-layout)
+  const key = innerWidth + 'x' + innerHeight + ':' + dock.childElementCount + ':' + dock.textContent.length + ':' + document.body.classList.contains('cpanel-open');
+  if (key === fitDockKey && dock.style.maxWidth !== '') return; fitDockKey = key;
   dock.style.transform = ''; dock.style.maxWidth = ''; dock.classList.remove('fit');
   if (matchMedia('(pointer: coarse)').matches) {   // tablets / boards: no shrinking, but magnify under a hovering pen when the dock fits
     dock.style.maxWidth = 'none'; const w = dock.offsetWidth, k = Math.min(1, (innerWidth - 60) / w);
@@ -2513,6 +2517,7 @@ dock.addEventListener('pointermove', e => {
   magX = e.clientX; if (!magRAF) magRAF = requestAnimationFrame(() => { magRAF = 0; dockMagnify(magX); });
 });
 function dockMagnify(x) {
+  if (!LS.get('dockMag', false)) return;   // off unless switched on in Settings: growing icons re-lay out the whole toolbar on every mouse move (felt laggy)
   if (dock.classList.contains('vert') || (window.InkboardNative && document.body.classList.contains('newlook'))) return;   // no growing pens in the app's top toolbar: they'd stick out of it
   if (!MAG.centres) {
     dockMagReset(); MAG.els = dockMagItems();
@@ -2658,8 +2663,10 @@ function openSettings(anchor) {
   openPopover(anchor, `<h4>Settings <small data-ver style="float:right;font-weight:500;opacity:.55;font-size:11px"></small></h4>
     <div class="menu" style="margin:0 -6px 4px"><button data-side>${icon('sidebar')}Pages panel: ${LS.get('sideRight', false) ? 'right · move to left' : 'left · move to right'}</button><button data-tab>${icon('pen')}Pen & tablet settings…</button>
       <button data-dtap>${icon('eraser')}Pen double tap → eraser: ${DTAP.sig ? 'set · learn again' : 'learn…'}</button>${DTAP.sig ? `<button data-dtapx>${icon('x')}Forget pen double tap</button>` : ''}</div>
+    <label class="toggle"><input type="checkbox" data-dockmag ${LS.get('dockMag', false) ? 'checked' : ''}> Grow toolbar icons under the mouse (uses more power)</label>
     <div class="lbl">Look</div><div class="seg" data-look><button data-v="0" class="${LS.get('newLook', true) ? '' : 'on'}">Classic</button><button data-v="1" class="${LS.get('newLook', true) ? 'on' : ''}">New look</button></div>
     ${dz}${acct}${hp}`, el => {
+    el.querySelector('[data-dockmag]')?.addEventListener('change', e => { LS.set('dockMag', e.target.checked); dockMagReset(); });
     el.querySelectorAll('[data-look] button').forEach(b => b.onclick = () => { el.querySelectorAll('[data-look] button').forEach(x => x.classList.toggle('on', x === b)); LS.set('newLook', b.dataset.v === '1'); document.body.classList.toggle('newlook', b.dataset.v === '1'); renderDock(); dock.classList.remove('vert', 'placed'); Object.assign(dock.style, { left: '', top: '', right: '', bottom: '', transform: '', maxWidth: '', maxHeight: '' }); fitDock(); setTimeout(fitPage, 60); });
     el.querySelectorAll('[data-dz] button').forEach(b => b.onclick = () => { el.querySelectorAll('[data-dz] button').forEach(x => x.classList.toggle('on', x === b)); setDockZoom(+b.dataset.v); });
     el.querySelector('[data-in]')?.addEventListener('click', () => { closePopover(); openAccount(); });
@@ -2736,9 +2743,13 @@ function setTool(t) { queueMicrotask(renderTextBar);
   if (t !== S.tool) haptic('tick');
   if (S.editingText) finishText();
   if (t === 'textsel' && S.tool !== 'textsel') { const p = curPage(); toast(p && (p.kind === 'pdf' || p.ocr) ? 'Drag across the text to select it, or tap a word · then copy, highlight or underline' : 'Select text works on PDF pages. This page has none: use the Text tool (T) to edit typed text', 3200); }
+  const same = t === S.tool && (t === 'ink' || t === 'laser');
   S.tool = t; if (t === 'textsel') loadChars(curPage()); else if (TS) { TS = null; hideTextBar(); invalidate('live'); }
   if (t !== 'select' && S.sel.size) { S.sel.clear(); updateSelBar(); }
-  renderDock(); invalidate('live');
+  // switching between pens only moves the highlight: no rebuilding the whole toolbar (that made pen taps feel slow)
+  if (same && dock.querySelector('[data-preset]')) { for (const b of dock.querySelectorAll('[data-preset]')) b.classList.toggle('on', b.dataset.preset === S.activePreset); updateCursor(); }
+  else renderDock();
+  invalidate('live');
   if (!lib.hidden) renderLib();
 }
 function selectPreset(id) {
