@@ -1593,3 +1593,26 @@ body.newlook.app-android #dock .nib,body.newlook.app-android #dock .pslot{touch-
 .poll-t{width:100%;border-collapse:collapse;font-size:14px}.poll-t th{text-align:left;font-size:12px;opacity:.55;padding:6px}.poll-t td{padding:7px 6px;border-top:1px solid #efeef5}.poll-t small{opacity:.55}
 .poll-pct{display:inline-block;min-width:54px;padding:3px 8px;border-radius:8px;background:linear-gradient(90deg,#c8efd9 var(--p),#f1f0f7 var(--p));font-weight:700;text-align:center}
 .poll-del{border:0;background:none;cursor:pointer;opacity:.4}.poll-del:hover{opacity:1}
+/* poll as a small side panel: the page stays visible and usable behind it; drag it by its top bar */
+.poll-wrap.side{background:none;pointer-events:none;align-items:flex-start;justify-content:flex-end}
+.poll-wrap.side .poll-card{pointer-events:auto;position:fixed;right:12px;top:64px;width:320px;max-height:calc(100vh - 80px);padding:10px 12px;font-size:13px;border-radius:14px;box-shadow:0 12px 36px rgba(20,18,45,.28)}
+.poll-wrap.side .poll-head{cursor:grab;touch-action:none;gap:6px;margin-bottom:4px}
+.poll-wrap.side .poll-q{font-size:16px;min-width:0}
+.poll-wrap.side .poll-timer{font-size:24px;min-width:64px}
+.poll-wrap.side .poll-x{width:28px;height:28px;font-size:13px}
+.poll-wrap.side .poll-ctl{gap:4px;margin:4px 0}
+.poll-wrap.side .poll-ctl .poll-lbl{display:none}
+.poll-wrap.side .poll-seg button{padding:4px 7px;font-size:12px}
+.poll-wrap.side .pbtn{padding:5px 8px;font-size:12px}
+.poll-wrap.side .poll-brushes{gap:6px;margin:6px 0 2px}
+.poll-wrap.side .poll-brush{width:46px;height:40px;font-size:18px;border-radius:10px}
+.poll-wrap.side .poll-sub{font-size:11px;margin:2px 0}
+.poll-wrap.side .poll-grid{grid-template-columns:repeat(2,1fr);gap:5px;margin:6px 0}
+.poll-wrap.side .poll-stu{padding:7px 8px;min-height:36px;font-size:13px;border-radius:9px}
+.poll-wrap.side .poll-stu b{font-size:14px}
+.poll-wrap.side .poll-result{padding:8px 10px;margin:6px 0}
+.poll-wrap.side .poll-big{font-size:15px;margin-bottom:6px}.poll-wrap.side .poll-big b{font-size:18px}
+.poll-wrap.side .poll-bars{height:80px;gap:8px}.poll-wrap.side .poll-bar span{font-size:14px}
+.poll-wrap.side .poll-row{gap:5px;margin:4px 0}.poll-wrap.side .poll-row .poll-lbl{font-size:10px}
+/* minimised: just the question, timer and buttons */
+.poll-wrap.side.mini .poll-card>:not(.poll-head){display:none}

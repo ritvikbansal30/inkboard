@@ -34,9 +34,9 @@ export function openPoll() {
   if (!roster.length) return editRoster(openPoll);
   const where = ctx.where(), n = load(LSK.polls, []).length + 1;
   P = { id: Date.now().toString(36), at: Date.now(), nb: where.nb, page: where.page, q: `Q${n}`, opts: 4, correct: null, answers: {}, secs: 60, left: 60, running: false, revealed: false, brush: null, tick: 0 };
-  const w = el(`<div class="poll-wrap"><div class="poll-card">
-    <div class="poll-head"><input class="poll-q" value="${esc(P.q)}" title="Name this question"><span class="poll-timer" data-time>1:00</span>
-      <button class="poll-x" data-x title="Close">✕</button></div>
+  const w = el(`<div class="poll-wrap side"><div class="poll-card">
+    <div class="poll-head" data-grip><input class="poll-q" value="${esc(P.q)}" title="Name this question"><span class="poll-timer" data-time>1:00</span>
+      <button class="poll-x" data-min title="Make smaller / bigger">–</button><button class="poll-x" data-x title="Close">✕</button></div>
     <div class="poll-ctl">
       <span class="poll-lbl">Options</span><div class="poll-seg" data-opts>${[2, 3, 4, 5].map(k => `<button data-k="${k}">${k}</button>`).join('')}</div>
       <span class="poll-lbl">Time</span><div class="poll-seg" data-secs>${[30, 60, 90, 120, 180].map(s => `<button data-s="${s}">${s < 60 ? s + 's' : s / 60 + 'm'}</button>`).join('')}</div>
@@ -86,6 +86,7 @@ export function openPoll() {
   w.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.x !== undefined) return close();
+    if (b.dataset.min !== undefined) { w.classList.toggle('mini'); b.textContent = w.classList.contains('mini') ? '+' : '–'; return; }
     if (b.dataset.k) { P.opts = +b.dataset.k; for (const [n, a] of Object.entries(P.answers)) if (LETTERS.indexOf(a) >= P.opts) delete P.answers[n]; if (P.brush && LETTERS.indexOf(P.brush) >= P.opts) P.brush = null; }
     else if (b.dataset.s) { P.secs = +b.dataset.s; if (!P.running) P.left = P.secs; }
     else if (b.dataset.b) P.brush = P.brush === b.dataset.b ? null : b.dataset.b;
@@ -107,6 +108,10 @@ export function openPoll() {
     else if (b.dataset.dash !== undefined) return openDashboard();
     draw();
   });
+  { const card = w.querySelector('.poll-card'), grip = w.querySelector('[data-grip]'); let d = null;
+    grip.addEventListener('pointerdown', e => { if (e.target.closest('button,input')) return; const r = card.getBoundingClientRect(); d = { dx: e.clientX - r.left, dy: e.clientY - r.top }; grip.setPointerCapture(e.pointerId); });
+    grip.addEventListener('pointermove', e => { if (!d) return; card.style.left = Math.max(0, Math.min(innerWidth - 80, e.clientX - d.dx)) + 'px'; card.style.top = Math.max(0, Math.min(innerHeight - 40, e.clientY - d.dy)) + 'px'; card.style.right = 'auto'; });
+    grip.addEventListener('pointerup', () => { d = null; }); }
   // keyboard: A–F picks a letter, Space starts/pauses, Enter reveals
   w.addEventListener('keydown', e => e.stopPropagation());
   w.tabIndex = -1; w.focus();
