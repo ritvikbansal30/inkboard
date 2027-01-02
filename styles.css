@@ -1564,3 +1564,32 @@ body.newlook.app-android #dock .nib,body.newlook.app-android #dock .pslot{touch-
 /* timer: no see-through blur (repainting the blur over the page every tick was costly on the smart board) */
 #timer{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(246,245,251,.98)!important;contain:layout paint}
 #timer .tm-time{font-variant-numeric:tabular-nums}
+
+/* ---- class poll + dashboard (big and clear for a smart board) ---- */
+.poll-wrap{position:fixed;inset:0;z-index:95;background:rgba(14,16,30,.5);display:flex;align-items:center;justify-content:center;outline:none}
+.poll-card{background:#fff;color:#1d1b2c;border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.35);padding:16px 18px;width:min(1100px,96vw);max-height:94vh;overflow:auto;font-size:15px}
+.poll-card.narrow{width:min(460px,94vw)}.poll-card.wide{width:min(1200px,96vw)}
+.poll-head{display:flex;align-items:center;gap:12px;margin-bottom:10px}.poll-head b{font-size:19px}
+.poll-q{flex:1;font-weight:700;font-size:22px;line-height:1.2;font-family:inherit;border:0;border-bottom:2px solid transparent;padding:2px 0;color:inherit;background:none}.poll-q:focus{outline:none;border-color:#5b5bd6}
+.poll-timer{font:800 34px/1 ui-monospace,monospace;font-variant-numeric:tabular-nums;color:#4a4ac4;min-width:96px;text-align:right}.poll-timer.low{color:#e5484d}
+.poll-x{border:0;background:#f1f0f7;border-radius:10px;width:36px;height:36px;font-size:16px;cursor:pointer;color:inherit}
+.poll-ctl,.poll-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}.poll-grow{flex:1}
+.poll-lbl{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;opacity:.55}
+.poll-seg{display:inline-flex;background:#f1f0f7;border-radius:10px;padding:3px;gap:2px}.poll-seg button{border:0;background:none;padding:7px 12px;border-radius:8px;font-weight:600;font-size:14px;font-family:inherit;cursor:pointer;color:inherit}.poll-seg button.on{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.15);color:#4a4ac4}
+.poll-brushes{display:flex;gap:10px;margin:10px 0 4px}
+.poll-brush{width:64px;height:56px;border-radius:14px;border:3px solid transparent;font-weight:800;font-size:24px;font-family:inherit;color:#fff;cursor:pointer}
+.poll-brush.bA{background:#5b5bd6}.poll-brush.bB{background:#12a594}.poll-brush.bC{background:#f76b15}.poll-brush.bD{background:#d6409f}.poll-brush.bE{background:#8e4ec6}.poll-brush.bF{background:#3e63dd}
+.poll-brush.on{border-color:#1d1b2c;transform:translateY(-2px);box-shadow:0 6px 14px rgba(0,0,0,.2)}
+.poll-sub{opacity:.6;font-size:13px;margin:4px 0}
+.poll-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:10px 0}
+.poll-stu{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:12px 12px;border-radius:12px;border:1.5px solid #e4e3ee;background:#fafafd;font-weight:600;font-size:15px;font-family:inherit;cursor:pointer;color:inherit;text-align:left;min-height:50px}
+.poll-stu b{font-size:17px}.poll-stu.got{background:#ececfd;border-color:#c9c8f5}.poll-stu.right{background:#e6f7ee;border-color:#52c184}.poll-stu.right b{color:#1a7f4b}.poll-stu.wrong{background:#fdecec;border-color:#f0a0a0}.poll-stu.wrong b{color:#c22}
+.poll-count{font-weight:600;opacity:.7}
+.poll-result{background:#f7f6fc;border-radius:14px;padding:12px 14px;margin:8px 0}.poll-big{font-size:22px;margin-bottom:10px}.poll-big b{color:#1a7f4b;font-size:26px}
+.poll-bars{display:flex;gap:18px;align-items:flex-end;height:150px}.poll-bar{flex:1;max-width:110px;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px}
+.poll-bar i{display:block;width:100%;background:#c9c8f5;border-radius:8px 8px 0 0;min-height:4px}.poll-bar.ok i{background:#52c184}.poll-bar span{font-weight:800;font-size:18px}.poll-bar b{font-size:14px}
+.poll-roster{width:100%;font-size:15px;line-height:1.5;font-family:inherit;border:1.5px solid #e4e3ee;border-radius:10px;padding:10px;box-sizing:border-box}
+.poll-dgrid{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media (max-width:800px){.poll-dgrid{grid-template-columns:1fr}}
+.poll-t{width:100%;border-collapse:collapse;font-size:14px}.poll-t th{text-align:left;font-size:12px;opacity:.55;padding:6px}.poll-t td{padding:7px 6px;border-top:1px solid #efeef5}.poll-t small{opacity:.55}
+.poll-pct{display:inline-block;min-width:54px;padding:3px 8px;border-radius:8px;background:linear-gradient(90deg,#c8efd9 var(--p),#f1f0f7 var(--p));font-weight:700;text-align:center}
+.poll-del{border:0;background:none;cursor:pointer;opacity:.4}.poll-del:hover{opacity:1}

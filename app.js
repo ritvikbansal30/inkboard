@@ -3,6 +3,7 @@ import { getStroke } from './vendor/perfect-freehand.mjs';
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { SYMS, CHAPTERS, symOps, builder } from './physics.js';
 import { SOLID_KINDS, DIMS, defaultD3, solidOps, solidDrawing } from './solids.js';
+import { initPoll, openPoll, openDashboard } from './poll.js';
 import { initCloud } from './cloud.js';
 import * as SH from './studyhub.js';
 import { FIREBASE_CONFIG } from './cloud-config.js';
@@ -3006,6 +3007,8 @@ $('#btnInsert').onclick = e => menu(e.currentTarget, [
   { label: 'Blank page after this one…', icon: 'page', k: 'B', sub: 'Plain, lined or grid', tone: 'a', run: () => openAddPagePopover($('#addPage')) },
   { label: 'Table…', icon: 'table', sub: 'Rows and columns', tone: 'b', run: () => openTablePicker($('#btnInsert')) },
   { label: 'Sticky note', icon: 'pen', sub: 'Tap it to write; prints open in the PDF', tone: 'c', run: insertNote },
+  { label: 'Class poll', icon: 'check', sub: 'Tap in answers, timer, reveal who was right', tone: 'a', run: () => openPoll() },
+  { label: 'Poll dashboard', icon: 'grid', sub: 'Scores for every student across polls', tone: 'b', run: () => openDashboard() },
   { label: 'Shapes & physics library', icon: 'atom', k: 'K', sub: 'Circuits, optics, mechanics', tone: 'c', run: () => toggleLib(true) },
   { label: 'Image…', icon: 'image', k: '⌘V', sub: 'Photo or screenshot', tone: 'd', run: () => pickFile('#fileImg', f => insertImage(f)) },
   { label: 'PDF pages after this one…', icon: 'file', sub: 'Add slides into this notebook', tone: 'e', run: () => pickFile('#filePdf', f => importPdf(f, true)) },
@@ -6652,3 +6655,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveN
   resizeCanvases(); fitPage();
   if (navigator.storage?.persist) navigator.storage.persist();
 })();
+initPoll({ where: () => ({ nb: S.nb?.name || '', page: S.nb ? S.pageIdx + 1 : 0 }), toast, beep });
