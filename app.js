@@ -3872,7 +3872,7 @@ function moveDialog(m) {
 }
 function homeNav(fn) {   // smooth hand-over between home and a folder where the browser can morph the views
   HS.anim = true;
-  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(fn); else fn();
+  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) { const t = document.startViewTransition(fn); for (const p of [t.ready, t.finished, t.updateCallbackDone]) p?.catch(() => {}); } else fn();   // a skipped animation is not an error
 }
 function renderHome(focusSearch) {
   const all = homeEntries(), q = HS.q.trim().toLowerCase();
