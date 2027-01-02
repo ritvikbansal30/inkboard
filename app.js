@@ -2486,7 +2486,8 @@ function placeDock() {
 function resetDock() { LS.set('dockPos', null); dock.classList.remove('vert', 'placed'); Object.assign(dock.style, { left: '', top: '', bottom: '', right: '', transform: '', maxWidth: '', maxHeight: '', zoom: LS.get('dockZoom', 1) }); fitDock(); toast('Toolbar back at the bottom', 1200); }
 function setDockZoom(z) { LS.set('dockZoom', z); dock.style.zoom = z; dockPlaced() ? placeDock() : fitDock(); }
 if (window.InkboardNative) dock.style.zoom = LS.get('dockZoom', 1);
-if (LS.get('newLook', true)) document.body.classList.add('newlook');   // New look (beta): styling only, see styles.css 'New look'
+if (LS.get('newLook', true)) document.body.classList.add('newlook');
+if (LS.get('look', 'vivid') === 'vivid') document.body.classList.add('newlook', 'vivid');   // Vivid: the default look   // New look (beta): styling only, see styles.css 'New look'
 dock.addEventListener('pointerdown', e => {
   const g = e.target.closest('.dock-grip'); if (!g) return;
   e.preventDefault(); e.stopPropagation(); dock.setPointerCapture(e.pointerId);
@@ -2665,10 +2666,10 @@ function openSettings(anchor) {
     <div class="menu" style="margin:0 -6px 4px"><button data-side>${icon('sidebar')}Pages panel: ${LS.get('sideRight', false) ? 'right · move to left' : 'left · move to right'}</button><button data-tab>${icon('pen')}Pen & tablet settings…</button>
       <button data-dtap>${icon('eraser')}Pen double tap → eraser: ${DTAP.sig ? 'set · learn again' : 'learn…'}</button>${DTAP.sig ? `<button data-dtapx>${icon('x')}Forget pen double tap</button>` : ''}</div>
     <label class="toggle"><input type="checkbox" data-dockmag ${LS.get('dockMag', false) ? 'checked' : ''}> Grow toolbar icons under the mouse (uses more power)</label>
-    <div class="lbl">Look</div><div class="seg" data-look><button data-v="0" class="${LS.get('newLook', true) ? '' : 'on'}">Classic</button><button data-v="1" class="${LS.get('newLook', true) ? 'on' : ''}">New look</button></div>
+    <div class="lbl">Look</div><div class="seg" data-look><button data-v="0" class="${LS.get('look', 'vivid') !== 'vivid' && !LS.get('newLook', true) ? 'on' : ''}">Classic</button><button data-v="1" class="${LS.get('look', 'vivid') !== 'vivid' && LS.get('newLook', true) ? 'on' : ''}">Soft</button><button data-v="2" class="${LS.get('look', 'vivid') === 'vivid' ? 'on' : ''}">Vivid</button></div>
     ${dz}${acct}${hp}`, el => {
     el.querySelector('[data-dockmag]')?.addEventListener('change', e => { LS.set('dockMag', e.target.checked); dockMagReset(); });
-    el.querySelectorAll('[data-look] button').forEach(b => b.onclick = () => { el.querySelectorAll('[data-look] button').forEach(x => x.classList.toggle('on', x === b)); LS.set('newLook', b.dataset.v === '1'); document.body.classList.toggle('newlook', b.dataset.v === '1'); renderDock(); dock.classList.remove('vert', 'placed'); Object.assign(dock.style, { left: '', top: '', right: '', bottom: '', transform: '', maxWidth: '', maxHeight: '' }); fitDock(); setTimeout(fitPage, 60); });
+    el.querySelectorAll('[data-look] button').forEach(b => b.onclick = () => { el.querySelectorAll('[data-look] button').forEach(x => x.classList.toggle('on', x === b)); const v = b.dataset.v; LS.set('look', v === '2' ? 'vivid' : 'plain'); LS.set('newLook', v !== '0'); document.body.classList.toggle('newlook', v !== '0'); document.body.classList.toggle('vivid', v === '2'); renderDock(); dock.classList.remove('vert', 'placed'); Object.assign(dock.style, { left: '', top: '', right: '', bottom: '', transform: '', maxWidth: '', maxHeight: '' }); fitDock(); setTimeout(fitPage, 60); });
     el.querySelectorAll('[data-dz] button').forEach(b => b.onclick = () => { el.querySelectorAll('[data-dz] button').forEach(x => x.classList.toggle('on', x === b)); setDockZoom(+b.dataset.v); });
     el.querySelector('[data-in]')?.addEventListener('click', () => { closePopover(); openAccount(); });
     el.querySelector('[data-out]')?.addEventListener('click', async () => { closePopover(); await CLOUD.signOut(); toast('Signed out', 1200); });
@@ -3779,11 +3780,16 @@ function cardBadges(m) {
    Empty folders and the folder order are kept on this device. */
 const FOLD_COLS = ['#8b7cf6', '#f59e6b', '#4cc3a5', '#f06f9a', '#5aa9f0', '#e8b93c', '#9b6fe0', '#5fbf6a'];
 const foldCol = n => { const c = LS.get('foldCol', {})[n]; if (c) return c; let h = 0; for (const ch of String(n)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return FOLD_COLS[h % FOLD_COLS.length]; };
+// Folders can hold folders: a subfolder is saved as a path, "B.Tech/Sem 7" (works with sync as it is just the name)
 function folderList(all) {
-  const own = LS.get('folders', []), seen = new Set(own), out = [...own];
-  for (const m of all) if (m.folder && !seen.has(m.folder)) { seen.add(m.folder); out.push(m.folder); }
+  const own = LS.get('folders', []), seen = new Set(), out = [];
+  const add = f => { const parts = f.split('/'); for (let i = 1; i <= parts.length; i++) { const p = parts.slice(0, i).join('/'); if (!seen.has(p)) { seen.add(p); out.push(p); } } };
+  for (const f of own) add(f); for (const m of all) if (m.folder) add(m.folder);
   return out;
 }
+const fParent = f => f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '';
+const fName = f => f.slice(f.lastIndexOf('/') + 1);
+const inTree = (folder, f) => folder === f || (folder || '').startsWith(f + '/');
 // Sort notebooks that are in no folder into B.Tech, B.Sc Physics, Tutoring or Notes by their name.
 // Each notebook is looked at once, so moving one out by hand is never undone.
 const AUTO_F = [
@@ -3819,14 +3825,21 @@ async function setFolder(ids, name) {
 }
 async function renameFolder(from, to) {
   to = to.trim(); if (!to || to === from) return;
-  LS.set('folders', LS.get('folders', []).map(f => f === from ? to : f));
+  if (!to.includes('/') && fParent(from)) to = fParent(from) + '/' + to;   // renaming a subfolder keeps it where it is
+  const sw = f => f === from ? to : f.startsWith(from + '/') ? to + f.slice(from.length) : f;
+  LS.set('folders', LS.get('folders', []).map(sw));
   const cols = LS.get('foldCol', {}); if (cols[from]) { cols[to] = cols[from]; delete cols[from]; LS.set('foldCol', cols); }
-  if (HS.folder === from) HS.folder = to;
-  await setFolder(homeEntries().filter(m => m.folder === from && !m.cloudOnly && !m.diskOnly).map(m => m.id), to);
+  if (HS.folder && inTree(HS.folder, from)) HS.folder = sw(HS.folder);
+  const ms = homeEntries().filter(m => inTree(m.folder, from) && !m.cloudOnly && !m.diskOnly), by = new Map();
+  for (const m of ms) { const t = sw(m.folder); (by.get(t) || by.set(t, []).get(t)).push(m.id); }
+  for (const [t, ids] of by) await setFolder(ids, t);
+  if (!ms.length) { await loadHome(); renderHome(); }
 }
 async function deleteFolder(n) {
-  LS.set('folders', LS.get('folders', []).filter(f => f !== n)); if (HS.folder === n) HS.folder = null;
-  await setFolder(homeEntries().filter(m => m.folder === n && !m.cloudOnly && !m.diskOnly).map(m => m.id), '');
+  // deleting a folder moves what's in it (notebooks and subfolders' notebooks) up to the folder it was in
+  const up = fParent(n);
+  LS.set('folders', LS.get('folders', []).filter(f => !inTree(f, n))); if (HS.folder && inTree(HS.folder, n)) HS.folder = up || null;
+  await setFolder(homeEntries().filter(m => inTree(m.folder, n) && !m.cloudOnly && !m.diskOnly).map(m => m.id), up);
 }
 function askText(title, sub, val, ok, extra = '') {
   card.innerHTML = `<h2>${title}</h2>${sub ? `<div class="sub">${sub}</div>` : ''}<input id="askT" value="${esc(val || '')}" spellcheck="false" style="width:100%;margin:12px 0">${extra}
@@ -3839,7 +3852,9 @@ function askText(title, sub, val, ok, extra = '') {
   });
 }
 async function newFolderFlow(moveIds) {
-  const n = await askText('New folder', moveIds ? 'The notebook moves into it.' : 'Group notebooks by subject, batch or chapter.', '', 'Create');
+  const parent = !moveIds && HS.folder ? HS.folder : '';
+  let n = await askText(parent ? `New folder in ${fName(parent)}` : 'New folder', moveIds ? 'The notebook moves into it.' : parent ? 'It goes inside this folder.' : 'Group notebooks by subject, batch or chapter.', '', 'Create');
+  if (n) n = n.replace(/\/+/g, '-'); if (n && parent) n = parent + '/' + n;
   if (!n) return; if (!LS.get('folders', []).includes(n)) LS.set('folders', [...LS.get('folders', []), n]);
   if (moveIds) return setFolder(moveIds, n);
   renderHome();
@@ -3847,7 +3862,7 @@ async function newFolderFlow(moveIds) {
 function moveDialog(m) {
   const fl = folderList(homeEntries());
   card.innerHTML = `<h2>Move “${esc(m.name || 'Untitled')}”</h2><div class="hx-mv">
-    ${fl.map(f => `<button data-to="${esc(f)}" class="${m.folder === f ? 'on' : ''}"><i style="--c:${foldCol(f)}"></i>${esc(f)}</button>`).join('')}
+    ${fl.slice().sort().map(f => `<button data-to="${esc(f)}" class="${m.folder === f ? 'on' : ''}" style="padding-left:${12 + 16 * (f.split('/').length - 1)}px"><i style="--c:${foldCol(f)}"></i>${esc(fName(f))}</button>`).join('')}
     <button data-to="" class="${!m.folder ? 'on' : ''}"><i class="none"></i>No folder</button>
     <button data-new>${icon('plus')}New folder…</button></div>
     <div class="btnrow"><button class="pbtn" data-x>Cancel</button></div>`;
@@ -3868,6 +3883,7 @@ function renderHome(focusSearch) {
   const sorter = HS.sort === 'name' ? (a, b) => (a.name || '').localeCompare(b.name || '') : HS.sort === 'pages' ? (a, b) => (b.pages || 0) - (a.pages || 0) : (a, b) => (b.updated || 0) - (a.updated || 0);
   const kindOK = m => HS.f === 'all' || HS.f === 'shared' || (m.kind || 'board') === HS.f;
   const list = all.filter(m => (!q || (m.name || '').toLowerCase().includes(q)) && kindOK(m) && (q ? true : inF ? m.folder === inF : !m.folder || !folders.includes(m.folder))).sort(sorter);
+  const shownFolders = folders.filter(f => fParent(f) === (inF || ''));
   const pages = all.reduce((s, m) => s + (m.pages || 0), 0);
   const unsaved = FS.dir ? all.filter(m => !m.diskOnly && (!m.savedAt || (m.updated || 0) > m.savedAt)).length : 0;
   const folderOK = FS.dir && HS.perm === 'granted';
@@ -3882,11 +3898,11 @@ function renderHome(focusSearch) {
       ${m.diskOnly ? '' : `<button class="hx-dots" data-cm title="More">${icon('dots')}</button><div class="acts hx-menu"><button data-ren>${icon('text')}Rename</button>${m.cloudOnly ? '' : `<button data-mv>${icon('folder')}Move to folder</button>`}<button data-del class="danger">${icon('trash')}Delete</button></div>`}
       ${PHONE && !m.diskOnly ? `<button class="inapp" data-inapp>${PHONE_OPEN === 'app' ? icon('file') + 'PDF' : 'In app'}</button>` : ''}</div>`;
   const folderHTML = f => {
-    const ms = all.filter(m => m.folder === f).sort((a, b) => (b.updated || 0) - (a.updated || 0)), c = foldCol(f);
+    const ms = all.filter(m => inTree(m.folder, f)).sort((a, b) => (b.updated || 0) - (a.updated || 0)), c = foldCol(f), subs = folders.filter(x => fParent(x) === f).length;
     return `<div class="hx-folder hx-in" data-fold="${esc(f)}" tabindex="0" style="--c:${c};--i:${Math.min(k++, 18)}">
       <div class="hx-fback"></div>
       <div class="hx-papers">${ms.slice(0, 3).map((m, i) => `<span style="--j:${i};${m.cover ? `background-image:url(${m.cover})` : ''}"></span>`).join('') || '<span style="--j:0"></span>'}</div>
-      <div class="hx-ffront"><b>${esc(f)}</b><small>${ms.length} notebook${ms.length === 1 ? '' : 's'}${ms[0] ? ' · ' + when(ms[0].updated) : ''}</small></div></div>`;
+      <div class="hx-ffront"><b>${esc(fName(f))}</b><small>${subs ? subs + ' folder' + (subs === 1 ? '' : 's') + ' · ' : ''}${ms.length} notebook${ms.length === 1 ? '' : 's'}${ms[0] ? ' · ' + when(ms[0].updated) : ''}</small></div></div>`;
   };
   const hr = new Date().getHours(), hello = hr < 5 ? 'Working late' : hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
   const who = (CS.user?.name || '').split(' ')[0];
@@ -3895,8 +3911,8 @@ function renderHome(focusSearch) {
   const cont = S.nb && !(PHONE && untouched(S.nb)) ? S.nb : null;
   let body = '';
   if (!nShared) {
-    if (root) body += `<section class="hx-sec"><div class="hx-sh"><h2>Folders</h2><span class="c">${folders.length}</span></div>
-      <div class="hx-folders">${folders.map(folderHTML).join('')}<button class="hx-folder hx-newf hx-in" data-a="newfolder" ${A()}><div class="hx-fback"></div><div class="hx-ffront">${icon('plus')}<b>New folder</b></div></button></div></section>`;
+    if (root || inF) body += `<section class="hx-sec"><div class="hx-sh"><h2>${inF ? 'Folders inside' : 'Folders'}</h2><span class="c">${shownFolders.length}</span></div>
+      <div class="hx-folders">${shownFolders.map(folderHTML).join('')}<button class="hx-folder hx-newf hx-in" data-a="newfolder" ${A()}><div class="hx-fback"></div><div class="hx-ffront">${icon('plus')}<b>New folder</b></div></button></div></section>`;
     if (recent.length) body += `<section class="hx-sec"><div class="hx-sh"><h2>Jump back in</h2></div><div class="hx-recent">${recent.map(m => cardHTML(m, true)).join('')}</div></section>`;
     body += `<section class="hx-sec"><div class="hx-sh"><h2>${q ? 'Results' : inF ? 'Notebooks' : folders.length ? 'Not in a folder' : 'Notebooks'}</h2><span class="c">${list.length}</span></div>
       ${list.length ? `<div class="${view === 'list' ? 'hl hx-list' : 'hx-grid'}">${list.map(m => cardHTML(m)).join('')}</div>`
@@ -3928,8 +3944,8 @@ function renderHome(focusSearch) {
     </header>
     <main class="hx-main">
       <div class="hx-hero${inF ? '' : ' root'}">
-        ${inF ? `<div class="hx-crumb"><button data-a="root">${icon('left')}All notebooks</button></div>
-          <div class="hx-ftitle"><i class="hx-ficon" style="--c:${foldCol(inF)}">${icon('folder')}</i><h1>${esc(inF)}</h1>
+        ${inF ? `<div class="hx-crumb"><button data-a="root">${icon('left')}All notebooks</button>${inF.split('/').slice(0, -1).map((seg, i, arr) => `<span class="hx-sep">/</span><button data-fold="${esc(inF.split('/').slice(0, i + 1).join('/'))}">${esc(seg)}</button>`).join('')}</div>
+          <div class="hx-ftitle"><i class="hx-ficon" style="--c:${foldCol(inF)}">${icon('folder')}</i><h1>${esc(fName(inF))}</h1>
             <button class="hx-ib sm" data-a="frename" title="Rename folder">${icon('text')}</button><button class="hx-ib sm" data-a="fcolor" title="Folder colour"><i class="hx-dot" style="--c:${foldCol(inF)}"></i></button><button class="hx-ib sm" data-a="fdelete" title="Delete folder (notebooks stay)">${icon('trash')}</button></div>`
         : `<h1 class="hx-hello">${hello}${who ? ', <span>' + esc(who) + '</span>' : ''}</h1><p class="hx-sub">${all.length} notebook${all.length === 1 ? '' : 's'} · ${pages} pages${folders.length ? ` · ${folders.length} folder${folders.length === 1 ? '' : 's'}` : ''}</p>`}
         ${cont && !inF ? `<button class="hx-cont" data-a="back"><span class="cv" style="${HS.metas.find(x => x.id === cont.id)?.cover ? `background-image:url(${HS.metas.find(x => x.id === cont.id).cover})` : ''}"></span><span class="tx"><small>Continue</small><b>${esc(cont.name)}</b></span>${icon('right')}</button>` : ''}
@@ -3971,7 +3987,7 @@ function renderHome(focusSearch) {
   const openPdf = () => { const f0 = fold(); pickFile('#filePdf', async f => { closeHome(); await importPdf(f, false); if (f0 && S.nb && !S.nb.folder) { S.nb.folder = f0; saveNow(); } }); };
   on('pdf', openPdf); on('pdf2', openPdf);
   on('newfolder', () => newFolderFlow());
-  on('frename', async () => { const n = await askText('Rename folder', '', inF, 'Rename'); if (n) renameFolder(inF, n); });
+  on('frename', async () => { const n = await askText('Rename folder', '', fName(inF), 'Rename'); if (n) renameFolder(inF, n.replace(/\/+/g, '-')); });
   on('fdelete', () => { if (confirm(`Delete the folder “${inF}”? Its notebooks are kept and move back to the main list.`)) deleteFolder(inF); });
   on('fcolor', e => {
     const b = e.currentTarget, pal = document.createElement('div'); pal.className = 'hx-menu hx-pal open';
@@ -3997,6 +4013,7 @@ function renderHome(focusSearch) {
     t.ondrop = e => { e.preventDefault(); t.classList.remove('drop'); if (HS.drag) { const id = HS.drag; HS.drag = null; setFolder([id], f); toast('Moved to ' + f, 1200); } };
   });
   const ft = home.querySelector('.hx-ficon'); if (ft) ft.style.viewTransitionName = 'hxf';
+  home.querySelectorAll('.hx-crumb [data-fold]').forEach(b => b.onclick = () => { HS.folder = b.dataset.fold; homeNav(() => renderHome()); });
   home.querySelectorAll('.card').forEach(c => {
     const id = c.dataset.id, m = all.find(x => x.id === id);
     c.ondragstart = e => { HS.drag = id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); c.classList.add('dragging'); home.classList.add('dragging'); };

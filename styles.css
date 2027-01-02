@@ -1616,3 +1616,116 @@ body.newlook.app-android #dock .nib,body.newlook.app-android #dock .pslot{touch-
 .poll-wrap.side .poll-row{gap:5px;margin:4px 0}.poll-wrap.side .poll-row .poll-lbl{font-size:10px}
 /* minimised: just the question, timer and buttons */
 .poll-wrap.side.mini .poll-card>:not(.poll-head){display:none}
+
+/* =====================================================================================
+   VIVID look (default). A school-notebook palette, not the usual app purple-to-blue:
+   ink navy, marigold, brick red, teal and mint on warm exercise-book paper.
+   Headings in Bricolage Grotesque, body in Outfit. Solid fills on everything that moves
+   (toolbar, menus, panels); colour blocks only on still things (home, covers, folders).
+   ===================================================================================== */
+@font-face{font-family:"Bricolage";font-weight:600;font-display:swap;src:url(vendor/fonts/bricolage-grotesque-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Bricolage";font-weight:700;font-display:swap;src:url(vendor/fonts/bricolage-grotesque-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Bricolage";font-weight:800;font-display:swap;src:url(vendor/fonts/bricolage-grotesque-latin-800-normal.woff2) format("woff2")}
+body.vivid{--ink:#1c2340;--ink2:#4a5170;--mute:#8a8aa0;--paper:#fbf6ec;--card:#ffffff;--rule:#ece3d1;--mari:#f2a516;--brick:#d9482b;--teal:#0f8b7e;--mint:#cfeee6;--sky:#d8e6ff;--blush:#fde1d8;--sun:#fff1c9;
+  --accent:#1c2340;--grad:#1c2340;--disp:"Bricolage","Outfit",system-ui,sans-serif}
+/* ---------- home ---------- */
+body.vivid #home{background:var(--paper)!important}
+body.vivid .hx-bg{display:none}
+body.vivid .hx-top{background:var(--paper)!important;border-bottom:2px solid var(--ink);padding-top:12px;padding-bottom:12px}
+body.vivid .hx-brand{font-family:var(--disp);font-weight:800;font-size:21px;letter-spacing:-.02em;color:var(--ink)}
+body.vivid .hx-brand i{background:var(--mari)!important;color:var(--ink);border-radius:9px;box-shadow:2px 2px 0 var(--ink)}
+body.vivid .hx-search{background:#fff!important;border:2px solid var(--ink)!important;border-radius:12px;box-shadow:none!important}
+body.vivid .hx-search:focus-within{box-shadow:3px 3px 0 var(--ink)!important}
+body.vivid .hx-ib{color:var(--ink)}body.vivid .hx-ib:hover{background:var(--sun)}
+body.vivid .hx-pill{background:#fff!important;border:2px solid var(--ink)!important;color:var(--ink)!important;box-shadow:none!important}
+body.vivid .hx-new{background:var(--brick)!important;color:#fff!important;border:2px solid var(--ink)!important;box-shadow:3px 3px 0 var(--ink)!important;border-radius:12px;font-weight:700}
+body.vivid .hx-new:hover{transform:translate(-1px,-1px);box-shadow:4px 4px 0 var(--ink)!important}
+body.vivid .hx-new:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)!important}
+body.vivid .hx-menu{background:#fff!important;border:2px solid var(--ink)!important;border-radius:14px!important;box-shadow:4px 4px 0 var(--ink)!important;backdrop-filter:none!important;animation:none!important}
+body.vivid .hx-menu button:hover{background:var(--sun)!important}
+body.vivid .hx-menu button svg{color:var(--ink)!important}
+body.vivid .hx-dd.right button svg{background:var(--mint)!important;color:var(--ink)!important;border-radius:9px}
+body.vivid .hx-hello{font-family:var(--disp);font-weight:800;letter-spacing:-.03em;color:var(--ink)!important}
+body.vivid .hx-hello span{font-family:var(--disp)!important;font-style:normal!important;font-weight:800!important;background:none!important;-webkit-text-fill-color:currentColor!important;color:var(--brick)!important;
+  text-decoration:underline;text-decoration-color:var(--mari);text-decoration-thickness:.18em;text-underline-offset:.1em}
+body.vivid .hx-sub{color:var(--ink2)!important}
+body.vivid .hx-cont{background:var(--sky)!important;border:2px solid var(--ink)!important;box-shadow:3px 3px 0 var(--ink)!important;border-radius:14px}
+body.vivid .hx-cont:hover{transform:translate(-1px,-1px);box-shadow:4px 4px 0 var(--ink)!important}
+body.vivid .hx-sh h2{font-family:var(--disp);font-weight:700;color:var(--ink);letter-spacing:-.01em}
+body.vivid .hx-sh .c{background:var(--ink)!important;color:#fff!important}
+/* chips and view switches */
+body.vivid .hx-chips button,body.vivid .hx-tools .seg button{border:2px solid var(--ink)!important;background:#fff!important;color:var(--ink)!important;box-shadow:none!important;border-radius:999px}
+body.vivid .hx-chips button.on{background:var(--ink)!important;color:#fff!important}
+/* folders: solid colour tabs, like real card folders */
+body.vivid .hx-folder{filter:none!important}
+body.vivid .hx-fback{background:var(--c)!important;border:2px solid var(--ink)!important;opacity:1!important}
+body.vivid .hx-ffront{background:color-mix(in srgb,var(--c) 30%,#fff)!important;border:2px solid var(--ink)!important;box-shadow:3px 3px 0 var(--ink)!important;backdrop-filter:none!important}
+body.vivid .hx-ffront b{font-family:var(--disp);font-weight:700;color:var(--ink)!important}
+body.vivid .hx-ffront small{color:var(--ink2)!important}
+body.vivid .hx-folder:hover .hx-ffront{transform:translate(-1px,-2px);box-shadow:4px 5px 0 var(--ink)!important}
+body.vivid .hx-newf .hx-fback{background:#fff!important;border-style:dashed!important}
+body.vivid .hx-newf .hx-ffront{background:#fff!important;border-style:dashed!important;box-shadow:none!important}
+body.vivid .hx-papers span{border:1.5px solid var(--ink)}
+body.vivid .hx-crumb button{color:var(--ink)!important;font-weight:600}body.vivid .hx-sep{margin:0 2px;color:var(--mute)}
+body.vivid .hx-ftitle h1{font-family:var(--disp);font-weight:800;color:var(--ink)}
+body.vivid .hx-ficon{background:var(--c)!important;color:var(--ink)!important;border:2px solid var(--ink);box-shadow:2px 2px 0 var(--ink)}
+/* notebook cards */
+body.vivid .hx-card{background:#fff!important;border:2px solid var(--ink)!important;border-radius:16px!important;box-shadow:3px 3px 0 var(--ink)!important;backdrop-filter:none!important}
+body.vivid .hx-card:hover{transform:translate(-1px,-2px)!important;box-shadow:4px 5px 0 var(--ink)!important}
+body.vivid .hx-card.cur{outline:3px solid var(--mari);outline-offset:2px}
+body.vivid .hx-card .cov{border-radius:11px!important;border:1.5px solid var(--ink)}
+body.vivid .hx-card .cov.blank{background:var(--sun)!important;background-image:repeating-linear-gradient(transparent 0 17px,#e8d9b5 17px 18px)!important}
+body.vivid .hx-card .t{font-family:var(--disp);font-weight:700;color:var(--ink)!important}
+body.vivid .hx-card .d{color:var(--ink2)!important}
+body.vivid .hx-kind{background:#fff!important;color:var(--ink)!important;border:1.5px solid var(--ink);font-weight:700}
+body.vivid .hx-kind.pdf{background:var(--brick)!important;color:#fff!important}
+body.vivid .hx-empty{border:2px dashed var(--ink)!important;background:#fff!important}
+body.vivid .pbtn.primary,body.vivid .btn.primary{background:var(--ink)!important;color:#fff!important;border:2px solid var(--ink)!important;box-shadow:none!important}
+/* ---------- inside a notebook ---------- */
+body.vivid #topbar{background:var(--paper)!important;border-bottom:2px solid var(--ink)!important;backdrop-filter:none!important}
+body.vivid #nbName{font-family:var(--disp);font-weight:700;color:var(--ink)}
+body.vivid #topbar .ibtn{color:var(--ink)}body.vivid #topbar .ibtn:hover{background:var(--sun)!important}
+body.vivid #topbar .ibtn.on{background:var(--mint)!important;color:var(--ink)!important}
+body.vivid #btnRec{color:var(--brick)!important}
+body.vivid #sidebar{background:var(--paper)!important;border-right:2px solid var(--ink)!important}
+body.vivid .thumb.cur,body.vivid .thumb.active{outline:3px solid var(--mari)!important;outline-offset:1px}
+body.vivid #main,body.vivid #stage{--desk:#efe7d6}
+html:has(body.vivid){--desk:#efe7d6}
+/* the toolbar: white, drawn with an ink border, a yellow highlight for the pen in hand */
+body.vivid #dock{background:#fff!important;border:2px solid var(--ink)!important;box-shadow:4px 4px 0 var(--ink)!important;backdrop-filter:none!important;border-radius:16px!important}
+body.vivid #dock .tool{color:var(--ink)}
+body.vivid #dock .tool:hover{background:var(--sun)!important}
+body.vivid #dock .tool.on{background:var(--mari)!important;color:var(--ink)!important;box-shadow:inset 0 0 0 2px var(--ink)}
+body.vivid #dock .nib.on,body.vivid #dock .pslot.on{background:var(--sun)!important;box-shadow:inset 0 -3px 0 var(--mari)}
+body.vivid #dock .sep{background:var(--rule)!important;width:2px}
+/* popovers, menus, modals */
+body.vivid .popover,body.vivid .menu,body.vivid #modal .card,body.vivid .pp{background:#fff!important;border:2px solid var(--ink)!important;box-shadow:4px 4px 0 var(--ink)!important;backdrop-filter:none!important;border-radius:14px!important}
+body.vivid .menu button:hover,body.vivid .popover button:hover{background:var(--sun)}
+body.vivid #modal h2{font-family:var(--disp);font-weight:800;color:var(--ink)}
+body.vivid .tile{border:2px solid var(--ink)!important;box-shadow:2px 2px 0 var(--ink)!important;background:#fff!important}
+body.vivid .tile:hover{background:var(--sun)!important}
+body.vivid #toast{background:var(--ink)!important;color:#fff!important;border-radius:12px;box-shadow:3px 3px 0 var(--mari)!important}
+/* tablet app keeps its flat full-width toolbar, in the new colours */
+body.vivid.app-android #dock{border:0!important;border-bottom:2px solid var(--ink)!important;border-radius:0!important;box-shadow:none!important}
+body.vivid.app-android #topbar{background:var(--paper)!important}
+/* ---------- class poll ---------- */
+body.vivid .poll-card{border:2px solid var(--ink);box-shadow:5px 5px 0 var(--ink)!important;background:#fff}
+body.vivid .poll-q,body.vivid .poll-head b,body.vivid .poll-big{font-family:var(--disp)!important;color:var(--ink)}
+body.vivid .poll-timer{color:var(--ink);font-family:var(--disp)!important;font-weight:800}
+body.vivid .poll-timer.low{color:var(--brick)}
+body.vivid .poll-seg{background:var(--paper);border:1.5px solid var(--ink)}
+body.vivid .poll-seg button.on{background:var(--ink)!important;color:#fff!important;box-shadow:none}
+body.vivid .poll-brush{border:2px solid var(--ink)!important;color:var(--ink)}
+body.vivid .poll-brush.bA{background:var(--mari)}body.vivid .poll-brush.bB{background:#7cc8ff}body.vivid .poll-brush.bC{background:#ff9d7a}body.vivid .poll-brush.bD{background:#9be3c6}body.vivid .poll-brush.bE{background:#d8b6ff}body.vivid .poll-brush.bF{background:#ffe27a}
+body.vivid .poll-brush.on{box-shadow:3px 3px 0 var(--ink)!important;transform:translate(-1px,-2px)}
+body.vivid .poll-stu{border:1.5px solid var(--ink);background:#fff}
+body.vivid .poll-stu.got{background:var(--sky)}
+body.vivid .poll-stu.right{background:var(--mint);border-color:var(--teal)}
+body.vivid .poll-stu.wrong{background:var(--blush);border-color:var(--brick)}
+body.vivid .poll-result{background:var(--paper);border:1.5px solid var(--ink)}
+body.vivid .poll-bar i{background:#c9ccd8;border:1.5px solid var(--ink);border-bottom:0}body.vivid .poll-bar.ok i{background:var(--teal)}
+body.vivid .poll-x{background:var(--paper);border:1.5px solid var(--ink)}
+body.vivid .poll-pct{background:linear-gradient(90deg,var(--mint) var(--p),var(--paper) var(--p));border:1.5px solid var(--ink)}
+body.vivid .thumb .num.cur,body.vivid .thumb.cur .num,body.vivid .tnum.cur{background:var(--ink)!important;color:#fff!important}
+body.vivid #topbar .pill,body.vivid #topbar .pgnav,body.vivid #btnSave{background:#fff!important;border:2px solid var(--ink)!important;box-shadow:none!important}
+body.vivid #thumbHead .seg,body.vivid #thumbHead button.on{border-color:var(--ink)!important}
